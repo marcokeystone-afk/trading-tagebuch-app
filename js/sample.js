@@ -47,7 +47,7 @@
   function build() {
     const trades = [], marks = {}, skipped = [];
     let id = 1;
-    const add = (t, place, plan) => { t.id = 't' + id++; trades.push(t); if (place) marks[t.id] = { place, plan }; return t; };
+    const add = (t, place, plan) => { t.id = 't' + id++; trades.push(t); if (place) marks[t.id] = { place, plan, ...(plan === 'plan' ? { setup: 'break' } : {}) }; return t; };
     for (let day = FIRST; day < TODAY; day = TB.addDays(day, 1)) {
       if (TB.weekday(day) > 4) continue;
       const r = rng('d' + day), x = r(), idx = r() < 0.55 ? 'DE40' : r() < 0.55 ? 'FR40' : 'EU50';
@@ -75,6 +75,7 @@
   const SCENES = {
     normal: { label: 'Mitten am Tag', time: [14, 10] },
     early: { label: 'Range läuft noch', time: [8, 20] },
+    us: { label: 'New York ist offen', time: [17, 30] },
     stopped: { label: 'Nach einem Stop-Loss', time: [12, 5] },
     stale: { label: 'PC ist aus, alter Stand', time: [14, 10] },
   };
@@ -105,7 +106,7 @@
         out.push(make('h4', 'DE40', H, i, s, Math.abs(bs[j].c - bs[i].c) * 0.8, 800, { maxBars: 40, target: 9 }));
       }
     }
-    return { trades: out, now, syncedTs: scene === 'stale' ? TB.zoned(TB.addDays(TODAY, -1), 21, 40, TB.DUBAI) : now - MIN };
+    return { trades: out, now, salts: scene === 'us' ? { DE40: 'N38', FR40: 'N110', EU50: 'N516' } : { DE40: H, FR40: 'H', EU50: 'H' }, syncedTs: scene === 'stale' ? TB.zoned(TB.addDays(TODAY, -1), 21, 40, TB.DUBAI) : now - MIN };
   }
 
   TB.sample = { build, today, bars, rangeOf, SCENES, TODAY, START_BALANCE, IDX, STEP };

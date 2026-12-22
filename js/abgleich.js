@@ -4,7 +4,7 @@
   const FORMAT = 'tagebuch333.sealed', enc = new TextEncoder();
 
   // ── Eingaben als einzelne Einträge mit Zeitpunkt: { Pfad: [Zeit, Wert] }, Wert null bedeutet gelöscht ──
-  const PATH = /^(mark\/[\w-]{1,60}\/(place|plan)|note\/[\w-]{1,60}\/(text|tags)|check\/[\w-]{1,60}|rule\/(maxTrades|maxLoss|maxStops|maxRisk|reentryMin|staleMin))$/;
+  const PATH = /^(mark\/[\w-]{1,60}\/(place|plan|setup)|note\/[\w-]{1,60}\/(text|tags)|check\/[\w-]{1,60}|rule\/(maxTrades|maxLoss|maxStops|maxRisk|reentryMin|staleMin))$/;
   function flatten(user) {
     const out = {};
     for (const id in user.marks) for (const k in user.marks[id]) out[`mark/${id}/${k}`] = user.marks[id][k];

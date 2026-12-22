@@ -35,11 +35,22 @@
   let data = null;
   function refresh() {
     const t = S.today(user.scene), rules = { ...TB.DEFAULT_RULES, ...user.rules }, trades = [...base.trades, ...t.trades].sort((a, b) => a.entryTs - b.entryTs);
-    const marks = { ...base.marks, h1: { place: 'desk', plan: 'plan' } };
+    const marks = { ...base.marks, h1: { place: 'desk', plan: 'plan', setup: 'break' } };
     for (const id in user.marks) marks[id] = { ...marks[id], ...user.marks[id] };
     const checks = user.checks.filter(c => c.scene === user.scene), opened = checks.filter(c => c.result === 'opened');
-    data = { trades, marks, rules, now: t.now, synced: t.syncedTs, breaks: TB.findBreaks(trades, rules, marks), checks, opened, state: TB.dayState(trades, today, rules, opened) };
+    data = { salts: t.salts, trades, marks, rules, now: t.now, synced: t.syncedTs, breaks: TB.findBreaks(trades, rules, marks), checks, opened, state: TB.dayState(trades, today, rules, opened) };
   }
+  /** Marktlage eines Index, gerechnet aus den Kerzen bis zum Zeitpunkt ts. */
+  const lageCache = {};
+  function lage(idx, ts, salt) {
+    const day = TB.dayOf(ts), key = [idx, ts, salt].join();
+    if (lageCache[key]) return lageCache[key];
+    const bars = []; let d = TB.addDays(day, -24);
+    for (; d < day; d = TB.addDays(d, 1)) if (TB.weekday(d) < 5) bars.push(...S.bars(d, idx));
+    if (TB.weekday(day) < 5) bars.push(...S.bars(day, idx, salt).filter(b => b.ts + S.STEP <= ts));
+    return (lageCache[key] = TB.lage.read(bars));
+  }
+  const lageNow = idx => { const ts = Math.min(data.now, data.synced); return lage(idx, ts, TB.dayOf(ts) === today ? data.salts[idx] : ''); };
   const closed = () => data.trades.filter(t => !TB.isOpen(t)), byId = id => data.trades.find(t => t.id === id), good = t => !data.breaks[t.id].length;
   const inPeriod = p => { const s = TB.periodStart(p, today); return closed().filter(t => TB.dayOf(t.exitTs) >= s); };
   const balanceBefore = list => { const ids = new Set(list.map(t => t.id)), first = list.length ? Math.min(...list.map(t => t.exitTs)) : Infinity; return S.START_BALANCE + TB.sum(closed().filter(t => t.exitTs < first && !ids.has(t.id)).map(t => t.net)); };
@@ -115,9 +126,32 @@
   const ICON = '<svg viewBox="0 0 60 60" aria-hidden="true"><rect width="60" height="60" rx="13.5" fill="#1F7FB8"/><rect y="30" width="60" height="16" fill="#14577F"/><path d="M7 40 L16 34 L24 42 L33 35 L49 14" fill="none" stroke="#fff" stroke-width="4.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   const ic = d => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
   const IC = { heute: ic('<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>'), uebersicht: ic('<path d="M3.5 16.5l5-5.5 4 3.5 7.5-8.5"/><path d="M15.5 6H20v4.5"/>'), trades: ic('<path d="M8 4v3M8 15v4M16 5v4M16 17v3"/><rect x="5.5" y="7" width="5" height="8" rx="1.5"/><rect x="13.5" y="9" width="5" height="8" rx="1.5"/>'), auswertung: ic('<path d="M5 19v-6M12 19V5M19 19v-9"/>'), mehr: ic('<path d="M4 8h9M19 8h1M4 16h1M11 16h9"/><circle cx="16" cy="8" r="2.6"/><circle cx="8" cy="16" r="2.6"/>'), check: ic('<path d="M5 12.5l4.5 4.5L19 7.5"/>'), x: ic('<path d="M6 6l12 12M18 6L6 18"/>') };
-  const ui = { period: 'month', filter: 'all', part: 'zahlen', dim: 'hour', ap: 'all', month: today.slice(0, 7), week: TB.addDays(TB.monday(today), -7), shown: 40 };
+  const ui = { period: 'month', filter: 'all', part: 'zahlen', dim: 'hour', ap: 'all', lage: 'DE40', levels: true, month: today.slice(0, 7), week: TB.addDays(TB.monday(today), -7), shown: 40 };
   const route = () => { const h = decodeURIComponent(location.hash.slice(1)) || 'heute'; return h.startsWith('trade-') ? ['trade', h.slice(6)] : [NAV.some(n => n[0] === h) ? h : 'heute']; };
   const stand = () => { const d = TB.dayOf(data.synced); return `Stand vom PC: ${d === today ? 'heute' : short(d)}, ${hm(data.synced)} Uhr`; };
+
+  // ── Marktlage ──
+  const SETUPS = { break: 'Ausbruch', zone: 'Rücklauf' };
+  const WAY = { long: 'aufwärts', short: 'abwärts' }, SESSION = { asia: 'Asien', london: 'London', us: 'New York' };
+  const stars = z => `<span aria-label="${pl(z.stars, 'Stern', 'Sterne')}">${'★'.repeat(z.stars)}</span>`, p0 = v => nf(v, 0);
+  function sessionLine(now) {
+    const s = TB.session(now), day = TB.parts(now, TB.AMS).day, at = h => TB.zoned(day, h, 0, TB.AMS);
+    if (TB.tradable(now)) return [SESSION[s], `noch ${dur((at(TB.TIMES[s][1]) - now) / TB.MIN)}`];
+    const next = ['london', 'us'].find(k => at(TB.TIMES[k][0]) > now);
+    return [s ? 'Asia-Range läuft' : 'Pause', next ? `${SESSION[next]} ab ${hm(at(TB.TIMES[next][0]))} Uhr` : 'heute kein Zeitfenster mehr'];
+  }
+  function trendLine(m) { const a = m.h1.trend, b = m.h4.trend; return !a || !b ? ['Noch unklar', 'zu wenige Kurse'] : a === b ? [a === 'long' ? 'Aufwärts' : 'Abwärts', 'auf 1 und 4 Stunden'] : ['Uneinig', `1 Std. ${WAY[a]}, 4 Std. ${WAY[b]}`]; }
+  const zoneText = z => z ? `${p0(z.lo)} bis ${p0(z.hi)}, ${z.away ? `${p0(z.away)} Punkte entfernt` : 'Kurs ist drin'}` : 'keine starke Zone in Sicht';
+  function vLage() {
+    const m = lageNow(ui.lage), a = m.asia, old = data.now - data.synced > data.rules.staleMin * TB.MIN, tr = trendLine(m), se = sessionLine(data.now), line = (l, sub, v) => `<div><span>${l}<br><span class="soft small">${sub}</span></span><b class="num">${v}</b></div>`;
+    const up = TB.lage.nearest(m, 'short'), dn = TB.lage.nearest(m, 'long'), out = a && a.out, past = TB.parts(data.now, TB.AMS).h >= 6;
+    const asia = !a ? 'fehlt' : !past ? 'läuft noch' : out ? `Schluss ${out === 'long' ? 'darüber' : 'darunter'}` : 'kein Ausbruch';
+    return `<section class="card"><div class="bar-top" style="margin-bottom:6px"><h2>Wo steht der Markt?</h2>${seg('lage', Object.keys(S.IDX).map(i => [i, i]), ui.lage)}</div>${old ? `<p class="note">Kurse vom letzten Stand des PCs, ${hm(data.synced)} Uhr.</p>` : ''}<div class="rows">
+      ${line('Trend', tr[1], tr[0])}${line('Handelszeit', se[1], se[0])}
+      ${line('Asia-Range', a ? `${p0(a.lo)} bis ${p0(a.hi)}${past ? `, Hoch ${a.hiTaken ? 'geholt' : 'offen'}, Tief ${a.loTaken ? 'geholt' : 'offen'}` : ''}` : 'noch keine Kurse', asia)}
+      ${line('Verkaufszone darüber', zoneText(up), up ? stars(up) : '–')}${line('Kaufzone darunter', zoneText(dn), dn ? stars(dn) : '–')}
+      ${line('Vortag', 'Tief und Hoch', m.prev ? `${p0(m.prev.lo)} bis ${p0(m.prev.hi)}` : 'fehlt')}</div></section>`;
+  }
 
   // ── Heute ──
   const LIMIT = { stop: 'Schluss für heute: Stop-Loss erreicht', loss: 'Schluss für heute: Verlustlimit erreicht', count: 'Schluss für heute: Höchstzahl erreicht' };
@@ -139,10 +173,12 @@
         ${open.length ? `<section class="card"><h2>Offen</h2><div class="rows">${open.map(t => `<a href="#trade-${t.id}"><span><b>${name(t)}</b><br><span class="soft small">seit ${hm(t.entryTs)} Uhr, Risiko ${usd(t.risk)}</span></span><b class="num">${usds(t.openNet)}</b></a>`).join('')}</div></section>` : ''}
         ${data.opened.length ? `<section class="card"><h2>Von dir bestätigt</h2><div class="rows">${data.opened.map(c => `<div><span><b>${esc(c.idx)} ${c.dir === 'long' ? 'Long' : 'Short'}</b><br><span class="soft small">Risiko ${usd(c.risk)}, wartet auf den PC</span></span><button class="link" data-act="undo" data-v="${esc(c.id)}">Entfernen</button></div>`).join('')}</div></section>` : ''}
         ${others.length ? `<section class="card"><h2>Erledigt</h2><div class="rows">${others.map(row).join('')}</div></section>` : ''}
+        ${vLage()}
       </div></div>
     </div>`;
   }
   const rating = t => { const m = data.marks[t.id] || {}, b = (k, v, l) => `<button type="button" class="pick" data-act="mark" data-id="${t.id}" data-k="${k}" data-v="${v}" aria-pressed="${m[k] === v}">${l}</button>`; return `<div class="pair">${b('place', 'desk', 'Am Desk')}${b('place', 'away', 'Unterwegs')}${b('plan', 'plan', 'Nach Plan')}${b('plan', 'broken', 'Regel gebrochen')}</div>`; };
+  const setupPick = t => `<div class="pair">${Object.entries(SETUPS).map(([k, l]) => `<button type="button" class="pick" data-act="mark" data-id="${t.id}" data-k="setup" data-v="${k}" aria-pressed="${(data.marks[t.id] || {}).setup === k}">${l}</button>`).join('')}</div>`;
   function row(t) {
     const b = data.breaks[t.id], m = data.marks[t.id] || {};
     const sub = b.length ? b.filter(x => x !== 'manual' || b.length === 1).slice(0, 2).map(x => `<span class="tag">${TB.BREAKS[x]}</span>`).join('') : `<span class="soft small">${m.place ? 'Am Desk, nach Plan' : 'Noch nicht bewertet'}</span>`;
@@ -200,9 +236,9 @@
     const t = byId(id); if (!t) return `<div class="top"><h1>Diesen Trade gibt es in der gewählten Beispielsituation nicht.</h1></div><div class="body"><a class="back" href="#trades">Zu den Trades</a></div>`;
     const day = TB.dayOf(t.entryTs), b = data.breaks[id], n = user.notes[id] || { text: '', tags: [] }, op = TB.isOpen(t), cell = (l, v, s) => `<div><dt>${l}</dt><dd class="num">${v}</dd>${s ? `<div class="small">${s}</div>` : ''}</div>`;
     return `<div class="top trade"><div><a class="back" href="#trades">‹ Trades</a><div class="huge name">${name(t)}</div><div class="soft">${phone() ? dfmt(day, { weekday: 'short', day: 'numeric', month: 'short' }) : full(day)}, ${hm(t.entryTs)} ${op ? 'Uhr, noch offen' : `bis ${hm(t.exitTs)} Uhr`}</div></div><div class="huge num">${hero(op ? t.openNet : t.net, true)}</div></div>
-    <div class="body"><section class="card"><div class="price" id="price"></div></section>
+    <div class="body"><section class="card"><div class="price" id="price"></div><div class="chips" style="margin-top:12px"><button type="button" class="pick" data-act="levels" aria-pressed="${ui.levels}">Zonen und Vortag</button></div></section>
       <dl class="kpis card">${cell('Ergebnis in R', op ? 'offen' : rr(TB.rOf(t)), t.risk ? '' : 'Ohne Stop nicht berechenbar')}${cell('Risiko', usd(t.risk))}${cell('Zwischendurch im Plus', op ? 'offen' : usds(t.mfe))}${cell('Zwischendurch im Minus', op ? 'offen' : usd(-t.mae))}${cell('Dauer', op ? 'offen' : dur((t.exitTs - t.entryTs) / TB.MIN))}</dl>
-      <div class="three"><section class="card"><h2>Bewertung</h2>${rating(t)}<div style="margin-top:12px">${b.length ? b.map(x => `<span class="tag">${TB.BREAKS[x]}</span>`).join('') : '<span class="tag ok">Alle Regeln eingehalten</span>'}</div></section>
+      <div class="three"><section class="card"><h2>Bewertung</h2>${rating(t)}<p class="soft small" style="margin-top:12px">Welches Muster war es?</p>${setupPick(t)}<div style="margin-top:12px">${b.length ? b.map(x => `<span class="tag">${TB.BREAKS[x]}</span>`).join('') : '<span class="tag ok">Alle Regeln eingehalten</span>'}</div></section>
       <section class="card"><h2>Kurse</h2><div class="rows"><div><span>Einstieg</span><b class="num">${px(t.entry)}</b></div><div><span>Stop</span><b class="num">${px(t.stop)}</b></div><div><span>Ausstieg</span><b class="num">${op ? 'offen' : px(t.exit)}</b></div><div><span>Spread, geschätzt</span><b class="num">${usd(-t.spreadCost)}</b></div></div></section>
       <section class="card"><h2>Notiz</h2><div class="chips" style="margin:12px 0">${TAGS.map(x => `<button type="button" class="pick" data-act="tag" data-id="${id}" data-v="${x}" aria-pressed="${n.tags.includes(x)}">${x}</button>`).join('')}</div><textarea id="note" data-id="${id}" aria-label="Notiz" placeholder="Was hast du gesehen, was hast du gefühlt?">${esc(n.text)}</textarea></section></div>
     </div>`;
@@ -261,6 +297,7 @@
     weekday: ['Wochentag', t => TB.weekday(TB.dayOf(t.entryTs)), k => ['Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag'][k]],
     idx: ['Index', t => t.idx, k => k], dir: ['Richtung', t => t.dir, k => (k === 'long' ? 'Long' : 'Short')],
     place: ['Ort', t => (data.marks[t.id] || {}).place || 'x', k => ({ desk: 'Am Desk', away: 'Unterwegs', x: 'Unbewertet' }[k])],
+    setup: ['Muster', t => (data.marks[t.id] || {}).setup || 'x', k => SETUPS[k] || 'Nicht zugeordnet'],
     rule: ['Regeln', t => (good(t) ? 'a' : 'b'), k => (k === 'a' ? 'Eingehalten' : 'Gebrochen')],
   };
   function patterns(list, parts, per) {
@@ -274,6 +311,7 @@
   }
   const NEXT = {
     afterStop: 'Nach dem ersten Stop-Loss schließe ich die Handelsplattform bis zum nächsten Tag.', reentry: 'Nach einem Verlust warte ich mindestens 30 Minuten und mache den Check neu.', away: 'Ich handle nur am Desk. Unterwegs öffne ich die Handelsplattform nicht.',
+    offTime: 'Rücklauf-Trades nur, solange London oder New York läuft.',
     early: 'Vor dem Ende der Asia-Range eröffne ich keinen Trade.', tooMany: 'Nach dem letzten erlaubten Trade ist der Handelstag beendet.', afterLoss: 'Ist das Verlustlimit erreicht, ist der Tag vorbei.', risk: 'Ich lege das Risiko vor dem Einstieg fest und bleibe unter meinem Limit.', manual: 'Vor jedem Trade mache ich den Check und halte mich an das Ergebnis.',
   };
   function week(parts) {
@@ -301,12 +339,15 @@
 
   // ── Check vor dem Trade ──
   let ck = null, opener = null;
+  const unanswered = () => ({ breakout: null, trend: null, zone: null, confirm: null, stop: null });
   const WHY = {
-    range: () => `Die Asia-Range läuft noch bis ${hm(TB.asiaRange(today).end)} Uhr.`, breakout: () => 'Der Ausbruch ist noch nicht da.', stop: () => 'Ohne Stop kein Trade.', risk: () => `Mehr als ${usd(data.rules.maxRisk)} Risiko.`,
+    range: () => `Die Asia-Range läuft noch bis ${hm(TB.asiaRange(today).end)} Uhr.`, breakout: () => 'Der Ausbruch ist noch nicht da.', stop: () => 'Ohne Stop kein Trade.', session: () => `Für einen Rücklauf ist gerade keine Handelszeit: ${sessionLine(data.now)[1]}.`,
+    trend: () => 'Der Trend passt nicht zu deiner Richtung.', zone: () => 'Der Kurs ist nicht in einer Zone. Dazwischen wird nicht gehandelt.', confirm: () => 'Die Bestätigung fehlt noch.', risk: () => `Mehr als ${usd(data.rules.maxRisk)} Risiko.`,
     budget: () => `Heute sind nur noch ${usd(data.state.budget)} Risiko frei.`, away: () => 'Du bist nicht am Desk.', 'limit-stop': () => 'Du hattest heute schon einen Stop-Loss.', 'limit-loss': () => 'Dein Verlustlimit ist erreicht.', 'limit-count': () => `Du hattest heute schon ${data.state.count} Trades.`,
   };
   function sheet() {
     const el = $('#sheet'), top = el.scrollTop, st = data.state, rg = TB.asiaRange(today), res = TB.check(ck, { now: data.now, day: today, rules: data.rules, state: st, syncedTs: data.synced });
+    const zone = ck.setup === 'zone', m = zone ? lageNow(ck.idx) : null, old = res.stale ? 'Alter Stand: ' : '';
     const pick = (k, v, l) => `<button type="button" class="pick" data-act="ck" data-k="${k}" data-v="${v}" aria-pressed="${String(ck[k]) === String(v)}">${l}</button>`;
     const mark = s => `<span class="dot ${s}" role="img" aria-label="${{ ok: 'erfüllt', no: 'nicht erfüllt', open: 'offen', warn: 'ungeprüft' }[s]}">${{ ok: IC.check, no: IC.x, open: '', warn: '?' }[s]}</span>`, stat = k => res.no.includes(k) ? 'no' : res.open.includes(k) ? 'open' : 'ok';
     const lim = st.stopReason ? 'no' : res.stale ? 'warn' : 'ok', rk = res.no.some(x => x === 'risk' || x === 'budget') ? 'no' : stat('risk');
@@ -315,10 +356,14 @@
     const q = (st, t, sub, right) => `<div class="q">${mark(st)}<div class="t">${t}<span class="soft">${sub}</span></div>${right || ''}</div>`, two = (k, a, b) => `<div class="yes">${pick(k, a[0], a[1])}${pick(k, b[0], b[1])}</div>`, yn = k => two(k, [true, 'Ja'], [false, 'Nein']);
     el.innerHTML = `<div class="in" role="dialog" aria-modal="true" aria-labelledby="ckh"><div class="head"><h1 id="ckh">Check vor dem Trade</h1><button class="x" data-act="close" aria-label="Schließen">${IC.x}</button></div>
       <div class="sel">${seg('ckidx', Object.keys(S.IDX).map(i => [i, i]), ck.idx, true)}${seg('ckdir', [['long', 'Long'], ['short', 'Short']], ck.dir, true)}</div>
-      ${q(stat('range'), 'Range abgeschlossen', `${hm(rg.start)} bis ${hm(rg.end)} Uhr in Dubai`)}
+      ${seg('cksetup', Object.entries(SETUPS), ck.setup, true)}
+      ${zone ? q(res.no.includes('range') || res.no.includes('session') ? 'no' : 'ok', 'Handelszeit', sessionLine(data.now).join(', ')) : q(stat('range'), 'Range abgeschlossen', `${hm(rg.start)} bis ${hm(rg.end)} Uhr in Dubai`)}
       ${q(lim, 'Tageslimit frei', st.stopReason ? LIMIT[st.stopReason] : `${st.count} von ${data.rules.maxTrades} Trades, noch ${usd(st.budget)} riskierbar`)}
-      ${q(stat('breakout'), 'Ausbruch da?', `Kurs ${ck.dir === 'long' ? 'über dem Hoch' : 'unter dem Tief'} der Range`, yn('breakout'))}
-      ${q(stat('stop'), 'Stop festgelegt?', 'Vor dem Einstieg', yn('stop'))}
+      ${zone ? `${q(stat('trend'), `Trend ${WAY[ck.dir]}?`, `${old}${trendLine(m).join(', ')}`, yn('trend'))}
+      ${q(stat('zone'), 'Rücklauf in eine Zone?', `${old}${zoneText(TB.lage.nearest(m, ck.dir))}. Auch der Rand der Asia-Range zählt.`, yn('zone'))}
+      ${q(stat('confirm'), 'Wende bestätigt?', `Schlusskurs auf 5 Minuten. ${old}${m.turn ? `Letzte Wende ${WAY[m.turn.dir]}, ${TB.dayOf(m.turn.ts) === today ? 'heute' : short(TB.dayOf(m.turn.ts))} ${hm(m.turn.ts)} Uhr` : 'Noch keine Wende'}`, yn('confirm'))}
+      ${q(stat('stop'), 'Stop hinter der Zone?', `Mindestens ${p0(S.IDX[ck.idx].spread / TB.lage.RULE.maxCost)} Punkte weg, Ziel doppelt so weit`, yn('stop'))}` : `${q(stat('breakout'), 'Ausbruch da?', `Kurs ${ck.dir === 'long' ? 'über dem Hoch' : 'unter dem Tief'} der Range`, yn('breakout'))}
+      ${q(stat('stop'), 'Stop festgelegt?', 'Vor dem Einstieg', yn('stop'))}`}
       ${q(res.no.includes('away') ? 'no' : stat('place'), 'Wo bist du?', 'Nur am Desk handeln', two('place', ['desk', 'Desk'], ['away', 'Unterwegs']))}
       <div class="q" style="border:0">${mark(rk)}<div class="t" style="grid-column:2/4">Wie viel riskierst du?</div><div class="wide">${[500, 1000, 1500, 2000].map(v => pick('risk', v, nf(v, 0))).join('')}<input type="number" inputmode="numeric" min="1" id="ckrisk" aria-label="Eigener Betrag in Dollar" placeholder="Betrag" value="${[500, 1000, 1500, 2000].includes(ck.risk) ? '' : ck.risk || ''}"></div></div>
       <div class="foot ${V[0]}"><div role="status"><div class="v">${V[1]}</div><div class="w">${why}</div></div><div class="pair"><button class="btn ${res.verdict === 'ok' ? 'second' : ''}" data-act="done" data-v="skipped">Ausgelassen</button><button class="btn ${res.verdict === 'ok' ? '' : 'second'}" data-act="done" data-v="opened" ${ck.risk > 0 ? '' : 'disabled'}>${res.verdict === 'ok' ? 'Trade eröffnet' : 'Trotzdem eröffnet'}</button></div></div></div>`;
@@ -345,12 +390,12 @@
       C.equity($('#eq'), pts, v => nf(v, 0));
     }
     if ($('#hist')) C.histogram($('#hist'), TB.stats(inPeriod(ui.ap), 1e5).rs);
-    if ($('#price')) { const t = byId(id), day = TB.dayOf(t.entryTs), all = S.bars(day, t.idx, t.salt), rg = S.rangeOf(day, all); C.price($('#price'), all.filter(b => b.ts < data.now && b.ts < (t.exitTs || data.now) + 90 * TB.MIN), { ...rg, end: TB.asiaRange(day).end }, t); }
+    if ($('#price')) { const t = byId(id), day = TB.dayOf(t.entryTs), all = S.bars(day, t.idx, t.salt), rg = S.rangeOf(day, all); C.price($('#price'), all.filter(b => b.ts < data.now && b.ts < (t.exitTs || data.now) + 90 * TB.MIN), { ...rg, end: TB.asiaRange(day).end }, t, ui.levels ? lage(t.idx, t.entryTs, t.salt) : null); }
   }
 
   // ── Bedienung ──
   const ACT = {
-    period: v => { ui.period = v; }, ap: v => { ui.ap = v; }, part: v => { ui.part = v; }, dim: v => { ui.dim = v; }, month: v => { ui.month = v; }, week: v => { ui.week = v; },
+    period: v => { ui.period = v; }, ap: v => { ui.ap = v; }, part: v => { ui.part = v; }, dim: v => { ui.dim = v; }, month: v => { ui.month = v; }, lage: v => { ui.lage = v; }, levels: () => { ui.levels = !ui.levels; }, week: v => { ui.week = v; },
     filter: v => { ui.filter = v; ui.shown = 40; }, more: () => { ui.shown += 60; }, allDays: () => { ui.day = null; },
     calday: v => { ui.day = v; location.hash = 'trades'; }, look: v => { look = v; store(LOOK, v); applyLook(); }, scene: v => { user.scene = v; save(); },
     mark: (v, d) => { const cur = (data.marks[d.id] || {})[d.k]; (user.marks[d.id] ||= {})[d.k] = cur === v ? null : v; save(); },
@@ -366,10 +411,11 @@
   document.addEventListener('click', e => {
     const b = e.target.closest('[data-act]'); if (!b || b.disabled) return;
     const { act, v } = b.dataset;
-    if (act === 'check') { opener = b; ck = { idx: 'DE40', dir: 'long', breakout: null, stop: null, risk: null, place: null }; const sh = $('#sheet'); sh.classList.add('open'); setTimeout(() => sh.classList.remove('open'), 400); sheet(); sh.scrollTop = 0; $('#sheet [data-act=close]').focus(); return; }
+    if (act === 'check') { opener = b; ck = { setup: 'break', idx: 'DE40', dir: 'long', ...unanswered(), risk: null, place: null }; const sh = $('#sheet'); sh.classList.add('open'); setTimeout(() => sh.classList.remove('open'), 400); sheet(); sh.scrollTop = 0; $('#sheet [data-act=close]').focus(); return; }
     if (act === 'close') return closeSheet();
-    if (act === 'ckidx') { ck.idx = v; ck.breakout = null; return again(b); }
-    if (act === 'ckdir') { ck.dir = v; ck.breakout = null; return again(b); }
+    if (act === 'ckidx') { ck.idx = v; Object.assign(ck, unanswered()); return again(b); }
+    if (act === 'cksetup') { ck.setup = v; Object.assign(ck, unanswered()); return again(b); }
+    if (act === 'ckdir') { ck.dir = v; Object.assign(ck, unanswered()); return again(b); }
     if (act === 'ck') { const k = b.dataset.k; ck[k] = k === 'risk' ? +v : v === 'true' ? true : v === 'false' ? false : v; return again(b); }
     if (act === 'done') { user.checks.push({ ...ck, id: 'c' + Date.now() + Math.random().toString(36).slice(2, 6), scene: user.scene, result: v, ts: data.now }); save(); closeSheet(); refresh(); draw(); return; }
     if (act !== 'reset') ui.sure = false;

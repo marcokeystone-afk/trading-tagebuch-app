@@ -61,7 +61,7 @@
 
   /** Kurschart eines Trades. Zeiten werden als Dubai-Zeit gezeigt. */
   let chart = null;
-  function price(el, bars, range, t) {
+  function price(el, bars, range, t, lage) {
     dropPrice();
     const small = el.clientWidth < 500, L = window.LightweightCharts, ink = css('--ink'), soft = css('--soft'), off = 4 * 3600, sec = ts => Math.floor(ts / 1000) + off;
     chart = L.createChart(el, { autoSize: true, layout: { background: { color: 'transparent' }, textColor: soft, fontFamily: 'Geist, system-ui, sans-serif', fontSize: small ? 10 : 11, attributionLogo: true },
@@ -72,6 +72,16 @@
     // Asia-Range als Fläche zwischen Hoch und Tief
     const box = chart.addSeries(L.BaselineSeries, { baseValue: { type: 'price', price: range.lo }, topLineColor: css('--axis'), topFillColor1: css('--gain') + '2E', topFillColor2: css('--gain') + '2E', bottomLineColor: 'transparent', bottomFillColor1: 'transparent', bottomFillColor2: 'transparent', lineWidth: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
     box.setData(bars.filter(b => b.ts < range.end).map(b => ({ time: sec(b.ts), value: range.hi })));
+    if (lage) {
+      // Nur was in der Nähe des Trades liegt, sonst staucht es den Chart
+      const lo = Math.min(...bars.map(b => b.l)), hi = Math.max(...bars.map(b => b.h)), pad = (hi - lo) * 0.25, near = (a, b) => b >= lo - pad && a <= hi + pad;
+      for (const dir of ['long', 'short']) {
+        const z = TB.lage.nearest(lage, dir); if (!z || !near(z.lo, z.hi)) continue;
+        const c = css(dir === 'long' ? '--gain' : '--loss'), band = chart.addSeries(L.BaselineSeries, { baseValue: { type: 'price', price: z.lo }, topLineColor: c, topFillColor1: c + '26', topFillColor2: c + '26', bottomLineColor: 'transparent', bottomFillColor1: 'transparent', bottomFillColor2: 'transparent', lineWidth: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
+        band.setData(bars.filter(b => b.ts >= z.ts).map(b => ({ time: sec(b.ts), value: z.hi })));
+      }
+      if (lage.prev) for (const [v, l] of [[lage.prev.hi, 'Vortag Hoch'], [lage.prev.lo, 'Vortag Tief']]) if (near(v, v)) s.createPriceLine({ price: v, color: css('--axis'), lineWidth: 1, lineStyle: 1, title: small ? '' : l });
+    }
     s.createPriceLine({ price: t.entry, color: ink, lineWidth: 1, lineStyle: 2, title: small ? '' : 'Einstieg' });
     if (t.stop != null) s.createPriceLine({ price: t.stop, color: css('--loss'), lineWidth: 1, lineStyle: 2, title: small ? '' : 'Stop' });
     const long = t.dir === 'long', at = ts => sec(ts - TB.sample.STEP), marks = [{ time: at(t.entryTs), position: long ? 'belowBar' : 'aboveBar', shape: long ? 'arrowUp' : 'arrowDown', color: ink, text: 'Einstieg' }];

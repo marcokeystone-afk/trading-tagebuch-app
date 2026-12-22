@@ -35,6 +35,10 @@
   }
   /** Asia-Range eines Tages: 02:00 bis 06:00 Uhr Amsterdam. */
   const asiaRange = day => ({ start: zoned(day, 2, 0, AMS), end: zoned(day, 6, 0, AMS) });
+  // Handelszeiten in Amsterdamer Zeit. Rücklauf-Trades sind nur in den Zeitfenstern von London und New York erlaubt.
+  const TIMES = { asia: [2, 6], london: [8, 11], us: [13, 16] };
+  const session = ts => { const h = parts(ts, AMS).h; return Object.keys(TIMES).find(k => h >= TIMES[k][0] && h < TIMES[k][1]) || null; };
+  const tradable = ts => ['london', 'us'].includes(session(ts));
   const addDays = (day, n) => new Date(Date.parse(`${day}T00:00:00Z`) + n * DAY).toISOString().slice(0, 10);
   const weekday = day => (new Date(`${day}T00:00:00Z`).getUTCDay() + 6) % 7; // 0 = Montag
   const monday = day => addDays(day, -weekday(day));
@@ -53,9 +57,10 @@
     reentry: 'Sofort neu eingestiegen',
     risk: 'Zu viel Risiko',
     away: 'Unterwegs gehandelt',
+    offTime: 'Rücklauf außerhalb der Handelszeit',
     manual: 'Von dir als Regelbruch markiert',
   };
-  /** Liefert je Trade-ID die Liste der Brüche. marks: { id: { place, plan } } */
+  /** Liefert je Trade-ID die Liste der Brüche. marks: { id: { place, plan, setup } } */
   function findBreaks(trades, rules, marks) {
     const out = {}, byDay = {};
     for (const t of trades) (byDay[dayOf(t.entryTs)] ||= []).push(t);
@@ -71,6 +76,7 @@
         if (closed.some(x => x.net < 0 && t.entryTs - x.exitTs <= rules.reentryMin * MIN)) b.push('reentry');
         if (t.risk != null && t.risk > rules.maxRisk + 0.5) b.push('risk');
         if (m.place === 'away') b.push('away');
+        if (m.setup === 'zone' && !tradable(t.entryTs)) b.push('offTime');
         if (m.plan === 'broken') b.push('manual');
         out[t.id] = b;
       });
@@ -185,13 +191,14 @@
       budget: Math.max(0, rules.maxLoss + Math.min(0, net) - openRisk) };
   }
 
-  /** Empfehlung nach den eigenen Regeln. input: { breakout, stop, risk, place } mit null = noch offen. */
+  /** Empfehlung nach den eigenen Regeln. input.setup: 'break' (Ausbruch) oder 'zone' (Rücklauf in Trendrichtung). Antworten mit null sind noch offen. */
+  const ASK = { break: ['breakout', 'stop'], zone: ['trend', 'zone', 'confirm', 'stop'] };
   function check(input, ctx) {
     const { now, day, rules, state, syncedTs } = ctx, no = [], open = [];
     if (now < asiaRange(day).end) no.push('range');
     if (state.stopReason) no.push('limit-' + state.stopReason);
-    if (input.breakout === false) no.push('breakout'); else if (input.breakout == null) open.push('breakout');
-    if (input.stop === false) no.push('stop'); else if (input.stop == null) open.push('stop');
+    if (input.setup === 'zone' && !no.includes('range') && !tradable(now)) no.push('session');
+    for (const k of ASK[input.setup] || ASK.break) if (input[k] === false) no.push(k); else if (input[k] == null) open.push(k);
     if (!(input.risk > 0)) open.push('risk');
     else if (input.risk > rules.maxRisk) no.push('risk');
     else if (!state.stopReason && input.risk > state.budget) no.push('budget');
@@ -217,6 +224,6 @@
   }
 
   root.TB = root.TB || {};
-  Object.assign(root.TB, { DUBAI, AMS, MIN, DAY, DEFAULT_RULES, BREAKS, parts, dayOf, zoned, asiaRange, addDays, weekday, monday, isOpen, rOf, findBreaks, stats, drawdown, roi, confidence, groupBy, periodStart, dayState, check, csv, sum, mean });
+  Object.assign(root.TB, { DUBAI, AMS, MIN, DAY, DEFAULT_RULES, BREAKS, TIMES, session, tradable, parts, dayOf, zoned, asiaRange, addDays, weekday, monday, isOpen, rOf, findBreaks, stats, drawdown, roi, confidence, groupBy, periodStart, dayState, check, csv, sum, mean });
   if (typeof module !== 'undefined') module.exports = root.TB;
 })(typeof window !== 'undefined' ? window : globalThis);
