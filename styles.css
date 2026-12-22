@@ -178,3 +178,7 @@ label.f{display:flex;justify-content:space-between;align-items:center;gap:16px}l
 }
 
 .abgleich>*+*{margin-top:12px}.abgleich .chips{margin-top:12px}.abgleich ol{padding-left:20px;margin-bottom:0}.abgleich li{margin:4px 0}#qr{display:block;width:260px;max-width:100%;border-radius:12px;background:#fff;image-rendering:pixelated}
+.sync{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.sync span{flex:1 1 220px}.sync .btn{display:inline-flex;align-items:center;justify-content:center;min-height:40px}
+.scan{position:fixed;inset:0;z-index:60;background:#0b0f14;color:#fff;display:flex;flex-direction:column;align-items:center;gap:16px;padding:max(16px,env(safe-area-inset-top)) 16px max(20px,env(safe-area-inset-bottom))}
+.scan video{flex:1 1 0;min-height:0;width:100%;max-width:640px;object-fit:cover;border-radius:18px;background:#000}.scan p{margin:0;text-align:center;max-width:44ch}
+.scan label{position:relative;display:inline-flex;align-items:center;cursor:pointer}.scan input{position:absolute;inset:0;opacity:0;width:100%}.scan label:focus-within{outline:2px solid #fff;outline-offset:2px}

@@ -85,21 +85,39 @@
   });
   setInterval(() => { if (document.visibilityState === 'visible' || host) sync(); }, 120000);
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') sync(); });
-  addEventListener('online', sync);
+  addEventListener('online', sync); addEventListener('pageshow', e => { if (e.persisted) sync(); });
   const when = ts => { const p = TB.parts(ts, TB.DUBAI); return `${TB.dayOf(Date.now()) === p.day ? 'heute' : short(p.day)}, ${hm(ts)} Uhr`; };
+  /** Übernimmt gescannten oder eingefügten Text. Gibt zurück, was daran nicht stimmt. */
+  function pairWith(text) {
+    const p = Y.parsePairing(text), t = text.trim();
+    if (p) { Y.phone.pair(p); link.error = ''; return ''; }
+    if (!t) return 'Das Feld ist leer. Am einfachsten geht es mit „Code scannen“.';
+    if (/^https?:/i.test(t) && !t.includes('koppeln=')) return 'Das ist nur eine Adresse, der Schlüssel fehlt. Nimm den Code, den das Tagebuch auf dem PC zeigt.';
+    if (/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(t)) return 'Das ist die Anwendungs-ID von Microsoft. Sie gehört auf den PC. Hier brauchst du den Code, den das Tagebuch auf dem PC nach „iPhone koppeln“ zeigt.';
+    return 'Das ist nicht der Code vom PC, oder er ist unvollständig. Am einfachsten geht es mit „Code scannen“.';
+  }
   function vLink() {
     if (!host && !hosted) return '';
     const btn = (a, l, second, off) => `<button type="button" class="btn ${second ? 'second' : ''}" data-act="${a}" ${off || link.busy ? 'disabled' : ''}>${l}</button>`, p = t => `<p class="soft">${t}</p>`;
+    const code = ((host ? link.paired && link.device : (Y.phone.pairing() || {}).id) || '').slice(0, 4).toUpperCase();
     let body;
     if (host) {
       if (!link.account) body = `${p('Der Abgleich läuft verschlüsselt über dein OneDrive. Dafür braucht das Tagebuch einmalig eine Anwendungs-ID von Microsoft.')}<input type="text" id="client" aria-label="Anwendungs-ID" placeholder="Anwendungs-ID" autocomplete="off" spellcheck="false" value="${esc(link.typed ?? link.client)}"><div class="chips">${btn('connect', link.busy ? 'Warte auf die Anmeldung im Browser …' : 'OneDrive verbinden')}</div>`;
-      else if (!link.paired || link.qr) body = `${p(`OneDrive ist verbunden: ${esc(link.account)}`)}${link.qr ? `<img id="qr" src="${link.qr}" alt="QR-Code zum Koppeln">${p('Richte die Kamera des iPhones auf den Code und tippe auf den Link. Zeig den Code niemandem, er enthält den Schlüssel.')}` : ''}<div class="chips">${link.qr ? btn('qrdone', 'Fertig', true) + btn('syncnow', 'Jetzt abgleichen', true) : btn('pair', 'iPhone koppeln')}${btn('disconnect', 'OneDrive trennen', true)}</div>`;
+      else if (!link.paired || link.qr) body = `${p(`OneDrive ist verbunden: ${esc(link.account)}`)}${link.qr ? `<img id="qr" src="${link.qr}" alt="QR-Code zum Koppeln">${p('Öffne am iPhone das Tagebuch vom Home-Bildschirm, geh auf Einstellungen und tippe auf „Code scannen“. Ist es dort noch nicht installiert, richte die Kamera auf den Code und tippe auf den Link. Zeig den Code niemandem, er enthält den Schlüssel.')}` : ''}<div class="chips">${link.qr ? btn('qrdone', 'Fertig', true) + btn('syncnow', 'Jetzt abgleichen', true) : btn('pair', 'iPhone koppeln')}${btn('disconnect', 'OneDrive trennen', true)}</div>`;
       else body = `${p(link.last ? `Letzter Stand vom iPhone: ${when(link.last)}` : 'Gekoppelt. Vom iPhone ist noch nichts angekommen.')}<div class="chips">${btn('syncnow', link.busy ? 'Gleicht ab …' : 'Jetzt abgleichen')}${btn('pair', 'Neu koppeln', true)}${btn('unpair', 'iPhone trennen', true)}</div>`;
-    } else if (!Y.phone.pairing()) body = `${p('Öffne auf dem PC im Tagebuch die Einstellungen, tippe auf „iPhone koppeln“ und scanne den Code mit der Kamera. Hast du die Kopplung schon kopiert, füge sie hier ein.')}<input type="text" id="paircode" aria-label="Kopplung" placeholder="Kopplung hier einfügen" autocomplete="off" autocapitalize="off" spellcheck="false"><div class="chips">${btn('phonepair', 'Koppeln')}</div>`;
-    else if (!(navigator.standalone || matchMedia('(display-mode: standalone)').matches) && link.done) body = `${p('<b>Gekoppelt.</b> Jetzt noch auf den Home-Bildschirm:')}<ol class="soft"><li>Tippe auf „Kopplung kopieren“.</li><li>Tippe in Safari auf Teilen und dann auf „Zum Home-Bildschirm“.</li><li>Öffne das Tagebuch dort, geh in die Einstellungen und füge die Kopplung ein.</li></ol><div class="chips">${btn('copypair', link.done)}${btn('phonesign', 'Hier im Browser bleiben', true)}</div>`;
+    } else if (!Y.phone.pairing()) body = `${p('Öffne auf dem PC im Tagebuch die Einstellungen und klicke auf „iPhone koppeln“. Dann tippe hier auf „Code scannen“ und halte das iPhone vor den Code.')}<div class="chips">${btn('scan', 'Code scannen')}</div>${p('Oder füge eine kopierte Kopplung ein:')}<input type="text" id="paircode" aria-label="Kopplung" placeholder="Kopplung hier einfügen" autocomplete="off" autocapitalize="off" spellcheck="false"><div class="chips">${btn('phonepair', 'Koppeln', true)}</div>`;
+    else if (!(navigator.standalone || matchMedia('(display-mode: standalone)').matches) && link.done) body = `${p('<b>Gekoppelt, aber noch nicht fertig.</b> Bleib auf dieser Seite:')}<ol class="soft"><li>Lass den Code auf dem PC geöffnet.</li><li>Tippe hier in Safari auf Teilen und dann auf „Zum Home-Bildschirm“. Ein altes Tagebuch-Symbol löschst du vorher.</li><li>Öffne das Tagebuch vom Home-Bildschirm. Steht dort „Noch nicht mit dem PC verbunden“, tippe auf „Verbinden“ und dann auf „Code scannen“.</li><li>Melde dich dort bei Microsoft an.</li></ol><div class="chips">${btn('copypair', link.done, true)}${btn('phonesign', 'Hier im Browser bleiben', true)}</div>`;
     else if (!Y.phone.signedIn()) body = `${p('Gekoppelt. Melde dich mit demselben Microsoft-Konto an wie auf dem PC. Microsoft fragt danach etwa einmal am Tag erneut.')}<div class="chips">${btn('phonesign', 'Mit Microsoft anmelden')}${btn('phoneunpair', 'Kopplung löschen', true)}</div>`;
     else body = `${p(link.last ? `Letzter Stand vom PC: ${when(link.last)}` : 'Verbunden.')}<div class="chips">${btn('syncnow', link.busy ? 'Gleicht ab …' : 'Jetzt abgleichen')}${btn('phoneunpair', 'Kopplung löschen', true)}</div>`;
-    return `<section class="card abgleich"><h2>PC und iPhone verbinden</h2>${body}${link.error ? `<p class="neg" role="alert">${esc(link.error)}</p>` : ''}</section>`;
+    return `<section class="card abgleich"><h2>PC und iPhone verbinden</h2>${body}${link.error ? `<p class="neg" role="alert">${esc(link.error)}</p>` : ''}${code ? `<p class="soft small">Kennung der Kopplung: ${esc(code)}. Sie muss auf PC und iPhone gleich sein.</p>` : ''}</section>`;
+  }
+  /** Hinweis auf jeder Seite, solange der Abgleich nicht läuft. Sonst merkt man es erst in den Einstellungen. */
+  function trouble() {
+    const box = (t, b) => `<div class="note sync" role="status"><span>${t}</span>${b}</div>`, go = l => `<a class="btn" href="#mehr">${l}</a>`;
+    if (hosted && !Y.phone.pairing()) return box('<b>Noch nicht mit dem PC verbunden.</b> Eingaben bleiben bisher nur auf diesem Gerät.', go('Verbinden'));
+    if (hosted && !Y.phone.signedIn()) return box('<b>Der Abgleich wartet.</b> Dafür fehlt noch die Anmeldung bei Microsoft.', '<button type="button" class="btn" data-act="phonesign">Anmelden</button>');
+    if (link.error && ready()) return box(`<b>Der Abgleich klappt gerade nicht.</b> ${esc(link.error)}`, '<button type="button" class="btn second" data-act="syncnow">Noch einmal</button>');
+    return '';
   }
   const hostStep = m => { link.busy = true; link.error = ''; tell(m); };
 
@@ -127,7 +145,7 @@
   const ic = d => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
   const IC = { heute: ic('<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>'), uebersicht: ic('<path d="M3.5 16.5l5-5.5 4 3.5 7.5-8.5"/><path d="M15.5 6H20v4.5"/>'), trades: ic('<path d="M8 4v3M8 15v4M16 5v4M16 17v3"/><rect x="5.5" y="7" width="5" height="8" rx="1.5"/><rect x="13.5" y="9" width="5" height="8" rx="1.5"/>'), auswertung: ic('<path d="M5 19v-6M12 19V5M19 19v-9"/>'), mehr: ic('<path d="M4 8h9M19 8h1M4 16h1M11 16h9"/><circle cx="16" cy="8" r="2.6"/><circle cx="8" cy="16" r="2.6"/>'), check: ic('<path d="M5 12.5l4.5 4.5L19 7.5"/>'), x: ic('<path d="M6 6l12 12M18 6L6 18"/>') };
   const ui = { period: 'month', filter: 'all', part: 'zahlen', dim: 'hour', ap: 'all', lage: 'DE40', levels: true, month: today.slice(0, 7), week: TB.addDays(TB.monday(today), -7), shown: 40 };
-  const route = () => { const h = decodeURIComponent(location.hash.slice(1)) || 'heute'; return h.startsWith('trade-') ? ['trade', h.slice(6)] : [NAV.some(n => n[0] === h) ? h : 'heute']; };
+  const route = () => { const h = decodeURIComponent(location.hash.slice(1)) || 'heute'; if (h.startsWith('koppeln=')) return ['mehr']; return h.startsWith('trade-') ? ['trade', h.slice(6)] : [NAV.some(n => n[0] === h) ? h : 'heute']; };
   const stand = () => { const d = TB.dayOf(data.synced); return `Stand vom PC: ${d === today ? 'heute' : short(d)}, ${hm(data.synced)} Uhr`; };
 
   // ── Marktlage ──
@@ -379,6 +397,7 @@
     const v = $('#view'); v.className = focus ? 'enter' : '';
     v.innerHTML = { heute: vToday, uebersicht: vOverview, trades: vTrades, trade: vTrade, auswertung: vAnalysis, mehr: vMore }[r](id);
     if (r !== 'mehr' && r !== 'trade') v.querySelector('.top').insertAdjacentHTML('beforeend', `<a class="gear" href="#mehr" aria-label="Einstellungen">${IC.mehr}</a>`);
+    if (r !== 'mehr') { const t = trouble(); if (t) v.querySelector('.body')?.insertAdjacentHTML('afterbegin', t); }
     graphs(r, id);
     if (focus) { scrollTo(0, 0); v.focus({ preventScroll: true }); }
   }
@@ -404,7 +423,8 @@
     csv: () => tell({ type: 'csv', text: TB.csv(data.trades, data.breaks, data.marks, user.notes) }), backups: () => tell({ type: 'backups' }),
     connect: () => { link.typed = $('#client').value; hostStep({ type: 'connect', client: link.typed }); }, disconnect: () => hostStep({ type: 'disconnect' }), pair: () => hostStep({ type: 'pair', text: mine() }), unpair: () => hostStep({ type: 'unpair' }),
     qrdone: () => { link.qr = ''; }, syncnow: () => { sync(); }, phonesign: () => { Y.phone.signIn(); }, phoneunpair: () => { Y.phone.unpair(); Object.assign(link, { last: null, error: '', done: '' }); },
-    phonepair: () => { const p = Y.parsePairing($('#paircode').value); if (p) Y.phone.pair(p); link.error = p ? '' : 'Das ist keine gültige Kopplung. Kopiere sie bitte noch einmal.'; },
+    phonepair: () => { link.error = pairWith($('#paircode').value); },
+    scan: () => { link.error = ''; setTimeout(() => TB.scan(t => { const bad = pairWith(t); if (!bad) { refresh(); draw(); } return bad; })); },
     copypair: () => { navigator.clipboard.writeText(Y.phone.code()).then(() => { link.done = 'Kopiert'; draw(); }, () => { link.error = 'Kopieren ging nicht. Bitte erlaube es in Safari.'; draw(); }); },
     reset: () => { if (!ui.sure) { ui.sure = true; return; } ui.sure = false; user = blank(); save(); },
   };
@@ -436,8 +456,11 @@
 
   // Link aus dem QR-Code: Der Schlüssel steht hinter dem # und verlässt das iPhone nicht.
   if (hosted && location.hash.startsWith('#koppeln=')) {
-    const p = Y.parsePairing(location.hash); history.replaceState(null, '', '#mehr');
-    if (p) { Y.phone.pair(p); link.done = 'Kopplung kopieren'; } else link.error = 'Der Code ist unvollständig. Bitte scanne ihn noch einmal.';
+    const p = Y.parsePairing(location.hash), old = Y.phone.pairing(), app = navigator.standalone || matchMedia('(display-mode: standalone)').matches;
+    if (!p) link.error = 'Der Code ist unvollständig. Bitte scanne ihn noch einmal.';
+    else if (!old || old.id !== p.id) Y.phone.pair(p);                      // Vom Home-Bildschirm kommt der Link bei jedem Start wieder
+    if (p && !app) { link.done = 'Kopplung kopieren'; $('link[rel=manifest]')?.remove(); } // Ohne Manifest merkt sich das Symbol diese Adresse samt Kopplung
+    else history.replaceState(null, '', p && old ? '#heute' : '#mehr');
   }
   refresh(); applyLook();
   if (hosted) Y.phone.returned().catch(e => { link.error = e.message; draw(); }).then(sync); else sync();

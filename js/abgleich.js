@@ -71,7 +71,7 @@
   /** Liest den Inhalt des QR-Codes. Akzeptiert den ganzen Link oder nur den Teil hinter „koppeln=“. */
   function parsePairing(text) {
     try {
-      const m = /(?:koppeln=)?([\w-]{40,})\s*$/.exec(String(text)), p = JSON.parse(new TextDecoder().decode(unurl64(m[1])));
+      const s = String(text).replace(/[\s\u200b-\u200d\ufeff]+/g, ''), m = /koppeln=([\w-]{40,})/.exec(s) || /^["„“]?([\w-]{40,})["“”]?$/.exec(s), p = JSON.parse(new TextDecoder().decode(unurl64(m[1])));
       return p.v === 1 && /^[0-9a-f]{16}$/.test(p.id) && unurl64(p.key).length === 32 && /^[0-9a-f-]{36}$/i.test(p.client) ? { id: p.id, key: p.key, client: p.client } : null;
     } catch { return null; }
   }
@@ -87,8 +87,10 @@
     const challenge = url64(new Uint8Array(await crypto.subtle.digest('SHA-256', enc.encode(verifier))));
     location.assign(`${LOGIN}/authorize?${new URLSearchParams({ client_id: get(PAIR).client, response_type: 'code', redirect_uri: home(), scope: SCOPE, response_mode: 'query', state, code_challenge: challenge, code_challenge_method: 'S256' })}`);
   }
+  // Das iPhone friert Seiten im Hintergrund ein. Ohne Frist bliebe ein unterbrochener Abruf für immer hängen.
+  const load = (url, o) => { const c = new AbortController(), t = setTimeout(() => c.abort(), 30000); return fetch(url, { ...o, signal: c.signal }).catch(e => { throw e.name === 'AbortError' ? new Error('OneDrive hat zu lange nicht geantwortet. Das Tagebuch versucht es gleich wieder.') : e; }).finally(() => clearTimeout(t)); };
   async function token(extra) {
-    const r = await fetch(LOGIN + '/token', { method: 'POST', body: new URLSearchParams({ client_id: get(PAIR).client, scope: SCOPE, ...extra }) }), j = await r.json().catch(() => ({}));
+    const r = await load(LOGIN + '/token', { method: 'POST', body: new URLSearchParams({ client_id: get(PAIR).client, scope: SCOPE, ...extra }) }), j = await r.json().catch(() => ({}));
     if (!r.ok) { if (['invalid_grant', 'interaction_required', 'login_required', 'consent_required'].includes(j.error)) { set(AUTH, null); throw signInAgain(); } throw new Error('Die Anmeldung bei Microsoft hat nicht geklappt' + (j.error ? ` (${j.error}).` : '.')); }
     const t = { access: j.access_token, refresh: j.refresh_token || extra.refresh_token, until: Date.now() + (j.expires_in - 120) * 1000 };
     set(AUTH, t); return t.access;
@@ -109,10 +111,10 @@
     return t.until > Date.now() ? t.access : token({ grant_type: 'refresh_token', refresh_token: t.refresh });
   }
   async function graph(method, path, body) {
-    const r = await fetch(GRAPH + path, { method, body, cache: 'no-store', headers: { Authorization: 'Bearer ' + await access(), ...(body ? { 'Content-Type': 'application/json' } : {}) } });
+    const r = await load(GRAPH + path, { method, body, cache: 'no-store', headers: { Authorization: 'Bearer ' + await access(), ...(body ? { 'Content-Type': 'application/json' } : {}) } });
     if (r.status === 404) return null;
     if (r.status === 401) { const t = get(AUTH); if (t) set(AUTH, { ...t, until: 0 }); }
-    if (!r.ok) throw new Error(`OneDrive antwortet nicht wie erwartet (${r.status}).`);
+    if (!r.ok) { let code = ''; try { code = (await r.json()).error.code; } catch { /* ohne Angabe */ } throw new Error(`OneDrive antwortet nicht wie erwartet (${[r.status, code].filter(Boolean).join(', ')}).`); }
     return r;
   }
   const item = name => '/root:/' + [FOLDER, get(PAIR).id, name].map(encodeURIComponent).join('/');
@@ -120,7 +122,7 @@
   async function exchange(mine) {
     const p = get(PAIR), raw = unurl64(p.key), meta = await graph('GET', item('pc.json'));
     if (!meta) throw Object.assign(new Error('Vom PC liegt noch nichts in OneDrive. Ist es dasselbe Microsoft-Konto, und ist das Tagebuch auf dem PC geöffnet?'), { code: 'empty' });
-    const link = (await meta.json())['@microsoft.graph.downloadUrl'], file = link ? await fetch(link, { cache: 'no-store' }) : await graph('GET', item('pc.json') + ':/content');
+    const link = (await meta.json())['@microsoft.graph.downloadUrl'], file = link ? await load(link, { cache: 'no-store' }) : await graph('GET', item('pc.json') + ':/content');
     if (!file || !file.ok) throw new Error('Der Stand vom PC ließ sich nicht laden.');
     const theirs = JSON.parse(await open(await file.text(), raw, 'pc'));
     await graph('PUT', item('phone.json') + ':/content', await seal(mine(theirs), raw, 'phone'));
