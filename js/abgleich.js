@@ -78,14 +78,25 @@
 
   // ── iPhone: Anmeldung bei Microsoft (ohne Passwort in der App) und Zugriff auf den eigenen Ordner ──
   const LOGIN = 'https://login.microsoftonline.com/common/oauth2/v2.0', SCOPE = 'Files.ReadWrite offline_access', GRAPH = 'https://graph.microsoft.com/v1.0/me/drive', FOLDER = 'Trading-Tagebuch Abgleich';
-  const PAIR = 'tagebuch333.kopplung', AUTH = 'tagebuch333.anmeldung', PKCE = 'tagebuch333.pkce';
+  const PAIR = 'tagebuch333.kopplung', AUTH = 'tagebuch333.anmeldung', PKCE = 'tagebuch333.pkce', KONTO = 'tagebuch333.konto', DAY = 864e5;
   const get = k => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } }, set = (k, v) => (v == null ? localStorage.removeItem(k) : localStorage.setItem(k, JSON.stringify(v)));
   const home = () => location.origin + location.pathname.replace(/[^/]*$/, ''), signInAgain = () => Object.assign(new Error('Bitte melde dich wieder bei Microsoft an.'), { code: 'login' });
-  async function signIn() {
+  /** Leitet zu Microsoft. Mit silent zeigt Microsoft nie etwas an, sondern leitet sofort zurück, mit Anmeldung oder mit Fehler. */
+  async function signIn(silent) {
     const rand = n => url64(crypto.getRandomValues(new Uint8Array(n))), verifier = rand(48), state = rand(16);
-    set(PKCE, { verifier, state });
+    const who = (get(KONTO) || {}).name;
+    set(PKCE, { verifier, state, ...(silent ? { back: location.hash } : {}) });
     const challenge = url64(new Uint8Array(await crypto.subtle.digest('SHA-256', enc.encode(verifier))));
-    location.assign(`${LOGIN}/authorize?${new URLSearchParams({ client_id: get(PAIR).client, response_type: 'code', redirect_uri: home(), scope: SCOPE, response_mode: 'query', state, code_challenge: challenge, code_challenge_method: 'S256' })}`);
+    location.assign(`${LOGIN}/authorize?${new URLSearchParams({ client_id: get(PAIR).client, response_type: 'code', redirect_uri: home(), scope: SCOPE + ' openid profile', response_mode: 'query', state, code_challenge: challenge, code_challenge_method: 'S256', ...(silent ? { prompt: 'none' } : {}), ...(who ? { login_hint: who } : {}) })}`);
+  }
+  /** Microsoft lässt die Anmeldung von Web-Apps nach 24 Stunden ablaufen, auch wenn sie ständig benutzt wird. Solange das iPhone bei Microsoft
+      noch angemeldet ist, holt ein kurzer Umweg über die Anmeldeseite ohne Eingabe eine neue. Gibt true zurück, wenn der Umweg beginnt. */
+  async function renew(idle) {
+    const k = get(KONTO), t = get(AUTH), now = Date.now();
+    if (!get(PAIR) || !k || k.ask || now - (k.tried || 0) < 5 * 60000 || (t && now - k.since < DAY * 5 / 6)) return false;
+    try { await load('https://login.microsoftonline.com/common/v2.0/.well-known/openid-configuration', { mode: 'no-cors', cache: 'no-store' }); } catch { return false; } // Ohne Internet nie die App verlassen
+    if (!idle()) return false;
+    set(KONTO, { ...k, tried: now }); await signIn(true); return true;
   }
   // Das iPhone friert Seiten im Hintergrund ein. Ohne Frist bliebe ein unterbrochener Abruf für immer hängen.
   const load = (url, o) => { const c = new AbortController(), t = setTimeout(() => c.abort(), 30000); return fetch(url, { ...o, signal: c.signal }).catch(e => { throw e.name === 'AbortError' ? new Error('OneDrive hat zu lange nicht geantwortet. Das Tagebuch versucht es gleich wieder.') : e; }).finally(() => clearTimeout(t)); };
@@ -93,14 +104,17 @@
     const r = await load(LOGIN + '/token', { method: 'POST', body: new URLSearchParams({ client_id: get(PAIR).client, scope: SCOPE, ...extra }) }), j = await r.json().catch(() => ({}));
     if (!r.ok) { if (['invalid_grant', 'interaction_required', 'login_required', 'consent_required'].includes(j.error)) { set(AUTH, null); throw signInAgain(); } throw new Error('Die Anmeldung bei Microsoft hat nicht geklappt' + (j.error ? ` (${j.error}).` : '.')); }
     const t = { access: j.access_token, refresh: j.refresh_token || extra.refresh_token, until: Date.now() + (j.expires_in - 120) * 1000 };
-    set(AUTH, t); return t.access;
+    set(AUTH, t);
+    if (extra.code) { let name; try { const c = JSON.parse(new TextDecoder().decode(unurl64(j.id_token.split('.')[1]))); name = c.preferred_username || c.email; } catch { /* Ohne Namen geht es auch, solange nur ein Konto angemeldet ist */ } set(KONTO, { name, since: Date.now() }); }
+    return t.access;
   }
   /** Schließt die Anmeldung ab, wenn Microsoft zur App zurückleitet. */
   async function returned() {
     const q = new URLSearchParams(location.search);
     if (!q.has('state') || !(q.has('code') || q.has('error'))) return;
-    history.replaceState(null, '', home() + '#mehr');
-    const p = get(PKCE); set(PKCE, null);
+    const p = get(PKCE), quiet = p && p.back !== undefined && p.state === q.get('state'); set(PKCE, null);
+    history.replaceState(null, '', home() + (quiet ? p.back : '#mehr'));
+    if (quiet && q.has('error')) { if (/_required$|select/.test(q.get('error'))) set(KONTO, { ...get(KONTO), ask: true }); return; } // Erst nach einer Anmeldung von Hand wieder versuchen
     if (q.has('error')) throw new Error('Die Anmeldung bei Microsoft wurde abgebrochen.');
     if (!p || p.state !== q.get('state') || !get(PAIR)) throw new Error('Die Anmeldung gehörte nicht zu dieser App. Bitte versuche es noch einmal.');
     await token({ grant_type: 'authorization_code', code: q.get('code'), redirect_uri: home(), code_verifier: p.verifier });
@@ -128,7 +142,7 @@
     await graph('PUT', item('phone.json') + ':/content', await seal(mine(theirs), raw, 'phone'));
     return theirs;
   }
-  const phone = { pairing: () => get(PAIR), signedIn: () => !!get(AUTH), signIn, returned, exchange, pair: p => { set(PAIR, p); set(AUTH, null); }, unpair: () => { set(PAIR, null); set(AUTH, null); }, code: () => url64(enc.encode(JSON.stringify({ v: 1, ...get(PAIR) }))) };
+  const phone = { pairing: () => get(PAIR), signedIn: () => !!get(AUTH), signIn, returned, exchange, renew, pair: p => { set(PAIR, p); set(AUTH, null); }, unpair: () => { set(PAIR, null); set(AUTH, null); set(KONTO, null); }, code: () => url64(enc.encode(JSON.stringify({ v: 1, ...get(PAIR) }))) };
 
   root.TB = root.TB || {};
   root.TB.sync = { track, merge, expand, flatten, seal, open, parsePairing, unurl64, phone };

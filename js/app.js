@@ -83,9 +83,14 @@
     if (m.step === 'entkoppeln' || m.step === 'trennen') { link.qr = ''; link.last = null; }
     finished();
   });
+  /** Beim Öffnen: erst abgleichen, dann bei Bedarf die Anmeldung erneuern. Nie, während gerade etwas eingegeben wird. */
+  async function opened() {
+    const at = Date.now(), idle = () => document.visibilityState === 'visible' && Date.now() - at < 15000 && !ck && !$('.scan') && !/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName);
+    await sync(); if (hosted && !link.busy) await Y.phone.renew(idle);
+  }
   setInterval(() => { if (document.visibilityState === 'visible' || host) sync(); }, 120000);
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') sync(); });
-  addEventListener('online', sync); addEventListener('pageshow', e => { if (e.persisted) sync(); });
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') opened(); });
+  addEventListener('online', sync); addEventListener('pageshow', e => { if (e.persisted) opened(); });
   const when = ts => { const p = TB.parts(ts, TB.DUBAI); return `${TB.dayOf(Date.now()) === p.day ? 'heute' : short(p.day)}, ${hm(ts)} Uhr`; };
   /** Übernimmt gescannten oder eingefügten Text. Gibt zurück, was daran nicht stimmt. */
   function pairWith(text) {
@@ -107,7 +112,7 @@
       else body = `${p(link.last ? `Letzter Stand vom iPhone: ${when(link.last)}` : 'Gekoppelt. Vom iPhone ist noch nichts angekommen.')}<div class="chips">${btn('syncnow', link.busy ? 'Gleicht ab …' : 'Jetzt abgleichen')}${btn('pair', 'Neu koppeln', true)}${btn('unpair', 'iPhone trennen', true)}</div>`;
     } else if (!Y.phone.pairing()) body = `${p('Öffne auf dem PC im Tagebuch die Einstellungen und klicke auf „iPhone koppeln“. Dann tippe hier auf „Code scannen“ und halte das iPhone vor den Code.')}<div class="chips">${btn('scan', 'Code scannen')}</div>${p('Oder füge eine kopierte Kopplung ein:')}<input type="text" id="paircode" aria-label="Kopplung" placeholder="Kopplung hier einfügen" autocomplete="off" autocapitalize="off" spellcheck="false"><div class="chips">${btn('phonepair', 'Koppeln', true)}</div>`;
     else if (!(navigator.standalone || matchMedia('(display-mode: standalone)').matches) && link.done) body = `${p('<b>Gekoppelt, aber noch nicht fertig.</b> Bleib auf dieser Seite:')}<ol class="soft"><li>Lass den Code auf dem PC geöffnet.</li><li>Tippe hier in Safari auf Teilen und dann auf „Zum Home-Bildschirm“. Ein altes Tagebuch-Symbol löschst du vorher.</li><li>Öffne das Tagebuch vom Home-Bildschirm. Steht dort „Noch nicht mit dem PC verbunden“, tippe auf „Verbinden“ und dann auf „Code scannen“.</li><li>Melde dich dort bei Microsoft an.</li></ol><div class="chips">${btn('copypair', link.done, true)}${btn('phonesign', 'Hier im Browser bleiben', true)}</div>`;
-    else if (!Y.phone.signedIn()) body = `${p('Gekoppelt. Melde dich mit demselben Microsoft-Konto an wie auf dem PC. Microsoft fragt danach etwa einmal am Tag erneut.')}<div class="chips">${btn('phonesign', 'Mit Microsoft anmelden')}${btn('phoneunpair', 'Kopplung löschen', true)}</div>`;
+    else if (!Y.phone.signedIn()) body = `${p('Gekoppelt. Melde dich mit demselben Microsoft-Konto an wie auf dem PC. Bejahe dort „Angemeldet bleiben“, dann erneuert das Tagebuch die Anmeldung beim Öffnen meist selbst.')}<div class="chips">${btn('phonesign', 'Mit Microsoft anmelden')}${btn('phoneunpair', 'Kopplung löschen', true)}</div>`;
     else body = `${p(link.last ? `Letzter Stand vom PC: ${when(link.last)}` : 'Verbunden.')}<div class="chips">${btn('syncnow', link.busy ? 'Gleicht ab …' : 'Jetzt abgleichen')}${btn('phoneunpair', 'Kopplung löschen', true)}</div>`;
     return `<section class="card abgleich"><h2>PC und iPhone verbinden</h2>${body}${link.error ? `<p class="neg" role="alert">${esc(link.error)}</p>` : ''}${code ? `<p class="soft small">Kennung der Kopplung: ${esc(code)}. Sie muss auf PC und iPhone gleich sein.</p>` : ''}</section>`;
   }
@@ -463,6 +468,6 @@
     else history.replaceState(null, '', p && old ? '#heute' : '#mehr');
   }
   refresh(); applyLook();
-  if (hosted) Y.phone.returned().catch(e => { link.error = e.message; draw(); }).then(sync); else sync();
+  if (hosted) Y.phone.returned().catch(e => { link.error = e.message; draw(); }).then(opened); else sync();
   if ('serviceWorker' in navigator && /(^localhost$|github\.io$)/.test(location.hostname)) navigator.serviceWorker.register('sw.js').catch(() => {});
 })();
