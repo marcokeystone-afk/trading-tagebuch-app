@@ -269,6 +269,10 @@
   const TREND = { with: 'Mit dem Trend', against: 'Gegen den Trend', mixed: 'Trend uneinig' }, PLACE = { above: 'Über der Asia-Range', inside: 'In der Asia-Range', below: 'Unter der Asia-Range', none: 'Asia-Range noch nicht fertig' };
   const trendOf = (f, dir) => (!f.h1 || f.h1 !== f.h4 ? 'mixed' : f.h1 === dir ? 'with' : 'against');
   const placeOf = f => (!f.asia ? 'none' : f.price > f.asia.hi ? 'above' : f.price < f.asia.lo ? 'below' : 'inside');
+  // Zone und Spanne beim Einstieg, festgehalten von zonen.js (entry). Nur Beschreibung. Ältere Einträge kennen beides nicht
+  const SEEN = { a: 'Zone noch nicht getestet', b: 'Zone einmal getestet', c: 'Zone zweimal oder öfter getestet', none: 'Nicht an einer Zone', x: 'Nicht festgehalten' }, SPOT = { low: 'Unten', mid: 'Mitte', high: 'Oben' };
+  const seenOf = f => (!f || f.zone === undefined ? 'x' : !f.zone ? 'none' : 'abc'[Math.min(2, f.zone.seen)]);
+  const spotOf = f => (!f || f.spot == null ? 'x' : f.spot < 1 / 3 ? 'low' : f.spot > 2 / 3 ? 'high' : 'mid');
 
   // ── Export ──
   /** CSV für Excel in deutscher Schreibweise. Texte, die Excel als Formel lesen würde, bekommen ein Hochkomma. */
@@ -276,17 +280,17 @@
     const num = (v, d = 2) => (v == null ? '' : v.toFixed(d).replace('.', ',')), two = n => String(n).padStart(2, '0'), kurs = v => num(v, v == null || Math.abs(v * 10 - Math.round(v * 10)) < 1e-6 ? 1 : 2);
     const time = ts => { if (ts == null) return ''; const p = parts(ts, DUBAI); return `${p.day} ${two(p.h)}:${two(p.m)}`; };
     const text = v => { const s = String(v ?? ''); return `"${(/^[=+\-@\t\r]/.test(s) ? "'" + s : s).replace(/"/g, '""')}"`; };
-    const head = ['Markt', 'Richtung', 'Einstieg (Dubai)', 'Ausstieg (Dubai)', 'Kontrakte', 'Positionen', 'Einstiegskurs', 'Stop', 'Ausstiegskurs', 'Ergebnis USD', 'Risiko USD', 'Ergebnis in R', 'Ort', 'Einstiegsart', 'Stop-Verlauf', 'Teilgewinne', 'Höchster Gewinn USD', 'Höchster Verlust USD', 'Trend beim Einstieg', 'Lage zur Asia-Range', 'Regelbrüche', 'Schlagwörter', 'Notiz'];
+    const head = ['Markt', 'Richtung', 'Einstieg (Dubai)', 'Ausstieg (Dubai)', 'Kontrakte', 'Positionen', 'Einstiegskurs', 'Stop', 'Ausstiegskurs', 'Ergebnis USD', 'Risiko USD', 'Ergebnis in R', 'Ort', 'Einstiegsart', 'Stop-Verlauf', 'Teilgewinne', 'Höchster Gewinn USD', 'Höchster Verlust USD', 'Trend beim Einstieg', 'Lage zur Asia-Range', 'Frühere Tests der Zone', 'Lage in der 4-Stunden-Spanne', 'Regelbrüche', 'Schlagwörter', 'Notiz'];
     const rows = [...trades].sort((a, b) => a.entryTs - b.entryTs).map(t => {
       const m = (marks || {})[t.id] || {}, n = (notes || {})[t.id] || {}, f = (lage || {})[t.id];
       return [text(market(t.idx)), t.dir === 'long' ? 'Long' : 'Short', time(t.entryTs), time(t.exitTs), t.size == null ? '' : String(+t.size.toFixed(4)).replace('.', ','), legs(t).length, kurs(t.entry), kurs(t.stop), kurs(t.exit), num(t.net), num(t.risk), num(rOf(t)),
-        { desk: 'Am Desk', away: 'Unterwegs' }[m.place] || '', ENTRIES[m.setup] || '', STOPS[stopWay(t)], partial(t) ? 'Ja' : 'Nein', num(t.mfe), num(t.mae), f ? TREND[trendOf(f, t.dir)] : '', f ? PLACE[placeOf(f)] : '', text((breaks[t.id] || []).map(b => BREAKS[b]).join(', ')), text((n.tags || []).join(', ')), text(n.text)].join(';');
+        { desk: 'Am Desk', away: 'Unterwegs' }[m.place] || '', ENTRIES[m.setup] || '', STOPS[stopWay(t)], partial(t) ? 'Ja' : 'Nein', num(t.mfe), num(t.mae), f ? TREND[trendOf(f, t.dir)] : '', f ? PLACE[placeOf(f)] : '', { x: '', none: 'Keine Zone' }[seenOf(f)] ?? f.zone.seen, SPOT[spotOf(f)] || '', text((breaks[t.id] || []).map(b => BREAKS[b]).join(', ')), text((n.tags || []).join(', ')), text(n.text)].join(';');
     });
     return [head.join(';'), ...rows].join('\r\n') + '\r\n';
   }
 
-  const VERSION = '0.11.3'; // Gleich in Directory.Build.props und sw.js, ein Test prüft das
+  const VERSION = '0.12.1'; // Gleich in Directory.Build.props und sw.js, ein Test prüft das
   root.TB = root.TB || {};
-  Object.assign(root.TB, { VERSION, market, DUBAI, AMS, MIN, DAY, DEFAULT_RULES, BREAKS, ENTRIES, ASK, early, asks, TIMED, FRESH, steps, stopWay, partial, STOPS, TREND, PLACE, trendOf, placeOf, TIMES, HOURS, hours, session, tradable, parts, dayOf, zoned, asiaRange, addDays, weekday, monday, isOpen, rOf, findBreaks, stats, drawdown, roi, confidence, groupBy, periodFrom, dayState, check, csv, sum, mean });
+  Object.assign(root.TB, { VERSION, market, DUBAI, AMS, MIN, DAY, DEFAULT_RULES, BREAKS, ENTRIES, ASK, early, asks, TIMED, FRESH, steps, stopWay, partial, STOPS, TREND, PLACE, SEEN, SPOT, trendOf, placeOf, seenOf, spotOf, TIMES, HOURS, hours, session, tradable, parts, dayOf, zoned, asiaRange, addDays, weekday, monday, isOpen, rOf, findBreaks, stats, drawdown, roi, confidence, groupBy, periodFrom, dayState, check, csv, sum, mean });
   if (typeof module !== 'undefined') module.exports = root.TB;
 })(typeof window !== 'undefined' ? window : globalThis);

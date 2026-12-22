@@ -65,7 +65,7 @@
       let c = null, at = -1;
       for (let j = i - 1; j >= Math.max(0, i - S.look); j--) if (up ? bars[j].c < bars[j].o : bars[j].c > bars[j].o) { c = bars[j]; at = j; break; }
       const pad = SET.zone.next * atr, most = SET.zone.cap * atr;
-      me.zones[dir] = up ? { dir, hi: s.v, lo: c && c.l < s.v ? Math.max(c.l, s.v - most) : s.v - pad, ob: !!(c && c.l < s.v), ts: b.ts, turn: me.breaks[me.breaks.length - 1].turn } : { dir, lo: s.v, hi: c && c.h > s.v ? Math.min(c.h, s.v + most) : s.v + pad, ob: !!(c && c.h > s.v), ts: b.ts, turn: me.breaks[me.breaks.length - 1].turn };
+      me.zones[dir] = up ? { dir, hi: s.v, lo: c && c.l < s.v ? Math.max(c.l, s.v - most) : s.v - pad, at: i, ob: !!(c && c.l < s.v), ts: b.ts, turn: me.breaks[me.breaks.length - 1].turn } : { dir, lo: s.v, hi: c && c.h > s.v ? Math.min(c.h, s.v + most) : s.v + pad, at: i, ob: !!(c && c.h > s.v), ts: b.ts, turn: me.breaks[me.breaks.length - 1].turn };
       if (!c || c.h - c.l < S.size * atr || b.h - b.l < S.move * atr) return;
       const v = bars.slice(Math.max(0, i - 20), i).map(x => x.v), vol = b.v > 0 && v.length === 20 && v.every(x => x > 0) && b.v >= S.volume * TB.mean(v) ? 1 : 0;
       let gap = 0; for (let j = at + 2; j <= i; j++) if (hole(dir, j)) gap = 1;
@@ -74,6 +74,31 @@
       for (const o of me.blocks.filter(x => x.dir === dir && x.lo <= z.hi && x.hi >= z.lo)) { z = { ...z, lo: Math.min(z.lo, o.lo), hi: Math.max(z.hi, o.hi), ts: Math.min(z.ts, o.ts), gap: Math.max(z.gap, o.gap), vol: Math.max(z.vol, o.vol) }; me.blocks.splice(me.blocks.indexOf(o), 1); }
       z.stars = rate(z); me.blocks.push(z);
     }
+  }
+
+  /**
+   * Wie oft der Kurs seit Kerze from schon in der Zone war, gezählt auf ihrer eigenen Zeiteinheit. Aufeinanderfolgende Kerzen sind ein Besuch,
+   * er endet erst mit einer Kerze ganz außerhalb. Der Weg beim Bruch, aus dem die Zone entstand, und der noch laufende Besuch zählen nicht.
+   */
+  function tests(bars, from, dir, lo, hi) {
+    let n = 0, inside = true, born = true;
+    for (let i = from + 1; i < bars.length; i++) {
+      const now = dir === 'long' ? bars[i].l <= hi : bars[i].h >= lo;
+      if (inside && !now) { if (!born) n++; born = false; }
+      inside = now;
+    }
+    return n;
+  }
+  /**
+   * Wo ein Einstieg zum Kurs price lag: zone ist die Zone in Handelsrichtung, an der er stand, mit der Zahl früherer Tests, sonst null.
+   * Zuerst zählt die Zone aus dem Stundenbruch, dann die Order Blocks ab der kleinsten Zeiteinheit, so wie der Chart sie zeigt.
+   * Bis zu einer durchschnittlichen 5-Minuten-Spanne daneben gilt noch als an der Zone (Annahme).
+   * spot ist die Lage in der 4-Stunden-Spanne von 0 (Tief) bis 1 (Hoch).
+   */
+  function entry(z, dir, price) {
+    const box = (dir === 'long' ? z.buy : z.sell).box, all = [box && { ...box, tf: 'auto' }, ...Object.keys(TF).flatMap(tf => z.blocks[tf][dir].map(b => ({ ...b, tf })))].filter(Boolean);
+    const at = all.find(b => price >= b.lo - z.atr.m5 && price <= b.hi + z.atr.m5), r = z.range.h4;
+    return { zone: at ? { tf: at.tf, lo: at.lo, hi: at.hi, seen: at.seen } : null, spot: r && r.hi > r.lo ? +Math.min(1, Math.max(0, (price - r.lo) / (r.hi - r.lo))).toFixed(2) : null };
   }
 
   /** Chartmuster nach ihrem Stand bei der letzten Kerze: im Aufbau oder mit Schlusskurs jenseits der Nackenlinie. Steigende Muster werden gespiegelt gerechnet. */
@@ -164,12 +189,12 @@
     for (const k of Object.keys(TF)) { small[k] = structure(list[k], SET.block.swing); big[k] = structure(list[k], SET.zone.swing); }
     const away = z => (z.dir === 'long' ? Math.max(0, price - z.hi) : Math.max(0, z.lo - price)), side = (k, dir) => small[k].blocks.filter(z => z.dir === dir && z.stars >= SET.block.stars).sort((a, b) => away(a) - away(b)).slice(0, SET.block.max);
     const pad = SET.stop * small.m5.atr, blocks = {};
-    for (const k of Object.keys(TF)) blocks[k] = Object.fromEntries(['long', 'short'].map(dir => [dir, side(k, dir).slice(0, k === 'm5' ? 5 : 3).map(z => ({ lo: n(z.lo), hi: n(z.hi), stars: z.stars, ts: z.ts, ...(k === 'm5' ? { stop: n(dir === 'long' ? z.lo - pad : z.hi + pad) } : {}) }))]));
+    for (const k of Object.keys(TF)) blocks[k] = Object.fromEntries(['long', 'short'].map(dir => [dir, side(k, dir).slice(0, k === 'm5' ? 5 : 3).map(z => ({ lo: n(z.lo), hi: n(z.hi), stars: z.stars, seen: tests(list[k], z.at, dir, z.lo, z.hi), ts: z.ts, ...(k === 'm5' ? { stop: n(dir === 'long' ? z.lo - pad : z.hi + pad) } : {}) }))]));
     const lev = levels(list.d, dayNo(at)), ses = sessions(fine, at), range = k => big[k].range && { hi: n(big[k].range.hi), lo: n(big[k].range.lo) }, wide = big.h4.range, day = lev.find(l => l.tf === 'D');
     // Zonen aus dem Stundenbruch mit ihren Gründen; ohne gültige Zone die nächste am verteidigten Hoch oder Tief
     const zone = dir => {
       const up = dir === 'long', z = big.h1.zones[dir], base = big.h1.strong[dir], half = SET.zone.next * big.h1.atr, why = [], gone = z && z.broken ? { lo: n(z.lo), hi: n(z.hi) } : null;
-      const box = z && !z.broken ? { lo: z.lo, hi: z.hi, next: false } : base && (up ? price >= base.v : price <= base.v) ? { lo: up ? base.v : base.v - half, hi: up ? base.v + half : base.v, next: true } : null;
+      const box = z && !z.broken ? { lo: z.lo, hi: z.hi, at: z.at, next: false } : base && (up ? price >= base.v : price <= base.v) ? { lo: up ? base.v : base.v - half, hi: up ? base.v + half : base.v, at: base.i, next: true } : null;
       if (!box) return { box: null, gone };
       why.push(box.next ? 'strong' : z.turn ? 'choch' : 'bos'); if (!box.next && z.ob) why.push('h1');
       for (const k of ['h4', 'd']) if (small[k].blocks.some(o => o.dir === dir && o.stars >= SET.block.stars && o.lo <= box.hi && o.hi >= box.lo)) why.push(k);
@@ -177,7 +202,7 @@
       if (day && inside(up ? day.lo : day.hi)) why.push('prev');
       if (ses.asia && inside(up ? ses.asia.lo : ses.asia.hi)) why.push('asia');
       if (wide && (up ? (box.lo + box.hi) / 2 < (wide.hi + wide.lo) / 2 : (box.lo + box.hi) / 2 > (wide.hi + wide.lo) / 2)) why.push('half');
-      return { box: { lo: n(box.lo), hi: n(box.hi), next: box.next, stars: why.length, why }, gone };
+      return { box: { lo: n(box.lo), hi: n(box.hi), next: box.next, stars: why.length, seen: tests(list.h1, box.at, dir, box.lo, box.hi), why }, gone };
     };
     // Bruchlevel, die der Kurs seitdem nicht wieder berührt hat
     const open = k => ['long', 'short'].flatMap(dir => { const s = big[k]; return s.breaks.filter(b => b.dir === dir && s.bars.slice(b.i + 1).every(x => (dir === 'long' ? x.l > b.v : x.h < b.v)) && (dir === 'long' ? price > b.v : price < b.v)).slice(-3).map(b => ({ dir, v: n(b.v), ts: b.ts })); });
@@ -185,7 +210,7 @@
     const flat = k => { const l = list[k]; return ['hi', 'lo'].flatMap(s => l.filter((b, i) => b.h > b.l && (s === 'hi' ? Math.max(b.o, b.c) === b.h : Math.min(b.o, b.c) === b.l) && l.slice(i + 1).every(x => (s === 'hi' ? x.h <= b.h : x.l >= b.l)) && fine.every(x => x.ts < b.ts + TF[k] || (s === 'hi' ? x.h <= b.h : x.l >= b.l))).slice(-3).map(b => ({ side: s, v: n(s === 'hi' ? b.h : b.l), ts: b.ts }))); };
     const swing = l => l.length ? { v: n(l[l.length - 1].v), name: l[l.length - 1].name } : null, lost = small.m5.lost[small.m5.lost.length - 1], forms = patterns(big.m5);
     return {
-      v: 2, at, price: n(price), bias: Object.fromEntries(Object.keys(TF).map(k => [k, small[k].trend])), lost: lost ? { dir: lost.dir, ts: lost.lost } : null,
+      v: 3, at, price: n(price), bias: Object.fromEntries(Object.keys(TF).map(k => [k, small[k].trend])), lost: lost ? { dir: lost.dir, ts: lost.lost } : null,
       atr: { m5: n(small.m5.atr), h1: n(big.h1.atr), h4: n(big.h4.atr) }, blocks, sell: zone('short'), buy: zone('long'),
       range: { m15: range('m15'), h1: range('h1'), h4: range('h4') }, swings: { hi: swing(small.h1.highs), lo: swing(small.h1.lows), strongHi: small.h1.strong.short && n(small.h1.strong.short.v), strongLo: small.h1.strong.long && n(small.h1.strong.long.v) },
       levels: lev.map(l => ({ tf: l.tf, hi: n(l.hi), mid: n(l.mid), lo: n(l.lo) })), strong: strong(lev).map(s => ({ ...s, lo: n(s.lo), hi: n(s.hi) })),
@@ -194,6 +219,6 @@
     };
   }
 
-  TB.zonen = { SET, TF, gather, structure, patterns, levels, strong, sessions, read, dayNo, shift, START };
+  TB.zonen = { SET, TF, gather, structure, patterns, levels, strong, sessions, tests, entry, read, dayNo, shift, START };
   if (typeof module !== 'undefined') module.exports = TB.zonen;
 })(typeof window !== 'undefined' ? window : globalThis);
