@@ -303,29 +303,63 @@
   const KI = 'tagebuch333.ki.verhalten'; let ki = { ...((host && window.TB_HOST.ki) || {}) }, insight = host ? load(KI, null) : null, kiNext = 0;
   const REPORTS = 'tagebuch333.ki.berichte'; let reports = host ? load(REPORTS, {}) : {}; const reportsNow = () => (host ? reports : (K && K.reports) || {}), tries = {};
   /** Trades vor dem 22.12.2026: Sie zählen nicht für Einstiegsarten, zeigen aber, wie gehandelt wurde. */
-  const oldFacts = () => TB.verhalten.read(data.trades.filter(t => t.entryTs < TB.FRESH));
+  const noteOf = t => TB.group.noteOf(t, user.notes), oldFacts = () => TB.verhalten.read(data.trades.filter(t => t.entryTs < TB.FRESH), { rules: data.rules, breaks: data.breaks, noteOf });
   function askKi() {
     const f = oldFacts(); if (!host || !ki.login || ki.busy || f.n < 30) return;
     ki.busy = true; ki.error = ''; ki.asked = f; tell({ type: 'kiFrage', art: 'verhalten', facts: f });
+  }
+  // ── Neues vom Assistenten: Karte auf „Heute“, Verweis #assistent und Vorlesen mit einer Stimme auf dem Gerät ──
+  const SEEN = 'tagebuch333.ki.gelesen'; let seenKi = load(SEEN, 0), speaking = null, speakError = '', speakLines = [];
+  /** Das Neueste vom Assistenten: { at, week, r } oder null. week fehlt bei der Auswertung alter Trades. */
+  function newest() {
+    const r = K && (host ? insight : K.insight), rs = K ? reportsNow() : {}, w = Object.keys(rs).sort().pop(), l = [...(r && r.findings.length ? [{ at: r.at, r }] : []), ...(w ? [{ at: rs[w].at, week: w, r: rs[w] }] : [])];
+    return l.sort((a, b) => b.at - a.at)[0] || null;
+  }
+  const readKi = () => { const n = newest(); if (n && n.at > seenKi) store(SEEN, seenKi = n.at); };
+  /** #assistent führt von überall zum Assistenten. */
+  function toKi() { if (location.hash !== '#assistent') return; ui.part = 'ki'; history.replaceState(null, '', '#auswertung'); }
+  function linesOf(key) {
+    const r = host ? insight : K.insight, [k, i] = key.split(':');
+    if (k === 'woche') { const x = reportsNow()[i], R = TB.bericht.RULES; return TB.vorlesen.week(x, R[x.rule].text, x.kept && R[x.kept.rule] ? `${R[x.kept.rule].text} ${TB.bericht.said(x.kept)}` : null); }
+    return k === 'punkt' ? TB.vorlesen.finding(r.findings[i]) : TB.vorlesen[k === 'kurz' ? 'brief' : 'insight'](r);
+  }
+  const synth = window.speechSynthesis;
+  function hush() { speaking = null; speakLines = []; if (synth) synth.cancel(); }
+  function speak(key) {
+    const same = speaking === key; hush(); speakError = ''; if (same) return;
+    const all = synth.getVoices(), v = TB.vorlesen.voice(all);
+    if (!v && (host || all.length)) { speakError = host ? 'Auf diesem PC fehlt eine deutsche Stimme. Du bekommst sie in den Windows-Einstellungen unter „Zeit und Sprache“, „Spracherkennung“, „Stimmen hinzufügen“. Danach das Tagebuch neu starten.' : 'Auf diesem Gerät fehlt eine deutsche Stimme.'; return; }
+    speaking = key;
+    const lines = speakLines = linesOf(key).map(s => { const u = new SpeechSynthesisUtterance(s); u.lang = 'de-DE'; if (v) u.voice = v; return u; }); // Die Liste hält die Sätze fest, sonst räumt der Browser sie weg und meldet das Ende nicht
+    const done = e => { if (speakLines !== lines) return; if (e.type === 'error') speakError = 'Das Vorlesen hat nicht geklappt.'; hush(); redraw(); };
+    lines.forEach(u => { u.onerror = done; }); lines[lines.length - 1].onend = done; lines.forEach(u => synth.speak(u));
+  }
+  const ear = (key, label, second = true) => (synth ? `<button type="button" class="btn${second ? ' second' : ''}" data-act="say" data-v="${key}">${speaking === key ? 'Stopp' : label}</button>` : '');
+  const earError = () => (speakError ? `<p class="note" role="alert">${esc(speakError)}</p>` : '');
+  /** Karte auf „Heute“. Neu steht sie oben, gelesen ganz unten. */
+  function vNews(fresh) {
+    const n = newest(); if (!n || (n.at > seenKi) !== fresh) return '';
+    const more = !n.week && n.r.findings.length > 1 ? `, dazu ${pl(n.r.findings.length - 1, 'weiterer Punkt', 'weitere Punkte')}` : '';
+    return `<section class="card finding shotcard" id="neues"><h2>${fresh ? (n.week ? 'Neuer Wochenbericht' : 'Neu von deinem Assistenten') : 'Dein Assistent'}</h2><p>${esc(n.week ? n.r.title : n.r.findings[0].title)}${more}</p><p class="soft small">${n.week ? 'Wochenbericht' : 'Auswertung'} vom ${short(TB.dayOf(n.at))}</p><div class="chips" style="margin-top:12px"><a class="btn${fresh ? '' : ' second'}" href="#assistent">Ansehen</a>${ear(n.week ? `woche:${n.week}` : 'kurz', 'Kurz anhören')}</div>${earError()}</section>`;
   }
   const freshTrades = () => data.trades.filter(t => t.entryTs >= TB.FRESH);
   /** Wochenbericht: ab Montag für die Woche davor. War der PC aus, kommt er beim nächsten Start in derselben Woche. */
   function askReport(byHand) {
     const l = freshTrades(), w = TB.bericht.due(l, data.now, reports); if (!w || (!byHand && (tries[w] || 0) >= 3)) return;
-    tries[w] = (tries[w] || 0) + 1; ki.busy = true; ki.error = ''; ki.asked = TB.bericht.read(l, w, data.breaks, data.marks, TB.bericht.ruleFor(reports, w), Object.fromEntries(l.map(t => [t.id, exitOf(t)]))); tell({ type: 'kiFrage', art: 'woche', facts: { facts: ki.asked.facts } });
+    tries[w] = (tries[w] || 0) + 1; ki.busy = true; ki.error = ''; ki.asked = TB.bericht.read(l, w, data.breaks, data.marks, TB.bericht.ruleFor(reports, w), Object.fromEntries(l.map(t => [t.id, exitOf(t)])), { rules: data.rules, noteOf }); tell({ type: 'kiFrage', art: 'woche', facts: { facts: ki.asked.facts } });
   }
   /** Fragt von selbst, erst wenn der Verlauf vollständig geladen ist. Nach einem Fehler wartet er zwölf Stunden, von Hand geht es sofort. */
-  function autoKi() { if (!host || !K || !ki.login || ki.busy || Date.now() < kiNext || acct.busy || acct.progress || acct.error) return; if (!insight) askKi(); if (!ki.busy) askReport(); }
+  function autoKi() { if (!host || !K || !ki.login || ki.busy || Date.now() < kiNext || acct.busy || acct.progress || acct.error) return; if (!insight || insight.v !== TB.verhalten.V) askKi(); if (!ki.busy) askReport(); }
   function gotInsight(m) {
     const f = ki.asked; Object.assign(ki, m.ki, { error: m.error || '', asked: null });
     if (m.art === 'woche') {
       const r = m.result && f && TB.bericht.check(JSON.parse(m.result), f.facts);
-      if (r) { reports = Object.fromEntries(Object.entries({ ...reports, [f.week]: { ...r, at: Date.now(), n: f.n, kept: f.kept, facts: f.facts.filter(x => r.facts.includes(x.id)) } }).sort().slice(-26)); store(REPORTS, reports); soon(); tell({ type: 'remind', title: 'Dein Wochenbericht ist da', text: `Deine Regel für diese Woche: ${TB.bericht.RULES[r.rule].text}` }); }
+      if (r) { reports = Object.fromEntries(Object.entries({ ...reports, [f.week]: { ...r, at: Date.now(), n: f.n, kept: f.kept, facts: f.facts.filter(x => r.facts.includes(x.id)) } }).sort().slice(-26)); store(REPORTS, reports); soon(); tell({ type: 'remind', to: 'assistent', title: 'Dein Wochenbericht ist da', text: `Deine Regel für diese Woche: ${TB.bericht.RULES[r.rule].text}` }); }
       else { ki.error ||= 'Der Wochenbericht passte nicht zu deinen Zahlen und wurde verworfen. Der Assistent versucht es später noch einmal.'; kiNext = Date.now() + 12 * HOUR; }
       return redraw();
     }
     if (m.error) kiNext = Date.now() + 12 * HOUR;
-    if (m.result && f) { insight = { at: Date.now(), ...f, ...TB.verhalten.check(JSON.parse(m.result), f.facts) }; store(KI, insight); soon(); if (insight.findings.length) tell({ type: 'remind', title: 'Dein Assistent hat etwas gefunden', text: `${insight.findings[0].title}. Mehr unter Auswertung, Assistent.` }); }
+    if (m.result && f) { insight = { at: Date.now(), v: TB.verhalten.V, ...f, ...TB.verhalten.check(JSON.parse(m.result), f.facts) }; store(KI, insight); soon(); if (insight.findings.length) tell({ type: 'remind', to: 'assistent', title: 'Dein Assistent hat etwas gefunden', text: `${insight.findings[0].title}. Klicke hier zum Ansehen oder Anhören.` }); }
     redraw();
   }
   function remindPics() {
@@ -377,6 +411,7 @@
     if (m.step === 'klemme') return gotClip(m);
     if (m.step === 'bild') { const mine = fresh && fresh.id === m.id; if (m.data) { gotPic(m.id, m.data); if (mine && !fresh.ok) { fresh.ok = true; announce(); } return; } if (!m.error) { setTimeout(() => asked2.delete(m.id), 5000); return; } shown.delete(m.id); delete user.pics[m.id]; save(); picError = m.error; if (mine) { if (fresh.keys) failed(); fresh = null; } return redraw(); }
     if (m.step === 'bilder') { if (m.error) link.error = m.error; if (m.result) { asked2.clear(); redraw(); } return; }
+    if (m.step === 'hin') { location.hash = m.to; return; }
     if (m.step === 'ki') { Object.assign(ki, m.ki); return redraw(); }
     if (m.step === 'kiantwort') return gotInsight(m);
     if (m.step === 'kizugang') { Object.assign(ki, m.ki, { wait: false, formError: m.error || '' }); if (!m.error) { kiNext = 0; autoKi(); } return draw(); }
@@ -525,10 +560,11 @@
         <section class="card"><svg id="day" class="g" role="img" aria-label="Tagesverlauf mit Asia-Range und Ergebnissen"></svg></section>
         <div class="late">${vLage()}</div>
       </div><div class="col">
-        ${vWarn()}${vRule()}${vPicBox()}${rate.map(t => `<section class="card"><div class="bar-top" style="margin-bottom:2px"><h2 style="margin:0">Wie lief dieser Trade?</h2>${unrated.length > 1 ? `<span class="soft small">danach noch ${unrated.length - 1}</span>` : ''}</div><div class="bar-top"><a class="soft" href="#trade-${t.id}">${name(t)}, ${hm(t.entryTs)} Uhr, ${lots(t)}</a><b class="num">${usds(t.net)}</b></div>${rating(t)}</section>`).join('')}
+        ${vWarn()}${vNews(true)}${vRule()}${vPicBox()}${rate.map(t => `<section class="card"><div class="bar-top" style="margin-bottom:2px"><h2 style="margin:0">Wie lief dieser Trade?</h2>${unrated.length > 1 ? `<span class="soft small">danach noch ${unrated.length - 1}</span>` : ''}</div><div class="bar-top"><a class="soft" href="#trade-${t.id}">${name(t)}, ${hm(t.entryTs)} Uhr, ${lots(t)}</a><b class="num">${usds(t.net)}</b></div>${rating(t)}</section>`).join('')}
         ${open.length ? `<section class="card"><h2>Offen</h2><div class="rows">${open.map(t => `<a href="#trade-${t.id}"><span><b>${name(t)}</b><br><span class="soft small">${lots(t)} seit ${hm(t.entryTs)} Uhr, Risiko ${usd(t.risk)}</span></span><b class="num">${usds(t.openNet)}</b></a>`).join('')}</div></section>` : ''}
         ${data.opened.length ? `<section class="card"><h2>Von dir bestätigt</h2><div class="rows">${data.opened.map(c => `<div><span><b>${esc(TB.market(c.idx))} ${c.dir === 'long' ? 'Long' : 'Short'}</b><br><span class="soft small">Risiko ${usd(c.risk)}, wartet auf den PC</span></span><button class="link" data-act="undo" data-v="${esc(c.id)}">Entfernen</button></div>`).join('')}</div></section>` : ''}
         ${others.length ? `<section class="card"><h2>${rate.length ? 'Weitere Trades heute' : 'Trades heute'}</h2><div class="rows">${others.map(row).join('')}</div></section>` : ''}
+        ${vNews(false)}
       </div></div>
     </div>`;
   }
@@ -679,7 +715,7 @@
   /** Ein Wochenbericht: was auffiel, die Regel danach und ob die vorige gehalten hat. */
   function vReport(w, r) {
     const R = TB.bericht.RULES, k = r.kept;
-    return `<section class="card finding" id="bericht"><h2>${esc(r.title)}</h2><p class="soft small">Bericht für ${short(w)} bis ${short(TB.addDays(w, 6))}, ${pl(r.n, 'Trade', 'Trades')}</p><p>${esc(r.text)}</p><div class="rows proof">${r.facts.map(fact).join('')}</div></section>
+    return `<section class="card finding" id="bericht"><h2>${esc(r.title)}</h2><p class="soft small">Bericht für ${short(w)} bis ${short(TB.addDays(w, 6))}, ${pl(r.n, 'Trade', 'Trades')}</p><p>${esc(r.text)}</p><div class="chips" style="margin-top:12px">${ear(`woche:${w}`, 'Anhören')}</div><div class="rows proof">${r.facts.map(fact).join('')}</div></section>
       <section class="card panel"><h2>Deine Regel für die Woche danach</h2><p class="rule">${esc(R[r.rule].text)}</p><p class="soft small">${esc(r.why)}</p></section>
       ${k && R[k.rule] ? `<section class="card"><h2>Hat die vorige Regel gehalten?</h2><p>${esc(R[k.rule].text)}</p><p class="soft">${esc(TB.bericht.said(k))}</p></section>` : ''}`;
   }
@@ -690,7 +726,7 @@
     const c = TB.bericht.count(k, freshTrades().filter(t => TB.bericht.weekOf(t.entryTs) === w), data.breaks, data.marks);
     return `<section class="card" id="regel"><h2>Deine Regel diese Woche</h2><p>${esc(TB.bericht.RULES[k].text)}</p><p class="soft small">${c.broken ? `Bisher ${c.broken} Mal nicht eingehalten.` : c.chance ? 'Bisher eingehalten.' : 'Bisher kam sie noch nicht zum Tragen.'}</p></section>`;
   }
-  const LEVEL = { fakt: ['ok', 'gezählt'], klar: ['ok', 'deutlich'], moeglich: ['', 'kann Zufall sein'], offen: ['', 'offen'] };
+  const LEVEL = { fakt: ['ok', 'gezählt'], notiz: ['ok', 'deine Notiz'], klar: ['ok', 'deutlich'], moeglich: ['', 'Hinweis, nicht sicher'], offen: ['', 'offen'] };
   const fact = f => `<div><span>${esc(f.label)}<br><span class="soft small">${esc(f.text)}</span></span><span class="tag ${LEVEL[f.level][0]}">${LEVEL[f.level][1]}</span></div>`;
   function vInsight(parts) {
     const r = host ? insight : K && K.insight, top = (h, x) => `<div class="top"><div><h1>Dein Assistent</h1><div class="huge name">${h}</div><div class="soft">${x}</div></div>${parts}</div>`, card = x => `<section class="card">${x}</section>`;
@@ -704,9 +740,9 @@
       return `${w ? top('Wochenbericht', 'Jeden Montag für die Woche davor') : top('Noch keine Auswertung', why)}<div class="body">${weekly}${state || ki.login || !host ? state && card(state) : card('<a class="btn" href="#mehr">Zu den Einstellungen</a>')}${ki.error ? again('Noch einmal versuchen') : ''}</div>`;
     }
     const by = Object.fromEntries(r.facts.map(f => [f.id, f]));
-    return `${top(r.findings.length ? pl(r.findings.length, 'Auffälligkeit', 'Auffälligkeiten') : 'Nichts Auffälliges', `${pl(r.n, 'Trade', 'Trades')} vom ${short(r.from)} bis ${short(r.to)}, gelesen am ${short(TB.dayOf(r.at))}`)}<div class="body">${state && card(state)}${weekly}
-      ${r.findings.map(x => `<section class="card finding"><h2>${esc(x.title)}</h2><p>${esc(x.text)}</p><p class="note"><b>Zum Ausprobieren:</b> ${esc(x.tip)}</p><div class="rows proof">${x.facts.map(i => fact(by[i])).join('')}</div></section>`).join('')}
-      <p class="soft small" style="padding:0 4px">Die Zahlen hat das Programm gerechnet. Text und Vorschläge stammen von der KI und sind eine Einschätzung. Ein Unterschied zeigt nicht, woran er liegt.${r.dropped ? ` ${r.dropped === 1 ? 'Eine Aussage wurde' : `${r.dropped} Aussagen wurden`} weggelassen, weil sie nicht zu den Zahlen passt${r.dropped === 1 ? 'e' : 'en'}.` : ''}</p>
+    return `${top(r.findings.length ? pl(r.findings.length, 'Auffälligkeit', 'Auffälligkeiten') : 'Nichts Auffälliges', `${pl(r.n, 'Trade', 'Trades')}${r.legs > r.n ? ` aus ${r.legs} Positionen` : ''} vom ${short(r.from)} bis ${short(r.to)}, gelesen am ${short(TB.dayOf(r.at))}`)}<div class="body">${state && card(state)}${earError()}${weekly}
+      ${r.findings.length > 1 ? `<div class="chips">${ear('alles', 'Alle Punkte anhören', false)}</div>` : ''}${r.findings.map((x, i) => `<section class="card finding"><h2>${esc(x.title)}</h2><p>${esc(x.text)}</p><p class="note"><b>Zum Ausprobieren:</b> ${esc(x.tip)}</p><div class="chips" style="margin-top:12px">${ear(`punkt:${i}`, 'Anhören')}</div><div class="rows proof">${x.facts.map(k => fact(by[k])).join('')}</div></section>`).join('')}
+      <p class="soft small" style="padding:0 4px">Die Zahlen hat das Programm gerechnet. Text und Vorschläge stammen von der KI und sind eine Einschätzung. Ein Unterschied zeigt nicht, woran er liegt. „Hinweis, nicht sicher“ heißt: Der Unterschied fällt auf. Das Programm vergleicht aber vieles zugleich, und dabei sieht leicht auch ein Zufall so aus.${r.dropped ? ` ${r.dropped === 1 ? 'Eine Aussage wurde' : `${r.dropped} Aussagen wurden`} weggelassen, weil sie nicht zu den Zahlen passt${r.dropped === 1 ? 'e' : 'en'}.` : ''}</p>
       <details class="card metric"><summary><span>Alles, was die KI bekommen hat</span><b class="num">${r.facts.length}</b></summary><div class="rows proof">${r.facts.map(fact).join('')}</div></details>${again('Neu auswerten')}</div>`;
   }
   function numbers(list, s, parts, per) {
@@ -841,7 +877,7 @@
   function vKi() {
     if (!host || ki.limit == null) return '';
     const p = t => `<p class="soft">${t}</p>`, bad = t => (t ? `<p class="neg" role="alert">${esc(t)}</p>` : ''), cash = `Diesen Monat verbraucht: ${n1(ki.spent)} $ von ${nf(ki.limit, 0)} $.`;
-    if (!ki.login) return `<section class="card abgleich" id="ki"><h2>KI-Assistent</h2>${p('Hier hinterlegst du deinen Schlüssel von Anthropic. Er liegt nur in der Windows-Anmeldeinformationsverwaltung auf diesem PC. Die KI bekommt eine Zusammenfassung deiner Trades in Zahlen, nie deine Zugänge oder deinen Kontostand. Handeln kann sie nicht.')}<input type="password" id="kikey" aria-label="Schlüssel von Anthropic" placeholder="Schlüssel von Anthropic" autocomplete="off" spellcheck="false"><div class="chips"><button type="button" class="btn" data-act="ki" ${ki.wait ? 'disabled' : ''}>${ki.wait ? 'Prüft den Schlüssel …' : 'Verbinden'}</button></div>${p(`Bei ${nf(ki.limit, 0)} $ im Monat ist Schluss, das prüft das Programm vor jeder Anfrage.`)}${bad(ki.formError)}</section>`;
+    if (!ki.login) return `<section class="card abgleich" id="ki"><h2>KI-Assistent</h2>${p('Hier hinterlegst du deinen Schlüssel von Anthropic. Er liegt nur in der Windows-Anmeldeinformationsverwaltung auf diesem PC. Die KI bekommt eine Zusammenfassung deiner Trades in Zahlen, deine Grenzen, Notizen und Schlagworte, nie deine Zugänge oder deinen Kontostand. Handeln kann sie nicht.')}<input type="password" id="kikey" aria-label="Schlüssel von Anthropic" placeholder="Schlüssel von Anthropic" autocomplete="off" spellcheck="false"><div class="chips"><button type="button" class="btn" data-act="ki" ${ki.wait ? 'disabled' : ''}>${ki.wait ? 'Prüft den Schlüssel …' : 'Verbinden'}</button></div>${p(`Bei ${nf(ki.limit, 0)} $ im Monat ist Schluss, das prüft das Programm vor jeder Anfrage.`)}${bad(ki.formError)}</section>`;
     return `<section class="card abgleich" id="ki"><h2>KI-Assistent</h2>${p(`Verbunden. ${cash}`)}${p('Gezählt wird, was dieses Tagebuch verbraucht. Den genauen Betrag zeigt dir Anthropic.')}<div class="chips"><button type="button" class="btn second" data-act="kioff">${ui.sureKi ? 'Schlüssel wirklich löschen?' : 'Schlüssel löschen'}</button></div>${bad(ki.error)}</section>`;
   }
   /** Start mit Windows. Nur im Windows-Programm, das den Schalter kennt. */
@@ -946,7 +982,7 @@
 
   // ── Bedienung ──
   const ACT = {
-    period: v => { ui.period = v; }, ap: v => { ui.ap = v; }, part: v => { ui.part = v; }, dim: v => { ui.dim = v; }, month: v => { ui.month = v; }, lage: v => { ui.lage = v; }, levels: () => { ui.levels = !ui.levels; }, week: v => { ui.week = v; },
+    period: v => { ui.period = v; }, ap: v => { ui.ap = v; }, part: v => { ui.part = v; hush(); speakError = ''; if (v === 'ki') readKi(); }, say: v => speak(v), dim: v => { ui.dim = v; }, month: v => { ui.month = v; }, lage: v => { ui.lage = v; }, levels: () => { ui.levels = !ui.levels; }, week: v => { ui.week = v; },
     filter: v => { ui.filter = v; ui.shown = 40; }, more: () => { ui.shown += 60; }, allDays: () => { ui.day = null; },
     calday: v => { ui.day = v; location.hash = 'trades'; }, look: v => { look = v; store(LOOK, v); applyLook(); }, scene: v => { user.scene = v; save(); },
     mark: (v, d) => { const cur = (data.marks[d.id] || {})[d.k]; gather(d.id); const m = user.marks[d.id] ||= {}; m[d.k] = cur === v ? null : v; if (d.k === 'setup' && (data.marks[d.id] || {}).form) m.form = null; save(); },
@@ -1000,7 +1036,8 @@
   document.addEventListener('input', e => { if (e.target.id === 'note') { gather(e.target.dataset.id); (user.notes[e.target.dataset.id] ||= { text: '', tags: [] }).text = e.target.value; save(); } });
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && ck) closeSheet(); });
   document.addEventListener('paste', e => { const r = route(), l = [...(e.clipboardData ? e.clipboardData.files : [])].filter(f => f.type.startsWith('image/')); if (!K || ck || !l.length) return; if (r[0] === 'trade' && byId(r[1])) { e.preventDefault(); const id = byId(r[1]).id; addPics(l, id, guessArt(id)); } else if (host) { e.preventDefault(); addPics(l, LOOSE).then(() => tell({ type: 'fresh' })); } });
-  addEventListener('hashchange', () => { if (ck) closeSheet(); if (route()[0] !== 'trades' && route()[0] !== 'trade') ui.day = null; draw(true); });
+  document.addEventListener('visibilitychange', () => { if (host && document.visibilityState !== 'visible' && speaking) { hush(); redraw(); } }); if (synth) synth.getVoices(); // Der erste Aufruf lädt die Stimmen
+  addEventListener('hashchange', () => { hush(); speakError = ''; toKi(); if (route()[0] === 'auswertung' && ui.part === 'ki') readKi(); if (ck) closeSheet(); if (route()[0] !== 'trades' && route()[0] !== 'trade') ui.day = null; draw(true); });
   let w = innerWidth; addEventListener('resize', () => { if (innerWidth !== w) { w = innerWidth; if (!/TEXTAREA|INPUT/.test(document.activeElement.tagName)) draw(); } });
 
   // Link aus dem QR-Code: Der Schlüssel steht hinter dem # und verlässt das iPhone nicht.

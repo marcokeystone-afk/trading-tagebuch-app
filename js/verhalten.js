@@ -3,12 +3,12 @@
   'use strict';
   const TB = root.TB || require('./core.js');
   // Eigene Annahmen: kleinste Gruppe für einen Vergleich, „kurz danach“ und „deutlich größer“
-  const MIN_N = 10, SOON = 15, BIGGER = 1.25, SURE = 3; // SURE: Bei rund einem Dutzend Vergleichen gilt ein Unterschied erst ab drei Standardfehlern als deutlich
+  const MIN_N = 10, SOON = 15, BIGGER = 1.25, SURE = 3, V = 2, NOTES = 30, NOTE = 300; // V steigt, wenn neue Fakten dazukommen, dann wertet der PC einmal neu aus. // SURE: Bei rund einem Dutzend Vergleichen gilt ein Unterschied erst ab drei Standardfehlern als deutlich
   const nf = (v, d = 0) => Math.abs(v).toLocaleString('de-DE', { minimumFractionDigits: d, maximumFractionDigits: d });
   const usd = v => `${v < 0 && Math.round(-v) ? '−' : ''}${nf(Math.round(Math.abs(v)))} $`, pc = v => `${nf(v * 100)} %`, num = v => nf(v, 1);
   const median = l => { const s = [...l].sort((a, b) => a - b), m = s.length >> 1; return !s.length ? null : s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
   const nets = l => l.map(t => t.net), vari = l => { const m = TB.mean(l); return TB.sum(l.map(x => (x - m) ** 2)) / (l.length - 1); };
-  const group = l => `${l.length} Trades, im Schnitt ${usd(TB.mean(nets(l)))}, ${pc(l.filter(t => t.net > 0).length / l.length)} im Gewinn`;
+  const group = l => `${l.length} ${l.length === 1 ? 'Trade' : 'Trades'}, im Schnitt ${usd(TB.mean(nets(l)))}, ${pc(l.filter(t => t.net > 0).length / l.length)} im Gewinn`;
 
   /** Unterschied der mittleren Ergebnisse zweier Gruppen mit 95-%-Spanne. */
   function compare(a, b) {
@@ -22,10 +22,11 @@
     const byDay = {}; trades.forEach(t => (byDay[TB.dayOf(t.entryTs)] ||= []).push(t));
     return new Map(trades.map(t => [t, byDay[TB.dayOf(t.entryTs)].filter(x => x !== t && x.exitTs != null && x.exitTs <= t.entryTs).sort((a, b) => b.exitTs - a.exitTs)[0] || null]));
   }
-  /** Fakten über die Trades: { n, from, to, facts: [{ id, label, text, level }] }. level: fakt (gezählt), klar, moeglich oder offen (Vergleich). */
-  function read(trades) {
+  /** Fakten über die Trades: { n, legs, from, to, facts: [{ id, label, text, level }] }. level: fakt (gezählt), notiz (Marcos Worte), klar, moeglich oder offen (Vergleich). legs zählt die einzelnen Positionen.
+      rules sind die eingestellten Grenzen, breaks die Regelbrüche je Trade, noteOf liefert Notiz und Schlagworte eines Trades. */
+  function read(trades, { rules, breaks, noteOf } = {}) {
     const all = trades.filter(t => !TB.isOpen(t) && t.net != null).sort((a, b) => a.entryTs - b.entryTs), facts = [];
-    if (!all.length) return { n: 0, from: null, to: null, facts };
+    if (!all.length) return { n: 0, legs: 0, from: null, to: null, facts };
     const put = (id, label, text, level = 'fakt') => facts.push({ id, label, text, level });
     const versus = (id, label, a, an, b, bn) => {
       if (a.length < MIN_N || b.length < MIN_N) return a.length && put(id, label, `${an}: ${a.length} Trades. ${bn}: ${b.length} Trades. Für einen Vergleich sind das zu wenige.`, 'offen');
@@ -36,7 +37,14 @@
     all.forEach(t => (byDay[day(t)] ||= []).push(t));
     const wins = all.filter(t => t.net > 0), losses = all.filter(t => t.net < 0), days = Object.values(byDay), dayNets = days.map(l => TB.sum(nets(l)));
 
-    put('gesamt', 'Ergebnis', `${group(all)}, zusammen ${usd(TB.sum(nets(all)))}.`);
+    const legs = TB.sum(all.map(t => (t.legs || [t]).length));
+    put('gesamt', 'Ergebnis', `${group(all)}, zusammen ${usd(TB.sum(nets(all)))}.${legs > all.length ? ` Sie bestehen aus ${legs} einzelnen Positionen.` : ''}`);
+    if (rules) {
+      const over = dayNets.filter(x => -x > rules.maxLoss), on = (...k) => all.filter(t => ((breaks || {})[t.id] || []).some(b => k.includes(b))), past = on('tooMany', 'afterStop', 'afterLoss'), known = all.filter(t => t.risk != null), deep = losses.filter(t => -t.net > rules.maxRisk);
+      put('grenzen', 'Deine eingestellten Grenzen', `Höchstens ${rules.maxTrades} Trades am Tag. Schluss bei ${usd(rules.maxLoss)} Tagesverlust oder ${rules.maxStops} Stop-Losses. Höchstens ${usd(rules.maxRisk)} Risiko je Trade.`);
+      put('grenze_tag', 'An deinen heutigen Tagesgrenzen gemessen', `An ${over.length} von ${days.length} Tagen war der Verlust größer als ${usd(rules.maxLoss)}${over.length ? `, zusammen ${usd(TB.sum(over))}` : ''}. Nach dem Erreichen einer Tagesgrenze kamen noch ${past.length} Trades${past.length ? `, sie ergaben zusammen ${usd(TB.sum(nets(past)))}` : ''}.`);
+      put('grenze_trade', 'An deiner heutigen Grenze je Trade gemessen', `Geplantes Risiko über ${usd(rules.maxRisk)}: ${on('risk').length} von ${known.length} Trades mit bekanntem Risiko. Mehr als ${usd(rules.maxRisk)} verloren: ${deep.length} von ${all.length} Trades${deep.length ? `, zusammen ${usd(TB.sum(nets(deep)))}` : ''}.`);
+    }
     if (wins.length && losses.length) {
       const w = TB.mean(nets(wins)), v = -TB.mean(nets(losses)), min = l => median(l.map(t => (t.exitTs - t.entryTs) / TB.MIN));
       put('groesse', 'Gewinne und Verluste', `Durchschnittlicher Gewinn ${usd(w)}, durchschnittlicher Verlust ${usd(v)}. Für eine Null bräuchte es ${pc(v / (v + w))} Gewinner, es sind ${pc(wins.length / all.length)}.`);
@@ -70,7 +78,15 @@
       const [a, b] = split(t => { const h = TB.parts(t.entryTs, TB.DUBAI).h; return h >= from && h < to; });
       if (a.length >= MIN_N) versus(`zeit_${k}`, `Einstieg ${from} bis ${to} Uhr Dubai`, a, `${from} bis ${to} Uhr`, b, 'Andere Zeiten');
     }
-    return { n: all.length, from: day(all[0]), to: day(all[all.length - 1]), facts };
+    if (noteOf) {
+      const said = all.map(t => [t, noteOf(t)]), tags = [...new Set(said.flatMap(([, n]) => n.tags))];
+      tags.forEach((g, i) => {
+        const a = said.filter(([, n]) => n.tags.includes(g)).map(([t]) => t), b = all.filter(t => !a.includes(t)), label = `Schlagwort „${g}“`;
+        if (a.length >= MIN_N && b.length >= MIN_N) versus('schlagwort_' + i, label, a, `Mit „${g}“`, b, 'Ohne'); else put('schlagwort_' + i, label, `${group(a)}. Für einen Vergleich reicht die Zahl nicht.`);
+      });
+      said.filter(([, n]) => n.text.trim()).slice(-NOTES).forEach(([t, n], i) => { const s = n.text.trim().replace(/\s+/g, ' '); put('notiz_' + i, `Notiz vom ${day(t).split('-').reverse().join('.')}`, `${TB.market(t.idx)} ${t.dir === 'long' ? 'Long' : 'Short'}, Ergebnis ${usd(t.net)}: „${s.length > NOTE ? s.slice(0, NOTE) + ' …' : s}“`, 'notiz'); });
+    }
+    return { n: all.length, legs, from: day(all[0]), to: day(all[all.length - 1]), facts };
   }
 
   /** Zahlen in einem Text, einheitlich geschrieben: „1.250 $“ und „1250“ sind dieselbe. */
@@ -85,6 +101,6 @@
     return { findings: ok, dropped: list.length - ok.length };
   }
 
-  TB.verhalten = { read, before, usd, compare, check, MIN_N };
+  TB.verhalten = { read, before, usd, compare, check, MIN_N, V };
   if (typeof module !== 'undefined') module.exports = TB.verhalten;
 })(typeof window !== 'undefined' ? window : globalThis);

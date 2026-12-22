@@ -25,12 +25,12 @@
   const said = r => (!r.chance ? 'Spielte in dieser Woche keine Rolle.' : !r.broken ? `Bei ${r.chance} Trades immer eingehalten.` : `Bei ${r.chance} Trades ${r.broken} Mal nicht eingehalten, diese Trades ergaben zusammen ${V.usd(r.net)}.`);
 
   const R = v => `${v < 0 && Math.round(-v * 100) ? '−' : ''}${Math.abs(v).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} R`;
-  /** Fakten für den Bericht über die Woche ab Montag w. all sind die Trades seit dem 22.12.2026, last die Regel, die in dieser Woche galt, exits die Vergleiche der Ausstiege je Trade. */
-  function read(all, w, breaks, marks, last, exits) {
-    const week = V.read(of(all, w)), total = V.read(all.filter(t => weekOf(t.entryTs) <= w)), list = of(all, w), facts = [];
+  /** Fakten für den Bericht über die Woche ab Montag w. all sind die Trades seit dem 22.12.2026, last die Regel, die in dieser Woche galt, exits die Vergleiche der Ausstiege je Trade, rules die Grenzen, noteOf Notiz und Schlagworte. */
+  function read(all, w, breaks, marks, last, exits, { rules, noteOf } = {}) {
+    const x = { rules, breaks, noteOf }, week = V.read(of(all, w), x), total = V.read(all.filter(t => weekOf(t.entryTs) <= w), x), list = of(all, w), facts = [];
     const add = (f, id, label) => facts.push({ ...f, id, label });
-    for (const f of week.facts) if (f.level === 'fakt') add(f, 'woche_' + f.id, `Diese Woche: ${f.label}`); // Vergleiche innerhalb einer Woche wären fast immer Zufall
-    for (const f of total.facts) add(f, 'gesamt_' + f.id, `Seit 22. Dezember: ${f.label}`);
+    for (const f of week.facts) if (f.level === 'fakt' || f.level === 'notiz') add(f, 'woche_' + f.id, `Diese Woche: ${f.label}`); // Vergleiche innerhalb einer Woche wären fast immer Zufall
+    for (const f of total.facts) if (f.id !== 'grenzen' && f.level !== 'notiz') add(f, 'gesamt_' + f.id, `Seit 22. Dezember: ${f.label}`);
     const A = TB.ausstieg, s = A && exits ? A.summary(all.filter(t => weekOf(t.entryTs) <= w).map(t => exits[t.id])) : { rows: [] };
     for (const x of s.rows) if (x.k !== 'own') facts.push({ id: 'ausstieg_' + x.k, label: `Seit 22. Dezember: Ausstieg „${A.NAMES[x.k]}“`, level: x.level === 'wenig' ? 'offen' : x.level,
       text: `Nachgerechnet an ${s.n} Trades${x.level === 'wenig' ? ', für ein Urteil zu wenige' : ''}: im Schnitt ${R(x.mean)} je Trade, wie gehandelt ${R(s.rows[0].mean)}. Unterschied ${R(x.d)}, mögliche Spanne ${R(x.lo)} bis ${R(x.hi)}. 1 R ist das Risiko bis zum ersten Stop.` });
