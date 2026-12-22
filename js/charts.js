@@ -78,8 +78,8 @@
     if (lage) {
       // Nur was in der Nähe des Trades liegt, sonst staucht es den Chart
       const lo = Math.min(...bars.map(b => b.l)), hi = Math.max(...bars.map(b => b.h)), pad = (hi - lo) * 0.25, near = (a, b) => b >= lo - pad && a <= hi + pad;
-      for (const dir of ['long', 'short']) {
-        const z = TB.lage.nearest(lage, dir); if (!z || !near(z.lo, z.hi)) continue;
+      for (const z of lage.bands || ['long', 'short'].map(d => TB.lage.nearest(lage, d))) {
+        if (!z || !near(z.lo, z.hi)) continue; const { dir } = z;
         const c = css(dir === 'long' ? '--gain' : '--loss'), band = chart.addSeries(L.BaselineSeries, { baseValue: { type: 'price', price: z.lo }, topLineColor: c, topFillColor1: c + '26', topFillColor2: c + '26', bottomLineColor: 'transparent', bottomFillColor1: 'transparent', bottomFillColor2: 'transparent', lineWidth: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
         band.setData(bars.filter(b => b.ts >= z.ts).map(b => ({ time: sec(b.ts), value: z.hi })));
       }

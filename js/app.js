@@ -65,14 +65,20 @@
     if (!host || !K) return;
     let n = 0;
     for (const t of data.trades) {
-      if (t.entryTs < TB.FRESH || facts[t.id] || !K.past(t.idx, t.entryTs)) continue;
-      const f = TB.lage.facts(lage(t.idx, t.entryTs));
+      if (t.entryTs < TB.FRESH || (facts[t.id] && facts[t.id].v >= 2) || !K.past(t.idx, t.entryTs)) continue; // Einträge aus der älteren Rechnung werden neu gerechnet, solange die Kurse da sind
+      const f = situation(t.idx, t.entryTs);
       if (f && t.entryTs - f.at < 15 * TB.MIN) { facts = { ...facts, [t.id]: f }; n++; } // Bei einer Lücke in den Kursen lieber nichts als eine alte Lage
     }
     if (n) store(FACTS, facts);
   }
   /** Für das iPhone: ältere Einträge nur mit dem, was die Auswertung braucht. */
-  const slimFacts = now => Object.fromEntries(Object.entries(facts).map(([id, f]) => [id, now - f.at < 60 * TB.DAY ? f : { v: f.v, at: f.at, price: f.price, h1: f.h1, h4: f.h4, asia: f.asia }]));
+  const slimFacts = now => Object.fromEntries(Object.entries(facts).map(([id, f]) => [id, now - f.at < 30 * TB.DAY ? f : { v: f.v, at: f.at, price: f.price, h1: f.h1, h4: f.h4, asia: f.asia }]));
+  /** Marktlage zum Zeitpunkt ts, klein genug zum Speichern: Handelszeiten und Ereignisse, dazu Zonen, Trend und Level je Zeiteinheit unter z. */
+  function situation(idx, ts) {
+    const m = lage(idx, ts), f = m && m.m5 && TB.lage.facts(m); if (!f) return null;
+    const z = zones(idx, ts), { buy, sell, atr, pattern, early, ...rest } = f;
+    return z ? { ...rest, v: 2, h1: z.bias.h1, h4: z.bias.h4, m5: z.bias.m5, z } : { ...f, v: 2 };
+  }
   /** Kerzen für einen Trade: fertig, unterwegs vom Programm oder auf diesem Gerät nicht vorhanden. */
   const asked = new Set();
   function candles(idx, from, to, fine) {
@@ -81,22 +87,37 @@
     return null;
   }
   /** Marktlage eines Markts, gerechnet aus den Kerzen bis zum Zeitpunkt ts. */
-  const lageCache = {};
+  const lageCache = {}, zoneCache = {};
   function lage(idx, ts, salt) {
+    const b = barsTo(idx, ts, salt);
+    return !b ? K.savedLage(idx, ts) : (lageCache[b.key] ||= TB.lage.read(b.list));
+  }
+  /** Zonen, Trend und Level zum selben Zeitpunkt. Ohne durchgehend feine Kurse, also auf dem iPhone, gibt es sie nur am Trade gespeichert. */
+  function zones(idx, ts, salt) {
+    const b = barsTo(idx, ts, salt); if (!b || (K && !host)) return null;
+    if (!(b.key in zoneCache)) zoneCache[b.key] = TB.zonen.read({ bars: b.list, ...(K ? K.wide(idx) : {}) }, b.list[b.list.length - 1].ts + TB.konto.STEP);
+    return zoneCache[b.key];
+  }
+  /** Fertige Kerzen bis zum Zeitpunkt ts mit einem Schlüssel für die Zwischenspeicher, null ohne Kurse. */
+  function barsTo(idx, ts, salt) {
     if (K) {
-      const from = K.lageFrom(ts), l = K.candles(idx, from, ts, false) || candles(idx, from, ts + TB.DAY, false), b = l && l.filter(x => x.ts + TB.konto.STEP <= ts), key = b && b.length && [idx, b.length, b[b.length - 1].ts].join();
-      return !key ? K.savedLage(idx, ts) : (lageCache[key] ||= TB.lage.read(b));
+      const from = K.lageFrom(ts), l = K.candles(idx, from, ts, false) || candles(idx, from, ts + TB.DAY, false), list = l && l.filter(x => x.ts + TB.konto.STEP <= ts);
+      return list && list.length ? { list, key: [idx, list.length, list[list.length - 1].ts, K.wide(idx).d ? 1 : 0].join() } : null;
     }
-    const day = TB.dayOf(ts), key = [idx, ts, salt].join();
-    if (lageCache[key]) return lageCache[key];
-    const bars = []; let d = TB.addDays(day, -24);
+    const day = TB.dayOf(ts), key = [idx, ts, salt].join(), bars = []; let d = TB.addDays(day, -24);
     for (; d < day; d = TB.addDays(d, 1)) if (TB.weekday(d) < 5) bars.push(...S.bars(d, idx));
     if (TB.weekday(day) < 5) bars.push(...S.bars(day, idx, salt).filter(b => b.ts + S.STEP <= ts));
-    return (lageCache[key] = TB.lage.read(bars));
+    return { list: bars, key };
+  }
+  /** Was der Kurschart zeigt: die festgehaltenen Zonen des Trades oder die gerade gerechneten. */
+  function chartLage(t) {
+    const m = lage(t.idx, t.entryTs, t.salt), f = factsOf(t), z = (f && f.z) || (m && m.last && zones(t.idx, t.entryTs, t.salt)); if (!z) return m;
+    const near = dir => [dir === 'long' ? z.buy.box : z.sell.box, z.blocks.m5[dir][0]].filter(Boolean).map(b => ({ dir, lo: b.lo, hi: b.hi, ts: b.ts || 0 }));
+    return { ...m, bands: [...near('long'), ...near('short')] };
   }
   /** Nur was der Kurschart eines Trades von der Marktlage zeigt, klein genug für den Abgleich. */
-  const slimLage = t => { const m = K.candles(t.idx, K.lageFrom(t.entryTs), t.entryTs, false) && lage(t.idx, t.entryTs); return m && m.last ? { last: { c: m.last.c }, prev: m.prev, h1: { zones: ['long', 'short'].map(d => TB.lage.nearest(m, d)).filter(Boolean) } } : null; };
-  const lageNow = idx => { const ts = Math.min(data.now, data.synced); return lage(idx, ts, !K && TB.dayOf(ts) === today ? data.salts[idx] : ''); };
+  const slimLage = t => { const m = K.candles(t.idx, K.lageFrom(t.entryTs), t.entryTs, false) && chartLage(t); return m && m.last ? { last: { c: m.last.c }, prev: m.prev, bands: m.bands, h1: { zones: ['long', 'short'].map(d => TB.lage.nearest(m, d)).filter(Boolean) } } : null; };
+  const nowArgs = idx => { const ts = Math.min(data.now, data.synced); return [idx, ts, !K && TB.dayOf(ts) === today ? data.salts[idx] : '']; }, lageNow = idx => lage(...nowArgs(idx));
   const closed = () => data.trades.filter(t => !TB.isOpen(t)), byId = id => data.trades.find(t => t.id === id) || data.trades.find(t => t.legs && t.legs.some(l => l.id === id)), good = t => !data.breaks[t.id].length;
   const since = p => TB.periodFrom(p, data.now), within = p => { const s = since(p); return t => (p === 'fresh' ? t.entryTs >= s : t.exitTs > s); }, inPeriod = p => closed().filter(within(p));
   const flowsIn = p => { const s = since(p); return K ? K.flows.filter(f => f.ts > s) : []; }, restIn = p => { const s = since(p); return K ? K.rest.filter(x => x.ts > s) : []; }, net0 = l => TB.sum(l.map(t => t.net || 0));
@@ -350,15 +371,18 @@
     return ['Pause', `${TB.dayOf(n.start) === TB.dayOf(now) ? '' : `${dfmt(TB.dayOf(n.start), { weekday: 'long' })} `}ab ${hm(n.start)} Uhr`];
   }
   function trendLine(m) { const a = m.h1.trend, b = m.h4.trend; return !a || !b ? ['Noch unklar', 'zu wenige Kurse'] : a === b ? [a === 'long' ? 'Aufwärts' : 'Abwärts', 'auf 1 und 4 Stunden'] : ['Uneinig', `1 Std. ${WAY[a]}, 4 Std. ${WAY[b]}`]; }
+  /** Trend der fünf Zeiteinheiten als Pfeile, vom Tag bis zu 5 Minuten. */
+  const bias = z => ['d', 'h4', 'h1', 'm15', 'm5'].map(k => { const d = z.bias[k]; return `<span class="${d === 'long' ? 'pos' : d ? 'neg' : 'soft'}" aria-label="${d ? WAY[d] : 'unklar'}">${d === 'long' ? '▲' : d ? '▼' : '–'}</span>`; }).join(' ');
+  const REASON = { choch: '1H CHoCH', bos: '1H BOS', h1: '1H OB', h4: '4H OB', d: 'D OB' }, whyText = (b, dir) => b.why.map(w => REASON[w] || { strong: dir === 'long' ? '1H Strong Low' : '1H Strong High', prev: dir === 'long' ? 'PDL' : 'PDH', asia: dir === 'long' ? 'Asia Low' : 'Asia High', half: dir === 'long' ? '4H Discount' : '4H Premium' }[w]).join(' · ');
   const zoneText = (z, idx) => z ? `${p0(z.lo, idx)} bis ${p0(z.hi, idx)}, ${z.away ? `${p0(z.away, idx)} Punkte entfernt` : 'Kurs ist drin'}` : 'keine starke Zone in Sicht';
   function vLage() {
     const m = lageNow(ui.lage), pickIdx = `<div class="bar-top" style="margin-bottom:6px"><h2>Wo steht der Markt?</h2>${seg('lage', IDXS.map(i => [i, TB.market(i)]), ui.lage)}</div>`;
     if (!m) return `<section class="card">${pickIdx}<p class="note">Für ${TB.market(ui.lage)} liegen noch keine Kurse vor.</p></section>`;
     const a = m.asia, old = data.now - data.synced > data.rules.staleMin * TB.MIN, tr = trendLine(m), se = shut(m) ? ['Markt zu', `letzter Kurs ${short(TB.dayOf(m.now))} ${hm(m.now)} Uhr`] : sessionLine(data.now, ui.lage), P = v => p0(v, ui.lage), line = (l, sub, v) => `<div><span>${l}<br><span class="soft small">${sub}</span></span><b class="num">${v}</b></div>`;
-    const up = TB.lage.nearest(m, 'short'), dn = TB.lage.nearest(m, 'long'), out = a && a.out, past = TB.parts(data.now, TB.AMS).h >= 6;
+    const z = zones(...nowArgs(ui.lage)), away = b => b && { ...b, away: Math.max(0, b.lo - m.last.c, m.last.c - b.hi) }, up = z ? away(z.sell.box) : TB.lage.nearest(m, 'short'), dn = z ? away(z.buy.box) : TB.lage.nearest(m, 'long'), out = a && a.out, past = TB.parts(data.now, TB.AMS).h >= 6;
     const asia = !a ? 'fehlt' : !past ? 'läuft noch' : out ? `Schluss ${out === 'long' ? 'darüber' : 'darunter'}` : 'kein Ausbruch';
     return `<section class="card">${pickIdx}${old ? `<p class="note">Kurse vom letzten Stand, ${hm(data.synced)} Uhr.</p>` : ''}<div class="rows">
-      ${line('Trend', tr[1], tr[0])}${line('Handelszeit', se[1], se[0])}
+      ${z ? line('Trend', 'Tag, 4 Std., 1 Std., 15 Min., 5 Min.', bias(z)) : line('Trend', tr[1], tr[0])}${line('Handelszeit', se[1], se[0])}
       ${line('Asia-Range', a ? `${P(a.lo)} bis ${P(a.hi)}${past ? `, Hoch ${a.hiTaken ? 'geholt' : 'offen'}, Tief ${a.loTaken ? 'geholt' : 'offen'}` : ''}` : 'noch keine Kurse', asia)}
       ${line('Verkaufszone darüber', zoneText(up, ui.lage), up ? stars(up) : '–')}${line('Kaufzone darunter', zoneText(dn, ui.lage), dn ? stars(dn) : '–')}
       ${line('Vortag', 'Tief und Hoch', m.prev ? `${P(m.prev.lo)} bis ${P(m.prev.hi)}` : 'fehlt')}</div></section>`;
@@ -477,8 +501,23 @@
     const P = v => p0(v, t.idx), line = (l, v, sub) => `<div><span>${l}${sub ? `<br><span class="soft small">${sub}</span>` : ''}</span><b class="num">${v}</b></div>`, box = r => `${P(r.lo)} bis ${P(r.hi)}`;
     const zone = (l, z) => (z && z[0] ? line(l, box(z[0]), stars(z[0])) : line(l, 'keine')), way = d => (d ? WAY[d] : 'unklar');
     const last = [['sweep', 'Fehlausbruch'], ['retest', 'Rücktest'], ['pattern', ''], ['early', ''], ['turn', 'Wende']].filter(([k]) => f[k] && t.entryTs - f[k].ts <= 4 * 3600000).sort((a, b) => f[b[0]].ts - f[a[0]].ts).map(([k, l]) => line(l || TB.lage.FORMS[f[k].form], hm(f[k].ts), [way(f[k].dir), f[k].name, f[k].v == null ? '' : `bei ${P(f[k].v)}`].filter(Boolean).join(', ')));
+    if (f.z) return card(zoneFacts(t, f, { P, line, box, way, last }));
     return card(`<div class="rows">${line('Trend', TB.TREND[TB.trendOf(f, t.dir)], `1 Std. ${way(f.h1)}, 4 Std. ${way(f.h4)}`)}${line('Asia-Range', f.asia ? box(f.asia) : 'noch nicht fertig', f.asia ? TB.PLACE[TB.placeOf(f)] : '')}${f.sell ? zone('Verkaufszone', f.sell) + zone('Kaufzone', f.buy) : ''}${f.prev ? line('Vortag', box(f.prev)) : ''}${last.join('')}</div><p class="soft small" style="margin-top:10px">Eigene Rechnung, Stand ${hm(f.at)} Uhr. Zonen im TradingView-Bild können anders liegen.</p>`);
   }
+  /** Dieselben Angaben und Begriffe wie im Indikator auf dem Chart, damit sich beides nebeneinander vergleichen lässt. */
+  function zoneFacts(t, f, { P, line, box, way, last }) {
+    const z = f.z, zone = (name, s, dir) => (s.box ? line(name + (s.box.next ? ' (next)' : ''), `${box(s.box)}<br>${stars(s.box)}`, whyText(s.box, dir)) : line(name, 'keine')) + (s.gone ? line(`${name}, gebrochen`, box(s.gone)) : '');
+    const obs = (k, n) => ['short', 'long'].flatMap(dir => z.blocks[k][dir].slice(0, n).map(b => line(`${TFN[k]} ${dir === 'long' ? 'Bull' : 'Bear'} OB`, `${box(b)}<br>${stars(b)}`, b.stop == null ? '' : `Stop ${P(b.stop)}`))).join('');
+    const forms = z.patterns.map(p => line(TB.lage.FORMS[p.form], `Ziel ${P(p.target)}`, `Nackenlinie ${P(p.neck)}, ${p.broke ? `gebrochen um ${hm(p.broke)} Uhr` : 'noch nicht gebrochen'}`)).join('');
+    const near = z.levels.flatMap(l => [['High', l.hi], ['50 %', l.mid], ['Low', l.lo]].map(([s, v]) => ({ name: `${l.tf.replace(/^([WM])$/, '1$1')} ${s}`, v }))).sort((a, b) => Math.abs(a.v - z.price) - Math.abs(b.v - z.price)), taken = (ts, l) => `${l} ${ts ? `geholt ${hm(ts)}` : 'offen'}`;
+    const sess = Object.entries(z.sessions).map(([k, s]) => line({ asia: 'Asia', london: 'London', us: 'US' }[k], box(s), `${taken(s.hiTaken, 'Hoch')}, ${taken(s.loTaken, 'Tief')}`)).join('');
+    const breaks = ['h1', 'm15'].flatMap(k => z.open[k].map(b => line(`${TFN[k]} BOS ${b.dir === 'long' ? '▲' : '▼'}`, P(b.v), 'noch nicht wieder berührt'))).join(''), flat = ['h1', 'h4'].flatMap(k => z.flat[k].map(b => line(`${TFN[k]} flat`, P(b.v), b.side === 'hi' ? 'oben' : 'unten'))).join('');
+    const more = (name, x) => (x ? `<details class="metric"><summary><span>${name}</span></summary><div class="rows">${x}</div></details>` : '');
+    return `<div class="rows">${line('Trend', bias(z), `D, 4H, 1H, 15m, 5m${z.lost ? `. Zuletzt verloren: ${z.lost.dir === 'long' ? 'Käufer' : 'Verkäufer'}` : ''}`)}${zone('Sell Zone', z.sell, 'short')}${zone('Buy Zone', z.buy, 'long')}${obs('m5', 1)}${forms}${z.strong.filter(s => Math.min(Math.abs(s.lo - z.price), Math.abs(s.hi - z.price)) <= 3 * z.atr.h1).map(s => line('Strong Zone', s.lo === s.hi ? P(s.lo) : box(s))).join('')}${last.filter(Boolean).join('')}</div>
+      ${more('Order Blocks', obs('m5', 5) + ['m15', 'h1', 'h4', 'd'].map(k => obs(k, 3)).join(''))}${more('Vorperioden', near.map(l => line(l.name, P(l.v))).join(''))}${more('Sitzungen', sess)}${more('Ranges', ['h4', 'h1', 'm15'].filter(k => z.range[k]).map(k => line(TFN[k], box(z.range[k]))).join(''))}${more('Offene Brüche und Kerzen ohne Docht', breaks + flat)}
+      <p class="soft small" style="margin-top:10px">Eigene Rechnung, Stand ${hm(f.at)} Uhr, aus den Kursen von Capital.com. Einzelne Zonen können vom TradingView-Bild abweichen. Liquidität mit Punkten lässt sich nicht nachrechnen, dafür ist das Bild da.</p>`;
+  }
+  const TFN = { m5: '5m', m15: '15m', h1: '1H', h4: '4H', d: 'D' };
   const TAGS = ['Ausbruch sauber', 'Zu spät rein', 'Nachrichten', 'Ungeduld', 'Frust', 'Müde'];
   function vTrade(id) {
     const t = byId(id); if (!t) return `<div class="top"><h1>${K ? 'Diesen Trade gibt es hier nicht.' : 'Diesen Trade gibt es in der gewählten Beispielsituation nicht.'}</h1></div><div class="body"><a class="back" href="#trades">Zu den Trades</a></div>`;
@@ -626,7 +665,7 @@
     const p = t => `<p class="soft">${t}</p>`, bad = t => (t ? `<p class="neg" role="alert">${esc(t)}</p>` : ''), f = (id, l, type) => `<input type="${type}" id="${id}" aria-label="${l}" placeholder="${l}" autocomplete="off" spellcheck="false">`;
     if (!acct.login) return `<section class="card abgleich"><h2>Capital.com</h2>${p('Hier hinterlegst du den API-Schlüssel deines Kontos. Er liegt nur in der Windows-Anmeldeinformationsverwaltung auf diesem PC. Das Tagebuch liest nur: Aufträge sind im Programm gesperrt.')}${f('capkey', 'API-Schlüssel', 'password')}${f('capuser', 'E-Mail-Adresse bei Capital.com', 'text')}${f('cappass', 'Kennwort des API-Schlüssels', 'password')}<div class="chips"><button type="button" class="btn" data-act="capital" ${acct.wait ? 'disabled' : ''}>${acct.wait ? 'Prüft den Zugang …' : 'Verbinden'}</button></div>${bad(acct.formError)}</section>`;
     const n = K ? data.trades.length : 0, off = K && K.account.currency && K.account.currency !== 'USD';
-    return `<section class="card abgleich"><h2>Capital.com</h2>${p(acct.progress ? `Lädt noch: ${esc(acct.progress)}` : K ? `Verbunden. ${pl(n, 'Trade', 'Trades')} ${K.control && K.control.from ? `seit ${dfmt(TB.dayOf(K.control.from), { day: 'numeric', month: 'long', year: 'numeric' })}` : ''}, ${stand()}.` : 'Verbunden. Die ersten Daten werden geladen …')}${off ? `<p class="note">Dieses Konto läuft in ${esc(K.account.currency)}. Beträge tragen trotzdem ein $, deine Limits passen dann nicht.</p>` : ''}${control()}${K && K.notes.length ? `<details class="metric"><summary><span>Was fehlt</span><b class="num">${K.notes.length}</b></summary><p>${K.notes.map(esc).join('<br>')}</p></details>` : ''}<div class="chips">${acct.error ? '<button type="button" class="btn" data-act="capitalretry">Noch einmal</button>' : ''}${K ? '<button type="button" class="btn second" data-act="report">Prüfbericht speichern</button>' : ''}<button type="button" class="btn second" data-act="capitaloff">${ui.sureOff ? 'Zugang wirklich löschen?' : 'Zugang löschen'}</button></div>${bad(acct.error)}</section>`;
+    return `<section class="card abgleich"><h2>Capital.com</h2>${p(acct.progress ? `Lädt noch: ${esc(acct.progress)}` : K ? `Verbunden. ${pl(n, 'Trade', 'Trades')} ${K.control && K.control.from ? `seit ${dfmt(TB.dayOf(K.control.from), { day: 'numeric', month: 'long', year: 'numeric' })}` : ''}, ${stand()}.` : 'Verbunden. Die ersten Daten werden geladen …')}${off ? `<p class="note">Dieses Konto läuft in ${esc(K.account.currency)}. Beträge tragen trotzdem ein $, deine Limits passen dann nicht.</p>` : ''}${control()}${K && K.notes.length ? `<details class="metric"><summary><span>Was fehlt</span><b class="num">${K.notes.length}</b></summary><p>${K.notes.map(esc).join('<br>')}</p></details>` : ''}<div class="chips">${acct.error ? '<button type="button" class="btn" data-act="capitalretry">Noch einmal</button>' : ''}${K ? '<button type="button" class="btn second" data-act="report">Prüfbericht speichern</button><button type="button" class="btn second" data-act="prices">Kurse zum Vergleich speichern</button>' : ''}<button type="button" class="btn second" data-act="capitaloff">${ui.sureOff ? 'Zugang wirklich löschen?' : 'Zugang löschen'}</button></div>${bad(acct.error)}</section>`;
   }
   function vMore() {
     const r = data.rules, f = (k, l, h) => `<label class="f"><span>${l}<br><span class="soft small">${h}</span></span><input type="number" inputmode="numeric" min="1" id="r-${k}" data-rule="${k}" value="${r[k]}"></label>`;
@@ -711,7 +750,7 @@
     if ($('#hist')) C.histogram($('#hist'), TB.stats(inPeriod(ui.ap), 1e5).rs);
     for (const b of document.querySelectorAll('.shots [data-act=pic]')) if (!shown.has(b.dataset.v)) wantPic(b.dataset.v);
     if ($('#price') && K) return priceReal(byId(id));
-    if ($('#price')) { const t = byId(id), day = TB.dayOf(t.entryTs), all = S.bars(day, t.idx, t.salt), rg = S.rangeOf(day, all); C.price($('#price'), all.filter(b => b.ts < data.now && b.ts < (t.exitTs || data.now) + 90 * TB.MIN), { ...rg, end: TB.asiaRange(day).end }, t, ui.levels ? lage(t.idx, t.entryTs, t.salt) : null); }
+    if ($('#price')) { const t = byId(id), day = TB.dayOf(t.entryTs), all = S.bars(day, t.idx, t.salt), rg = S.rangeOf(day, all); C.price($('#price'), all.filter(b => b.ts < data.now && b.ts < (t.exitTs || data.now) + 90 * TB.MIN), { ...rg, end: TB.asiaRange(day).end }, t, ui.levels ? chartLage(t) : null); }
   }
 
   function priceReal(t) {
@@ -720,7 +759,7 @@
     const l = K.candles(t.idx, from, to, true) || (host ? candles(t.idx, K.lageFrom(t.entryTs), t.entryTs + 6 * TB.DAY, true) : null), b = l && l.filter(x => x.ts >= from && x.ts < to);
     if (!b || !b.length) { el.classList.add('wait'); el.innerHTML = `<p class="soft">${!host ? 'Kurse zu älteren Trades zeigt das Tagebuch auf dem PC.' : l ? 'Für diesen Trade liegen keine Kurse vor.' : 'Kurse werden geladen …'}</p>`; return; }
     const a = b.filter(x => x.ts >= asia.start && x.ts < asia.end), rg = a.length ? { hi: Math.max(...a.map(x => x.h)), lo: Math.min(...a.map(x => x.l)), start: asia.start, end: asia.end } : null;
-    C.price(el, b, rg, t, ui.levels ? lage(t.idx, t.entryTs) : null);
+    C.price(el, b, rg, t, ui.levels ? chartLage(t) : null);
   }
 
   // ── Bedienung ──
@@ -746,7 +785,7 @@
     scan: () => { link.error = ''; setTimeout(() => TB.scan(t => { const bad = pairWith(t); if (!bad) { refresh(); draw(); } return bad; })); },
     copypair: () => { navigator.clipboard.writeText(Y.phone.code()).then(() => { link.done = 'Kopiert'; draw(); }, () => { link.error = 'Kopieren ging nicht. Bitte erlaube es in Safari.'; draw(); }); },
     capital: () => { const v = id => $(id).value, login = { apiKey: v('#capkey'), user: v('#capuser'), password: v('#cappass') }; acct.wait = true; acct.formError = ''; tell({ type: 'capital', login }); },
-    capitaloff: () => { if (!ui.sureOff) { ui.sureOff = true; return; } ui.sureOff = false; tell({ type: 'capitalOff' }); }, capitalretry: () => { acct.error = ''; tell({ type: 'capitalRetry' }); }, report: () => tell({ type: 'report' }),
+    capitaloff: () => { if (!ui.sureOff) { ui.sureOff = true; return; } ui.sureOff = false; tell({ type: 'capitalOff' }); }, capitalretry: () => { acct.error = ''; tell({ type: 'capitalRetry' }); }, report: () => tell({ type: 'report' }), prices: () => tell({ type: 'prices' }),
     reset: () => { if (!ui.sure) { ui.sure = true; return; } ui.sure = false; user = { ...blank(), pics: user.pics }; save(); },
   };
   document.addEventListener('click', e => {
