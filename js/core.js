@@ -72,8 +72,8 @@
         if (t.entryTs < rangeEnd) b.push('early');
         if (i >= rules.maxTrades) b.push('tooMany');
         if (closed.filter(x => x.exitReason === 'stop').length >= rules.maxStops) b.push('afterStop');
-        if (-closed.reduce((s, x) => s + x.net, 0) >= rules.maxLoss) b.push('afterLoss');
-        if (closed.some(x => x.net < 0 && t.entryTs - x.exitTs <= rules.reentryMin * MIN)) b.push('reentry');
+        if (-closed.reduce((s, x) => s + (x.net || 0), 0) >= rules.maxLoss) b.push('afterLoss');
+        if (closed.some(x => x.net != null && x.net < 0 && t.entryTs - x.exitTs <= rules.reentryMin * MIN)) b.push('reentry');
         if (t.risk != null && t.risk > rules.maxRisk + 0.5) b.push('risk');
         if (m.place === 'away') b.push('away');
         if (m.setup === 'zone' && !tradable(t.entryTs)) b.push('offTime');
@@ -94,9 +94,11 @@
   }
 
   /** Größter Rückgang vom höchsten Stand, gerechnet auf abgeschlossene Trades. */
-  function drawdown(trades, startBalance) {
+  function drawdown(trades, startBalance, flows) {
     let bal = startBalance, peak = startBalance, max = 0, pct = 0;
+    const cash = [...(flows || [])].sort((a, b) => (a.day < b.day ? -1 : 1));
     for (const t of trades) {
+      for (const d = cash.length ? dayOf(t.exitTs) : ''; cash.length && cash[0].day <= d;) { const f = cash.shift(); bal += f.amount; peak += f.amount; } // Einzahlungen sind kein Gewinn, Auszahlungen kein Rückgang
       bal += t.net;
       if (bal > peak) peak = bal;
       if (peak - bal > max) max = peak - bal;
@@ -113,6 +115,7 @@
     let bal = startBalance, k = 1;
     for (const d of Object.keys(days).sort()) {
       bal += days[d].flow;               // Buchung zählt ab Tagesbeginn
+      if (days[d].net && !(bal > 0)) return null; // Kontostand unbekannt oder null: keine Rendite statt einer falschen
       if (bal > 0) k *= 1 + days[d].net / bal;
       bal += days[d].net;
     }
@@ -121,14 +124,14 @@
 
   /** Alle Kennzahlen für abgeschlossene Trades. Was nicht berechenbar ist, bleibt null und wird als fehlend gezeigt. */
   function stats(all, startBalance, flows) {
-    const trades = all.filter(t => !isOpen(t)).sort((a, b) => a.exitTs - b.exitTs);
+    const trades = all.filter(t => !isOpen(t) && t.net != null).sort((a, b) => a.exitTs - b.exitTs);
     const wins = trades.filter(t => t.net > 0), losses = trades.filter(t => t.net < 0);
     const rs = trades.map(rOf).filter(r => r != null);
     const gw = sum(wins.map(t => t.net)), gl = -sum(losses.map(t => t.net));
     const avgWin = mean(wins.map(t => t.net)), avgLoss = losses.length ? gl / losses.length : null;
     let streak = 0, worst = 0;
     for (const t of trades) { streak = t.net < 0 ? streak + 1 : 0; worst = Math.max(worst, streak); }
-    const dd = drawdown(trades, startBalance);
+    const dd = drawdown(trades, startBalance ?? 0, flows);
     const avgR = mean(rs);
     let ci = null;
     if (rs.length > 1) {
@@ -138,17 +141,17 @@
     const ex = trades.filter(t => t.risk > 0 && t.mfe != null && t.mae != null);
     const exWins = ex.filter(t => t.net > 0 && t.mfe > 0);
     const dur = a => mean(a.map(t => (t.exitTs - t.entryTs) / MIN));
-    const financing = sum(trades.map(t => t.financing || 0)), spread = sum(trades.map(t => t.spreadCost || 0));
+    const known = k => { const l = trades.filter(t => t[k] != null); return l.length ? sum(l.map(t => t[k])) : null; }, financing = known('financing'), spread = known('spreadCost');
     return {
       n: trades.length, wins: wins.length, losses: losses.length,
-      net: sum(trades.map(t => t.net)), roi: trades.length ? roi(trades, startBalance, flows) : null,
+      net: sum(trades.map(t => t.net)), roi: trades.length && startBalance != null ? roi(trades, startBalance, flows) : null,
       winRate: trades.length ? wins.length / trades.length : null,
       avgWin, avgLoss, payoff: avgWin != null && avgLoss ? avgWin / avgLoss : null,
       breakEven: avgWin != null && avgLoss != null ? avgLoss / (avgWin + avgLoss) : null,
       profitFactor: gl > 0 ? gw / gl : null,
       perTrade: mean(trades.map(t => t.net)),
       rCount: rs.length, sumR: rs.length ? sum(rs) : null, avgR, rs, ci,
-      ddAbs: dd.abs, ddPct: dd.pct, lossStreak: worst,
+      ddAbs: dd.abs, ddPct: startBalance > 0 || (flows || []).length ? dd.pct : null, lossStreak: worst,
       avgRisk: mean(trades.filter(t => t.risk > 0).map(t => t.risk)),
       maxRisk: trades.reduce((m, t) => Math.max(m, t.risk || 0), 0) || null,
       mfeR: mean(ex.map(t => t.mfe / t.risk)), maeR: mean(ex.map(t => t.mae / t.risk)),
@@ -180,14 +183,15 @@
   /** counted: am iPhone als „eröffnet“ bestätigte Trades, die der PC noch nicht kennt: [{ risk }] */
   function dayState(trades, day, rules, counted) {
     const list = trades.filter(t => dayOf(t.entryTs) === day), closed = list.filter(t => !isOpen(t)), open = list.filter(isOpen), extra = counted || [];
-    const net = sum(closed.map(t => t.net)), stops = closed.filter(t => t.exitReason === 'stop').length;
+    const net = sum(closed.map(t => t.net || 0)), stops = closed.filter(t => t.exitReason === 'stop').length;
     const openRisk = sum(open.map(t => t.risk || 0)) + sum(extra.map(c => c.risk || 0));
     const count = list.length + extra.length;
     let stopReason = null;
     if (stops >= rules.maxStops) stopReason = 'stop';
     else if (-net >= rules.maxLoss) stopReason = 'loss';
     else if (count >= rules.maxTrades) stopReason = 'count';
-    return { count, net, stops, openRisk, left: stopReason ? 0 : rules.maxTrades - count, stopReason,
+    const unknown = open.filter(t => t.risk == null).length + closed.filter(t => t.net == null).length; // Risiko oder Ergebnis fehlt: Das Limit lässt sich nicht sicher prüfen
+    return { count, net, stops, openRisk, unknown, left: stopReason ? 0 : rules.maxTrades - count, stopReason,
       budget: Math.max(0, rules.maxLoss + Math.min(0, net) - openRisk) };
   }
 
@@ -204,7 +208,7 @@
     else if (!state.stopReason && input.risk > state.budget) no.push('budget');
     if (input.place === 'away') no.push('away'); else if (input.place == null) open.push('place');
     const stale = now - syncedTs > rules.staleMin * MIN;
-    const verdict = no.length ? 'no' : open.length ? 'open' : stale ? 'unchecked' : 'ok';
+    const verdict = no.length ? 'no' : open.length ? 'open' : stale || state.unknown ? 'unchecked' : 'ok';
     return { verdict, no, open, stale };
   }
 

@@ -1,0 +1,61 @@
+// Echte Daten aus dem Konto. Bietet der Oberfläche dasselbe wie sample.js, aber ohne etwas zu erfinden: Was fehlt, bleibt null.
+(function (root) {
+  'use strict';
+  const TB = root.TB, STEP = 5 * TB.MIN, H1 = 60 * TB.MIN, INDICES = ['DE40', 'FR40', 'EU50'], LAGE_DAYS = 25;
+  const unpack = l => l.map(([ts, o, h, l2, c, v]) => ({ ts, o, h, l: l2, c, v })), pack = b => [b.ts, b.o, b.h, b.l, b.c, b.v];
+
+  /** Fasst ältere Kerzen zu Stunden zusammen. Für Trend und Zonen genügt das, für den Kurschart nicht. */
+  function thin(list, fineFrom) {
+    const out = []; let a = null;
+    for (const b of list) {
+      if (b.ts >= fineFrom) { if (a) { out.push(a); a = null; } out.push(b); continue; }
+      const ts = Math.floor(b.ts / H1) * H1;
+      if (a && a.ts === ts) { a.h = Math.max(a.h, b.h); a.l = Math.min(a.l, b.l); a.c = b.c; a.v += b.v; } else { if (a) out.push(a); a = { ...b, ts }; }
+    }
+    if (a) out.push(a);
+    return out;
+  }
+
+  /** Ordnet jedem bestätigten Check höchstens einen Trade zu: gleicher Markt, gleiche Richtung, höchstens eine halbe Stunde auseinander. */
+  function match(checks, trades) {
+    const free = new Set(trades), hit = {};
+    for (const c of [...checks].sort((a, b) => a.ts - b.ts)) {
+      const t = [...free].filter(t => t.idx === c.idx && t.dir === c.dir && Math.abs(t.entryTs - c.ts) <= 30 * TB.MIN).sort((a, b) => Math.abs(a.entryTs - c.ts) - Math.abs(b.entryTs - c.ts))[0];
+      if (t) { free.delete(t); hit[c.id] = t; }
+    }
+    return hit;
+  }
+
+  function create() {
+    const me = { trades: [], flows: [], notes: [], spread: {}, account: {}, synced: 0, fine: 0, INDICES, STEP };
+    let bars = {}, extra = [];
+    /** Übernimmt einen Stand. Ohne Kurse bleiben die bisherigen stehen. */
+    me.take = s => {
+      me.rawFlows = s.flows || [];
+      Object.assign(me, { trades: s.trades, notes: s.notes || [], spread: s.spread || {}, account: s.account || {}, synced: s.synced, flows: (s.flows || []).map(f => ({ day: TB.dayOf(f.ts), amount: f.amount })) });
+      if (s.bars) { bars = Object.fromEntries(Object.entries(s.bars).map(([k, l]) => [k, unpack(l)])); me.fine = s.fine || 0; }
+      const net = TB.sum(s.trades.map(t => t.net || 0)) + TB.sum(me.flows.map(f => f.amount));
+      me.start = me.account.cash == null ? null : me.account.cash - net;
+    };
+    me.addBars = k => { extra = [...extra.filter(x => x.epic !== k.epic).slice(-6), { ...k, bars: unpack(k.bars) }]; };
+    /** Kerzen eines Zeitraums oder null, wenn sie hier nicht vorliegen. fine verlangt durchgehend 5-Minuten-Kerzen. */
+    me.candles = (idx, from, to, fine) => {
+      const l = bars[idx];
+      if (l && l.length && (fine ? from >= me.fine && l[0].ts <= from : l[0].ts <= from + 4 * TB.DAY)) return l.filter(b => b.ts >= from && b.ts < to);
+      const x = extra.find(e => e.epic === idx && e.from <= from && e.to >= to);
+      return x ? x.bars.filter(b => b.ts >= from && b.ts < to) : null;
+    };
+    /** Was die Marktlage zum Zeitpunkt ts braucht. */
+    me.lageFrom = ts => ts - LAGE_DAYS * TB.DAY;
+    me.pack = now => {
+      const fine = TB.zoned(TB.addDays(TB.dayOf(now), -4), 0, 0, TB.DUBAI);
+      return { v: 1, account: me.account, synced: me.synced, notes: me.notes, trades: me.trades, spread: me.spread, flows: me.rawFlows, fine,
+        bars: Object.fromEntries(Object.entries(bars).map(([k, l]) => [k, thin(l.filter(b => b.ts >= (INDICES.includes(k) ? me.lageFrom(now) - 2 * TB.DAY : fine)), fine).map(pack)])) };
+    };
+    return me;
+  }
+  const valid = s => !!s && Array.isArray(s.trades) && Number.isFinite(s.synced) && s.trades.every(t => typeof t.id === 'string' && /^[\w-]{1,60}$/.test(t.id) && typeof t.idx === 'string' && Number.isFinite(t.entryTs) && Number.isFinite(t.entry));
+
+  TB.konto = { INDICES, STEP, create, match, thin, valid };
+  if (typeof module !== 'undefined') module.exports = TB.konto;
+})(typeof window !== 'undefined' ? window : globalThis);

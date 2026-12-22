@@ -70,8 +70,8 @@
     const s = chart.addSeries(L.CandlestickSeries, { upColor: css('--gain'), downColor: css('--loss'), wickUpColor: css('--gain'), wickDownColor: css('--loss'), borderVisible: false, priceLineVisible: false, lastValueVisible: false });
     s.setData(bars.map(b => ({ time: sec(b.ts), open: b.o, high: b.h, low: b.l, close: b.c })));
     // Asia-Range als Fläche zwischen Hoch und Tief
-    const box = chart.addSeries(L.BaselineSeries, { baseValue: { type: 'price', price: range.lo }, topLineColor: css('--axis'), topFillColor1: css('--gain') + '2E', topFillColor2: css('--gain') + '2E', bottomLineColor: 'transparent', bottomFillColor1: 'transparent', bottomFillColor2: 'transparent', lineWidth: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
-    box.setData(bars.filter(b => b.ts < range.end).map(b => ({ time: sec(b.ts), value: range.hi })));
+    const box = chart.addSeries(L.BaselineSeries, { baseValue: { type: 'price', price: range ? range.lo : 0 }, topLineColor: css('--axis'), topFillColor1: css('--gain') + '2E', topFillColor2: css('--gain') + '2E', bottomLineColor: 'transparent', bottomFillColor1: 'transparent', bottomFillColor2: 'transparent', lineWidth: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
+    if (range) box.setData(bars.filter(b => b.ts >= (range.start || 0) && b.ts < range.end).map(b => ({ time: sec(b.ts), value: range.hi })));
     if (lage) {
       // Nur was in der Nähe des Trades liegt, sonst staucht es den Chart
       const lo = Math.min(...bars.map(b => b.l)), hi = Math.max(...bars.map(b => b.h)), pad = (hi - lo) * 0.25, near = (a, b) => b >= lo - pad && a <= hi + pad;
