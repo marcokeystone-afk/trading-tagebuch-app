@@ -33,9 +33,12 @@
     const max = Math.max(1, ...items.map(i => Math.abs(i.v))), h = v => Math.max(3, Math.abs(v) / max * 34);
     const hour = t => TB.parts(t, TB.DUBAI).h + ' Uhr';
     let g = `<rect x="0" y="12" width="${x(rg.end)}" height="88" rx="10" fill="var(--range)"/><text x="10" y="92">Asia-Range</text><path d="M0 ${mid}H${W}" stroke="var(--axis)"/><path d="M${x(now)} 12V100" stroke="var(--axis)"/><text x="${x(now) + 5}" y="98">jetzt</text>`;
-    items.forEach((i, n) => {
+    // Beträge nur dort anschreiben, wo Platz ist, die größten zuerst. Alle stehen in der Liste daneben.
+    const named = [];
+    for (const i of [...items].sort((p, q) => Math.abs(q.v) - Math.abs(p.v))) if (named.every(o => (o.v >= 0) !== (i.v >= 0) || Math.abs(x(o.ts) - x(i.ts)) > (o.label.length + i.label.length) * 3.6 + 6)) named.push(i);
+    items.forEach(i => {
       const w = 10, X = x(i.ts) - w / 2, up = i.v >= 0, k = h(i.v);
-      g += `<path fill="var(${up ? '--gain' : '--loss'})" d="${up ? `M${X} ${mid}v${-(k - 4 < 0 ? 0 : k - 4)}a4 4 0 0 1 4-4h${w - 8}a4 4 0 0 1 4 4V${mid}Z` : `M${X} ${mid}v${k - 4 < 0 ? 0 : k - 4}a4 4 0 0 0 4 4h${w - 8}a4 4 0 0 0 4-4V${mid}Z`}"/><text class="ink" text-anchor="middle" x="${X + w / 2}" y="${up ? mid - k - 9 : mid + k + 19}">${i.label}</text>`;
+      g += `<path fill="var(${up ? '--gain' : '--loss'})" d="${up ? `M${X} ${mid}v${-(k - 4 < 0 ? 0 : k - 4)}a4 4 0 0 1 4-4h${w - 8}a4 4 0 0 1 4 4V${mid}Z` : `M${X} ${mid}v${k - 4 < 0 ? 0 : k - 4}a4 4 0 0 0 4 4h${w - 8}a4 4 0 0 0 4-4V${mid}Z`}" stroke="var(--card)"/>${named.includes(i) ? `<text class="ink" text-anchor="middle" x="${X + w / 2}" y="${up ? mid - k - 9 : mid + k + 19}">${i.label}</text>` : ''}`;
     });
     g += [rg.start, rg.end, rg.end + 5 * 60 * TB.MIN, b].map((t, i, z) => `<text y="122" x="${x(t)}" text-anchor="${i === 0 ? 'start' : i === z.length - 1 ? 'end' : 'middle'}">${hour(t)}</text>`).join('');
     el.setAttribute('viewBox', `0 0 ${W} ${H}`); el.style.height = H + 'px'; el.innerHTML = g;

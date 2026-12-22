@@ -36,10 +36,19 @@
   }
   /** Asia-Range eines Tages: 02:00 bis 06:00 Uhr Amsterdam. */
   const asiaRange = day => ({ start: zoned(day, 2, 0, AMS), end: zoned(day, 6, 0, AMS) });
-  // Handelszeiten in Amsterdamer Zeit. Rücklauf-Trades sind nur in den Zeitfenstern von London und New York erlaubt.
+  // Abschnitte des Tages in Amsterdamer Zeit, für die Hochs und Tiefs in der Marktlage
   const TIMES = { asia: [2, 6], london: [8, 11], us: [13, 16] };
   const session = ts => { const h = parts(ts, AMS).h; return Object.keys(TIMES).find(k => h >= TIMES[k][0] && h < TIMES[k][1]) || null; };
-  const tradable = ts => ['london', 'us'].includes(session(ts));
+  // Handelszeit je Markt nach den echten Öffnungszeiten der Börsen, jeweils Ortszeit, von Marco am 22.12.2026.
+  // DE40: Xetra. Gold: von der Eröffnung in London bis zum Schluss in New York. Was hier fehlt, etwa Bitcoin, hat keine Zeitgrenze.
+  const HOURS = { DE40: [[9, 0, 'Europe/Berlin'], [17, 30, 'Europe/Berlin']], GOLD: [[8, 0, 'Europe/London'], [16, 0, 'America/New_York']] };
+  /** Handelszeit eines Markts an dem Tag von ts als Zeitpunkte, null am Wochenende. undefined: ohne Zeitgrenze. */
+  function hours(ts, idx) {
+    if (!HOURS[idx]) return undefined;
+    const [open, close] = HOURS[idx], { day } = parts(ts, open[2]);
+    return weekday(day) > 4 ? null : { start: zoned(day, ...open), end: zoned(day, ...close) };
+  }
+  const tradable = (ts, idx) => { const h = hours(ts, idx); return h === undefined || !!h && ts >= h.start && ts < h.end; };
   const addDays = (day, n) => new Date(Date.parse(`${day}T00:00:00Z`) + n * DAY).toISOString().slice(0, 10);
   const weekday = day => (new Date(`${day}T00:00:00Z`).getUTCDay() + 6) % 7; // 0 = Montag
   const monday = day => addDays(day, -weekday(day));
@@ -86,7 +95,7 @@
         if (closed.some(x => x.net != null && x.net < 0 && t.entryTs - x.exitTs <= rules.reentryMin * MIN)) b.push('reentry');
         if (t.risk != null && t.risk > rules.maxRisk + 0.5) b.push('risk');
         if (m.place === 'away') b.push('away');
-        if (TIMED.includes(m.setup) && !tradable(t.entryTs)) b.push('offTime');
+        if (TIMED.includes(m.setup) && !tradable(t.entryTs, t.idx)) b.push('offTime');
         if (m.setup === 'none') b.push('noEntry');
         if (m.plan === 'broken') b.push('manual');
         out[t.id] = b;
@@ -210,7 +219,7 @@
     const { now, day, rules, state, syncedTs } = ctx, no = [], open = [], kind = input.setup;
     if (kind === 'none') no.push('noEntry'); else if (!ASK[kind]) open.push('setup');
     if (kind === 'break' && now < asiaRange(day).end) no.push('range');
-    if (TIMED.includes(kind) && !tradable(now)) no.push('session');
+    if (TIMED.includes(kind) && !tradable(now, input.idx)) no.push('session');
     if (state.stopReason) no.push('limit-' + state.stopReason);
     for (const k of asks(kind, input.form)) if (input[k] === false) no.push(k); else if (input[k] == null) open.push(k);
     if (!(input.risk > 0)) open.push('risk');
@@ -237,8 +246,8 @@
     return [head.join(';'), ...rows].join('\r\n') + '\r\n';
   }
 
-  const VERSION = '0.7.1'; // Gleich in Directory.Build.props und sw.js, ein Test prüft das
+  const VERSION = '0.8.1'; // Gleich in Directory.Build.props und sw.js, ein Test prüft das
   root.TB = root.TB || {};
-  Object.assign(root.TB, { VERSION, market, DUBAI, AMS, MIN, DAY, DEFAULT_RULES, BREAKS, ENTRIES, ASK, early, asks, TIMED, TIMES, session, tradable, parts, dayOf, zoned, asiaRange, addDays, weekday, monday, isOpen, rOf, findBreaks, stats, drawdown, roi, confidence, groupBy, periodFrom, dayState, check, csv, sum, mean });
+  Object.assign(root.TB, { VERSION, market, DUBAI, AMS, MIN, DAY, DEFAULT_RULES, BREAKS, ENTRIES, ASK, early, asks, TIMED, TIMES, HOURS, hours, session, tradable, parts, dayOf, zoned, asiaRange, addDays, weekday, monday, isOpen, rOf, findBreaks, stats, drawdown, roi, confidence, groupBy, periodFrom, dayState, check, csv, sum, mean });
   if (typeof module !== 'undefined') module.exports = root.TB;
 })(typeof window !== 'undefined' ? window : globalThis);

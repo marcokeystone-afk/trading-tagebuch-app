@@ -165,55 +165,63 @@
   /** Zonen in Trendrichtung, die die letzte Kerze berührt hat. */
   const inZone = (m, dir) => m.h1.zones.filter(z => z.dir === dir && z.stars >= RULE.minStars && (dir === 'long' ? m.last.l <= z.hi && m.last.c >= z.lo : m.last.h >= z.lo && m.last.c <= z.hi));
 
-  /** Lässt die festen Regeln über alte Kurse laufen. setup: eine der Einstiegsarten aus TB.ENTRIES oder 'early' (Schulter-Kopf-Schulter an der rechten Schulter). Höchstens ein Trade pro Tag. */
-  function backtest(bars, setup, spread) {
-    const m = market(), trades = []; let pos = null, doneDay = null, seen = [];
-    const close = (exit, reason, ts) => { const s = pos.dir === 'long' ? 1 : -1; trades.push({ ...pos, exit, exitTs: ts, exitReason: reason, r: (s * (exit - pos.entry) - spread) / pos.dist }); pos = null; };
-    for (const b of bars) {
-      const before = m.asia && m.asia.out, wasDay = m.day, wasLast = m.last;
-      const p = clock(b.ts);
-      if (pos && p.day !== wasDay) close(wasLast.c, 'time', wasLast.ts + STEP);
-      m.push(b);
-      if (p.day !== wasDay) seen = [];
-      if (pos) {
-        const long = pos.dir === 'long', gap = long ? b.o < pos.stop : b.o > pos.stop;
-        if (long ? b.l <= pos.stop : b.h >= pos.stop) close(gap ? b.o : pos.stop, 'stop', m.now);              // Stop vor Ziel, wenn beides in einer Kerze liegt
-        else if (long ? b.h >= pos.target : b.l <= pos.target) close(pos.target, 'target', m.now);
-        else if (clock(m.now).h >= RULE.closeHour) close(b.c, 'time', m.now);
-        continue;
+  /** Lässt die festen Regeln über alte Kurse laufen. setups: Einstiegsarten aus TB.ENTRIES, dazu 'early' (Schulter-Kopf-Schulter an der rechten Schulter)
+      und 'break-mid' (Range-Ausbruch mit Stop in der Mitte der Range). Jede Art wird für sich gerechnet, höchstens ein Trade pro Tag.
+      Kurse sind Geldkurse: Long kauft zum Briefkurs, Short kauft beim Schließen zum Briefkurs zurück. b.s ist der Spread der Kerze, sonst gilt spread. */
+  function runner(setups, spread = 0, idx = 'DE40') {
+    const m = market(), books = setups.map(setup => ({ setup, trades: [], pos: null, doneDay: null, seen: [] }));
+    function close(k, exit, reason, ts) { const p = k.pos, s = p.dir === 'long' ? 1 : -1; k.trades.push({ ...p, exit, exitTs: ts, exitReason: reason, r: s * (exit - p.entry) / p.dist }); k.pos = null; }
+    /** Einstiegssignal einer Art nach der letzten Kerze: Richtung und Stop oder null. */
+    function signal(k, before) {
+      const { setup } = k, b = m.last, pad = m.h1.atr && RULE.buffer * m.h1.atr;
+      if (setup === 'break' || setup === 'break-mid') {
+        const dir = m.asia.out; if (before || !dir) return null;
+        return { dir, stop: setup === 'break-mid' ? (m.asia.hi + m.asia.lo) / 2 : dir === 'long' ? m.asia.lo : m.asia.hi };
       }
-      if (doneDay === p.day || !m.asia || p.h < TIMES.asia[1]) continue;
-      let dir, stop;
-      const pad = m.h1.atr && RULE.buffer * m.h1.atr;
-      if (setup === 'break') {
-        if (m.asia.out === before || before) continue;
-        dir = m.asia.out; stop = dir === 'long' ? m.asia.lo : m.asia.hi;
-      } else if (setup === 'pattern' || setup === 'early') {
-        const f = m[setup]; if (!f || f.ts !== m.now || !pad) continue;
-        dir = f.dir; stop = dir === 'long' ? f.floor - pad : f.floor + pad;
-      } else {
-        const way = trend(m);
-        seen = seen.filter(x => x.left-- > 0 && (setup !== 'zone' || x.dir === way));
-        if (setup === 'zone' && way) for (const z of inZone(m, way)) seen.push({ dir: way, left: RULE.memory, ext: way === 'long' ? Math.min(z.lo, b.l) : Math.max(z.hi, b.h) });
-        const e = setup !== 'zone' && m[setup]; if (e && e.ts === m.now) seen.push({ dir: e.dir, left: RULE.memory, ext: e.ext });
-        for (const x of seen) x.ext = x.dir === 'long' ? Math.min(x.ext, b.l) : Math.max(x.ext, b.h);
-        // Nach einem Rücktest läuft der Trend schon, dort genügt der nächste Bruch in Ausbruchsrichtung
-        const t = m.m5.event, x = t && (t.turn || setup === 'retest') && seen.filter(y => y.dir === t.dir).pop();
-        if (!x || !pad || !tradable(m.now - 1)) continue;
-        dir = x.dir; stop = dir === 'long' ? x.ext - pad : x.ext + pad;
+      if (setup === 'pattern' || setup === 'early') {
+        const f = m[setup]; if (!f || f.ts !== m.now || !pad) return null;
+        return { dir: f.dir, stop: f.dir === 'long' ? f.floor - pad : f.floor + pad, form: f.form };
       }
-      const entry = b.c, dist = Math.abs(entry - stop), s = dir === 'long' ? 1 : -1;
-      if (s * (entry - stop) <= 0 || spread > RULE.maxCost * dist) continue;
-      pos = { setup, ...(setup === 'pattern' || setup === 'early' ? { form: m[setup].form } : {}), dir, entry, stop, dist, target: entry + s * RULE.target * dist, entryTs: m.now }; doneDay = p.day;
+      const way = trend(m);
+      k.seen = k.seen.filter(x => x.left-- > 0 && (setup !== 'zone' || x.dir === way));
+      if (setup === 'zone' && way) for (const z of inZone(m, way)) k.seen.push({ dir: way, left: RULE.memory, ext: way === 'long' ? Math.min(z.lo, b.l) : Math.max(z.hi, b.h) });
+      const e = setup !== 'zone' && m[setup]; if (e && e.ts === m.now) k.seen.push({ dir: e.dir, left: RULE.memory, ext: e.ext });
+      for (const x of k.seen) x.ext = x.dir === 'long' ? Math.min(x.ext, b.l) : Math.max(x.ext, b.h);
+      // Nach einem Rücktest läuft der Trend schon, dort genügt der nächste Bruch in Ausbruchsrichtung
+      const t = m.m5.event, x = t && (t.turn || setup === 'retest') && k.seen.filter(y => y.dir === t.dir).pop();
+      return x && pad && tradable(m.now - 1, idx) ? { dir: x.dir, stop: x.dir === 'long' ? x.ext - pad : x.ext + pad } : null;
     }
-    return trades;
+    function push(b) {
+      const before = m.asia && m.asia.out, wasDay = m.day, wasLast = m.last, p = clock(b.ts), sp = Math.max(0, b.s ?? spread), day = p.day !== wasDay;
+      if (day) for (const k of books) { if (k.pos) close(k, wasLast.c + (k.pos.dir === 'long' ? 0 : Math.max(0, wasLast.s ?? spread)), 'time', wasLast.ts + STEP); k.seen = []; }
+      m.push(b);
+      const late = clock(m.now).h >= RULE.closeHour;
+      for (const k of books) {
+        if (k.pos) {
+          const { dir, stop, target } = k.pos, long = dir === 'long', add = long ? 0 : sp, o = b.o + add;            // Kurs, zu dem diese Seite schließen kann
+          if (long ? b.l <= stop : b.h + add >= stop) close(k, long ? Math.min(o, stop) : Math.max(o, stop), 'stop', m.now); // Stop vor Ziel, wenn beides in einer Kerze liegt
+          else if (long ? b.h >= target : b.l + add <= target) close(k, target, 'target', m.now);
+          else if (late) close(k, b.c + add, 'time', m.now);
+          continue;
+        }
+        if (k.doneDay === p.day || late) continue;
+        // Vor dem Ende der Asia-Range handelt nur ein Markt ohne Zeitgrenze, und auch der keinen Range-Ausbruch
+        if ((!m.asia || p.h < TIMES.asia[1]) && (TB.HOURS[idx] || k.setup.startsWith('break'))) continue;
+        const g = signal(k, before); if (!g) continue;
+        const s = g.dir === 'long' ? 1 : -1, entry = s > 0 ? b.c + sp : b.c, dist = s * (entry - g.stop);
+        if (s * (b.c - g.stop) <= 0 || sp > RULE.maxCost * dist) continue;
+        k.pos = { setup: k.setup, ...(g.form ? { form: g.form } : {}), dir: g.dir, entry, stop: g.stop, dist, target: entry + s * RULE.target * dist, entryTs: m.now }; k.doneDay = p.day;
+      }
+    }
+    return { push, trades: Object.fromEntries(books.map(k => [k.setup, k.trades])) };
   }
+  const backtest = (bars, setup, spread, idx) => { const r = runner([setup], spread, idx); for (const b of bars) r.push(b); return r.trades[setup]; };
   /** Auswertung in R mit 95-%-Spanne; zweiter Zeitraum getrennt, damit er den ersten prüft. */
   function verdict(trades, splitTs) {
     const part = l => { const s = TB.stats(l.map(t => ({ ...t, net: t.r, risk: 1 })), 1); return { n: s.n, winRate: s.winRate, avgR: s.avgR, sumR: s.sumR, ci: s.ci, profitFactor: s.profitFactor, ddR: s.ddAbs, trust: TB.confidence(s) }; };
     return { all: part(trades), first: part(trades.filter(t => t.entryTs < splitTs)), second: part(trades.filter(t => t.entryTs >= splitTs)) };
   }
 
-  TB.lage = { RULE, tracker, market, read, FORMS, trend, nearest, backtest, verdict };
+  TB.lage = { RULE, tracker, market, read, FORMS, trend, nearest, runner, backtest, verdict };
   if (typeof module !== 'undefined') module.exports = TB.lage;
 })(typeof window !== 'undefined' ? window : globalThis);
