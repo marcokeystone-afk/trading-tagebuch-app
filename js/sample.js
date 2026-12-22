@@ -76,7 +76,7 @@
     normal: { label: 'Mitten am Tag', time: [14, 10] },
     early: { label: 'Range läuft noch', time: [8, 20] },
     us: { label: 'New York ist offen', time: [17, 30] },
-    stopped: { label: 'Nach einem Stop-Loss', time: [12, 5] },
+    stopped: { label: 'Nach zwei Stop-Losses', time: [12, 5] },
     stale: { label: 'PC ist aus, alter Stand', time: [14, 10] },
   };
   function today(scene) {
@@ -102,8 +102,12 @@
         Object.assign(o, { exitTs: null, exit: null, net: null, mfe: null, mae: null, exitReason: null });
         out.push(o);
       } else {
-        const j = bs.findIndex((b, n) => n > i && n < i + 40 && Math.abs(b.c - bs[i].c) > 20), s = bs[j].c > bs[i].c ? 'short' : 'long';
-        out.push(make('h4', 'DE40', H, i, s, Math.abs(bs[j].c - bs[i].c) * 0.8, 800, { maxBars: 40, target: 9 }));
+        const stopped = (id, i) => {
+          const j = bs.findIndex((b, n) => n > i && n < i + 40 && Math.abs(b.c - bs[i].c) > 20), s = bs[j].c > bs[i].c ? 'short' : 'long';
+          out.push(make(id, 'DE40', H, i, s, Math.abs(bs[j].c - bs[i].c) * 0.8, 800, { maxBars: 40, target: 9 }));
+          return j;
+        };
+        stopped('h5', stopped('h4', i) + 2);
       }
     }
     return { trades: out, now, salts: scene === 'us' ? { DE40: 'N38', GOLD: 'N9', BTCUSD: 'N1' } : { DE40: H, GOLD: 'H', BTCUSD: 'H' }, syncedTs: scene === 'stale' ? TB.zoned(TB.addDays(TODAY, -1), 21, 40, TB.DUBAI) : now - MIN };

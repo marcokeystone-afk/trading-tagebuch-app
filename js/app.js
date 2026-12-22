@@ -13,8 +13,10 @@
   const blank = () => ({ marks: {}, notes: {}, checks: [], rules: {}, pics: {}, scene: 'normal' });
   let user = Object.assign(blank(), load(KEY, {})), look = load(LOOK, 'auto');
   const Y = TB.sync, hosted = !host && /(^localhost$|github\.io$)/.test(location.hostname);
-  let entries = Y.track(load(ENTRIES, {}), user, Date.now()), link = { busy: false, error: '', last: null, qr: '', done: '', ...(host ? window.TB_HOST.sync : {}) };
+  const known = load(ENTRIES, {}), renewed = Y.newRules(user, known);
+  let entries = Y.track(known, user, Date.now()), link = { busy: false, error: '', last: null, qr: '', done: '', ...(host ? window.TB_HOST.sync : {}) };
   const save = () => { store(KEY, user); entries = Y.track(entries, user, Date.now()); store(ENTRIES, entries); soon(); };
+  if (renewed) { store(KEY, user); store(ENTRIES, entries); }
 
   // ── Ansicht hell, dunkel, automatisch ──
   const root = document.documentElement, media = matchMedia('(prefers-color-scheme: dark)');
@@ -287,7 +289,7 @@
   const vPending = () => `<div class="top"><div><h1>${host ? 'Capital.com' : 'Dein Konto'}</h1><div class="huge name">Deine Trades werden geladen</div></div></div><div class="body"><p class="note">${host ? esc(flaw || acct.error || acct.progress || 'Das Tagebuch holt gerade die ersten Daten.') : (flaw ? esc(flaw) : 'Das Tagebuch auf dem PC hat die Trades noch nicht abgelegt.') + ' Lass es dort geöffnet, bis der Import fertig ist, und tippe dann in den Einstellungen auf „Jetzt abgleichen“.'}</p></div>`;
 
   // ── Heute ──
-  const LIMIT = { stop: 'Schluss für heute: Stop-Loss erreicht', loss: 'Schluss für heute: Verlustlimit erreicht', count: 'Schluss für heute: Höchstzahl erreicht' };
+  const LIMIT = { stop: 'Schluss für heute: Stop-Grenze erreicht', loss: 'Schluss für heute: Verlustlimit erreicht', count: 'Schluss für heute: Höchstzahl erreicht' };
   function vToday() {
     const st = data.state, list = data.trades.filter(t => TB.dayOf(t.entryTs) === today), done = list.filter(t => !TB.isOpen(t)), open = list.filter(TB.isOpen), max = data.rules.maxTrades;
     const stale = data.now - data.synced > data.rules.staleMin * TB.MIN;
@@ -479,7 +481,7 @@
       <p class="soft small" style="margin-top:12px">Durchschnitt pro Trade in R nach Spread, höchstens ein Trade pro Tag und Einstiegsart, Ziel doppelt so weit wie der Stop. Nur was bis ${split} Gewinn brachte, wurde danach geprüft: ${r.tests} von ${r.rows.length}. Zone, Fehlausbruch und Rücktest zählen nur in der Handelszeit des Markts, offene Trades enden spätestens um ${hm(TB.zoned(today, TB.lage.RULE.closeHour, 0, TB.AMS))} Uhr in Dubai. Dein Tageslimit und Verzögerungen bei der Ausführung sind nicht eingerechnet. Gerechnet am ${short(TB.dayOf(r.at))}</p>${state}`);
   }
   const NEXT = {
-    afterStop: 'Nach dem ersten Stop-Loss schließe ich die Handelsplattform bis zum nächsten Tag.', reentry: 'Nach einem Verlust warte ich mindestens 30 Minuten und mache den Check neu.', away: 'Ich handle nur am Desk. Unterwegs öffne ich die Handelsplattform nicht.',
+    afterStop: 'Ist meine Grenze an Stop-Losses erreicht, schließe ich die Handelsplattform bis zum nächsten Tag.', away: 'Ich handle nur am Desk. Unterwegs öffne ich die Handelsplattform nicht.',
     offTime: 'Zone, Fehlausbruch und Rücktest handle ich nur in der Handelszeit des Markts.', noEntry: 'Passt kein Einstieg zu meinen fünf Arten, lasse ich den Trade aus.',
     early: 'Einen Range-Ausbruch handle ich erst, wenn die Asia-Range fertig ist.', tooMany: 'Nach dem letzten erlaubten Trade ist der Handelstag beendet.', afterLoss: 'Ist das Verlustlimit erreicht, ist der Tag vorbei.', risk: 'Ich lege das Risiko vor dem Einstieg fest und bleibe unter meinem Limit.', manual: 'Vor jedem Trade mache ich den Check und halte mich an das Ergebnis.',
   };
@@ -522,7 +524,7 @@
     return `<div class="top"><div class="huge name" style="margin:0">Einstellungen</div></div><div class="body"><div class="two"><div class="col">
       <section class="card"><h2>Ansicht</h2>${seg('look', [['light', 'Hell'], ['dark', 'Dunkel'], ['auto', 'Automatisch']], look, true)}<p class="soft small" style="margin-top:10px">PC und iPhone merken sich ihre Wahl getrennt.</p></section>
       ${vKonto()}${K || pending() ? '' : `<section class="card"><h2>Beispielsituation</h2><div class="chips">${Object.entries(S.SCENES).map(([k, v]) => `<button type="button" class="pick" data-act="scene" data-v="${k}" aria-pressed="${k === user.scene}">${v.label}</button>`).join('')}</div><p class="soft small" style="margin-top:10px">Zum Ausprobieren: So reagieren „Heute“ und der Check in jeder Lage. Alle Kurse und Trades sind erfunden.</p></section>`}${vLink()}</div>
-      <section class="card"><h2>Deine Regeln</h2><div class="rows">${f('maxTrades', 'Trades pro Tag', 'höchstens')}${f('maxLoss', 'Tagesverlust in $', 'danach ist Schluss')}${f('maxStops', 'Stop-Losses pro Tag', 'danach ist Schluss')}${f('maxRisk', 'Risiko pro Trade in $', 'höchstens')}${f('reentryMin', 'Pause nach Verlust in Minuten', 'Mein Vorschlag: 30')}</div></section></div>
+      <section class="card"><h2>Deine Regeln</h2><div class="rows">${f('maxTrades', 'Trades pro Tag', 'höchstens')}${f('maxLoss', 'Tagesverlust in $', 'danach ist Schluss')}${f('maxStops', 'Stop-Losses pro Tag', 'danach ist Schluss')}${f('maxRisk', 'Risiko pro Trade in $', 'höchstens')}</div></section></div>
       <div class="chips">${host ? '<button class="btn second" data-act="csv">Trades als CSV speichern</button><button class="btn second" data-act="backups">Sicherungen öffnen</button>' : ''}<button class="btn second" data-act="reset">${ui.sure ? (ready() ? 'Wirklich auf PC und iPhone zurücksetzen?' : 'Wirklich alles zurücksetzen?') : 'Meine Eingaben zurücksetzen'}</button></div><p class="soft small" style="padding:0 4px">Version ${TB.VERSION}</p></div>`;
   }
 
@@ -533,7 +535,7 @@
     range: () => `Die Asia-Range läuft noch bis ${hm(TB.asiaRange(today).end)} Uhr.`, breakout: () => 'Der Ausbruch ist noch nicht da.', stop: () => 'Ohne Stop kein Trade.', session: () => `Für diesen Einstieg ist gerade keine Handelszeit: ${sessionLine(data.now, ck.idx)[1]}.`, noEntry: () => 'Das ist keine deiner fünf Einstiegsarten.',
     sweep: () => 'Es gab keinen Fehlausbruch.', retest: () => 'Das Level hat noch nicht gehalten.', shoulder: () => 'Die rechte Schulter steht noch nicht.', neck: () => 'Die Nackenlinie ist noch nicht gebrochen.',
     trend: () => 'Der Trend passt nicht zu deiner Richtung.', zone: () => 'Der Kurs ist nicht in einer Zone. Dazwischen wird nicht gehandelt.', confirm: () => 'Die Bestätigung fehlt noch.', risk: () => `Mehr als ${usd(data.rules.maxRisk)} Risiko.`,
-    budget: () => `Heute sind nur noch ${usd(data.state.budget)} Risiko frei.`, away: () => 'Du bist nicht am Desk.', 'limit-stop': () => 'Du hattest heute schon einen Stop-Loss.', 'limit-loss': () => 'Dein Verlustlimit ist erreicht.', 'limit-count': () => `Du hattest heute schon ${data.state.count} Trades.`,
+    budget: () => `Heute sind nur noch ${usd(data.state.budget)} Risiko frei.`, away: () => 'Du bist nicht am Desk.', 'limit-stop': () => `Du hattest heute schon ${pl(data.state.stops, 'Stop-Loss', 'Stop-Losses')}.`, 'limit-loss': () => 'Dein Verlustlimit ist erreicht.', 'limit-count': () => `Du hattest heute schon ${data.state.count} Trades.`,
   };
   function sheet() {
     const el = $('#sheet'), top = el.scrollTop, st = data.state, rg = TB.asiaRange(today), res = TB.check(ck, { now: data.now, day: today, rules: data.rules, state: st, syncedTs: data.synced });

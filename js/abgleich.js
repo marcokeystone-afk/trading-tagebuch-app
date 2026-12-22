@@ -4,7 +4,7 @@
   const FORMAT = 'tagebuch333.sealed', enc = new TextEncoder();
 
   // ── Eingaben als einzelne Einträge mit Zeitpunkt: { Pfad: [Zeit, Wert] }, Wert null bedeutet gelöscht ──
-  const PATH = /^(mark\/[\w-]{1,60}\/(place|plan|setup|form)|note\/[\w-]{1,60}\/(text|tags)|check\/[\w-]{1,60}|bild\/[0-9a-f]{16}|rule\/(maxTrades|maxLoss|maxStops|maxRisk|reentryMin|staleMin))$/;
+  const PATH = /^(mark\/[\w-]{1,60}\/(place|plan|setup|form)|note\/[\w-]{1,60}\/(text|tags)|check\/[\w-]{1,60}|bild\/[0-9a-f]{16}|rule\/(maxTrades|maxLoss|maxStops|maxRisk|staleMin))$/;
   function flatten(user) {
     const out = {};
     for (const id in user.marks) for (const k in user.marks[id]) out[`mark/${id}/${k}`] = user.marks[id][k];
@@ -24,6 +24,14 @@
       out[p] = [Math.max(now, old ? old[0] + 1 : 0), flat[p] ?? null];
     }
     return out;
+  }
+  /** Marcos Regel vom 22.12.2026: zwei Stop-Losses statt einem. Eine früher gespeicherte Eins gilt nicht mehr, eine später gewählte bleibt. */
+  const TWO_STOPS = Date.UTC(2026, 11, 22, 11, 49), oldStop = e => !e || (e[1] === 1 && e[0] < TWO_STOPS);
+  function newRules(user, entries) {
+    const old = user.rules.maxStops === 1 && oldStop(entries['rule/maxStops']);
+    if (old) delete user.rules.maxStops;
+    delete user.rules.reentryMin;
+    return old;
   }
   /** Der neuere Eintrag gewinnt. Bei gleicher Zeit entscheidet der Inhalt, damit beide Geräte gleich ausgehen. */
   function merge(a, b) {
@@ -45,7 +53,7 @@
       if (kind === 'note' && (k === 'text' ? typeof v === 'string' : Array.isArray(v))) (user.notes[id] ||= { text: '', tags: [] })[k] = k === 'text' ? v : v.map(String);
       if (kind === 'check' && typeof v === 'object' && v.id === id) user.checks.push(v);
       if (kind === 'bild' && typeof v === 'object' && /^[\w-]{1,60}$/.test(v.trade) && Number.isFinite(v.ts)) user.pics[id] = { trade: v.trade, ts: v.ts };
-      if (kind === 'rule' && Number.isInteger(v) && v >= 1) user.rules[id] = v;
+      if (kind === 'rule' && Number.isInteger(v) && v >= 1 && !(id === 'maxStops' && oldStop(entries[p]))) user.rules[id] = v;
     }
     user.checks.sort((a, b) => a.ts - b.ts || (a.id < b.id ? -1 : 1));
     return user;
@@ -154,6 +162,6 @@
   const phone = { pairing: () => get(PAIR), signedIn: () => !!get(AUTH), signIn, returned, exchange, putPic, getPic, renew, pair: p => { set(PAIR, p); set(AUTH, null); }, unpair: () => { set(PAIR, null); set(AUTH, null); set(KONTO, null); }, code: () => url64(enc.encode(JSON.stringify({ v: 1, ...get(PAIR) }))) };
 
   root.TB = root.TB || {};
-  root.TB.sync = { track, merge, expand, flatten, seal, open, parsePairing, unurl64, phone };
+  root.TB.sync = { newRules, track, merge, expand, flatten, seal, open, parsePairing, unurl64, phone };
   if (typeof module !== 'undefined') module.exports = root.TB.sync;
 })(typeof window !== 'undefined' ? window : globalThis);

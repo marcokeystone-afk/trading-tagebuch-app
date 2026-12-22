@@ -7,9 +7,8 @@
   const DEFAULT_RULES = {
     maxTrades: 5,        // höchste Zahl an Trades pro Tag
     maxLoss: 2000,       // Tagesverlust in USD, ab dem Schluss ist
-    maxStops: 1,         // Zahl der Stop-Losses, nach der Schluss ist
+    maxStops: 2,         // Zahl der Stop-Losses, nach der Schluss ist
     maxRisk: 2000,       // höchstes Risiko pro Trade in USD
-    reentryMin: 30,      // Neueinstieg innerhalb dieser Minuten nach einem Verlust gilt als „sofort“
     staleMin: 15,        // älterer Stand vom PC: Limit gilt als nicht geprüft
   };
 
@@ -70,9 +69,8 @@
   const BREAKS = {
     early: 'Vor Ende der Range',
     tooMany: 'Zu viele Trades am Tag',
-    afterStop: 'Weiter nach Stop-Loss',
+    afterStop: 'Weiter trotz Stop-Grenze',
     afterLoss: 'Weiter nach dem Verlustlimit',
-    reentry: 'Sofort neu eingestiegen',
     risk: 'Zu viel Risiko',
     away: 'Unterwegs gehandelt',
     offTime: 'Außerhalb der Handelszeit',
@@ -92,7 +90,6 @@
         if (i >= rules.maxTrades) b.push('tooMany');
         if (closed.filter(x => x.exitReason === 'stop').length >= rules.maxStops) b.push('afterStop');
         if (-closed.reduce((s, x) => s + (x.net || 0), 0) >= rules.maxLoss) b.push('afterLoss');
-        if (closed.some(x => x.net != null && x.net < 0 && t.entryTs - x.exitTs <= rules.reentryMin * MIN)) b.push('reentry');
         if (t.risk != null && t.risk > rules.maxRisk + 0.5) b.push('risk');
         if (m.place === 'away') b.push('away');
         if (TIMED.includes(m.setup) && !tradable(t.entryTs, t.idx)) b.push('offTime');
@@ -246,7 +243,7 @@
     return [head.join(';'), ...rows].join('\r\n') + '\r\n';
   }
 
-  const VERSION = '0.8.1'; // Gleich in Directory.Build.props und sw.js, ein Test prüft das
+  const VERSION = '0.8.2'; // Gleich in Directory.Build.props und sw.js, ein Test prüft das
   root.TB = root.TB || {};
   Object.assign(root.TB, { VERSION, market, DUBAI, AMS, MIN, DAY, DEFAULT_RULES, BREAKS, ENTRIES, ASK, early, asks, TIMED, TIMES, HOURS, hours, session, tradable, parts, dayOf, zoned, asiaRange, addDays, weekday, monday, isOpen, rOf, findBreaks, stats, drawdown, roi, confidence, groupBy, periodFrom, dayState, check, csv, sum, mean });
   if (typeof module !== 'undefined') module.exports = root.TB;
