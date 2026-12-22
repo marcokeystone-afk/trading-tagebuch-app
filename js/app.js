@@ -398,10 +398,14 @@
   /** Gebuchte Abschlüsse gegen die Trades im Tagebuch, zum Vergleich mit Capital.com. Je Monat, weil sich so eine Abweichung finden lässt. */
   function control() {
     const c = K && K.control; if (!c) return '';
-    const d = v => `<span class="${v < 0 ? 'neg' : v > 0 ? 'pos' : ''}">${sign(v, 2)}${nf(v, 2)} $</span>`, li = (l, v) => `<div><span>${l}</span><b class="num">${v}</b></div>`;
-    const bad = c.lost || Math.abs(c.costLost) >= 0.01, months = {};
-    for (const t of c.months || []) months[t.month] = t;
-    return `<details class="metric control"><summary><span>Kontrolle mit Capital.com</span><b class="num">${bad ? 'Rest offen' : 'vollständig'}</b></summary><div class="rows">${li(`Gebuchte Abschlüsse: ${c.closes}`, d(c.sum))}${c.lost ? li(`Davon ohne Trade im Tagebuch: ${c.lost}`, d(c.lostSum)) : ''}${li(`Finanzierung und Dividenden: ${c.costs}`, d(c.costSum))}${Math.abs(c.costLost) >= 0.01 ? li('Davon keinem Trade zugeordnet', d(c.costLost)) : ''}</div><p>Je Monat (Dubai-Zeit): Zahl der Abschlüsse und Summe, wie Capital.com sie gebucht hat. Teilschließungen zählen einzeln.</p><div class="rows">${Object.keys(months).sort().reverse().map(m => li(`${dfmt(m + '-01', { month: 'long', year: 'numeric' })}: ${months[m].n}`, d(months[m].sum))).join('')}</div></details>`;
+    const d = v => `<span class="${v < 0 ? 'neg' : v > 0 ? 'pos' : ''}">${sign(v, 2)}${nf(v, 2)} $</span>`;
+    const bad = c.lost || Math.abs(c.costLost) >= 0.01, all = c.bookings || [], now = data.now, months = {};
+    const part = f => { const l = all.filter(b => f(b[0])), t = l.filter(b => !b[1]); return { n: `${closed().filter(x => f(x.exitTs)).length} (${t.length})`, sum: TB.sum(t.map(b => b[2])), full: TB.sum(l.map(b => b[2])) }; }, line = (l, p) => `<tr><th>${l}</th><td>${p.n}</td><td>${d(p.sum)}</td><td>${d(p.full)}</td></tr>`;
+    for (const b of all) months[TB.dayOf(b[0]).slice(0, 7)] = 1;
+    const roll = [['24 Stunden', 1], ['7 Tage', 7], ['30 Tage', 30], ['90 Tage', 90]].map(([l, n]) => line(l, part(ts => ts > now - n * TB.DAY)));
+    roll.push(line('Year to Date', part(ts => TB.dayOf(ts).slice(0, 4) === today.slice(0, 4))), line('Alle', part(() => true)));
+    const table = r => `<table class="num"><thead><tr><th>Zeitraum</th><th>Trades (Abschlüsse)</th><th>Ergebnis</th><th>mit Kosten</th></tr></thead><tbody>${r.join('')}</tbody></table>`;
+    return `<details class="metric control"><summary><span>Kontrolle mit Capital.com</span><b class="num">${bad ? 'Rest offen' : 'vollständig'}</b></summary><p>Dieselben Zeiträume wie bei Capital.com. „Mit Kosten“ enthält zusätzlich Finanzierung und Dividenden. In Klammern steht die Zahl der Abschlüsse, dort zählen Teilschließungen einzeln.</p>${table(roll)}${c.lost ? `<p>Ohne Trade im Tagebuch: ${pl(c.lost, 'Abschluss', 'Abschlüsse')}, ${d(c.lostSum)}</p>` : ''}${Math.abs(c.costLost) >= 0.01 ? `<p>Kosten ohne eindeutigen Trade: ${d(c.costLost)}</p>` : ''}<p>Nach Kalendermonat, Dubai-Zeit:</p>${table(Object.keys(months).sort().reverse().map(m => line(dfmt(m + '-01', { month: 'short', year: 'numeric' }), part(ts => TB.dayOf(ts).slice(0, 7) === m))))}</details>`;
   }
   /** Zugang zum Konto, nur im Windows-Programm. Die Eingaben gehen direkt an das Programm und werden hier nirgends gespeichert. */
   function vKonto() {
@@ -459,8 +463,10 @@
     C.dropPrice(); C.hideTip();
     const [r, id] = route(), cur = r === 'trade' ? 'trades' : r;
     $('#nav').innerHTML = `<div class="brand">${ICON}Tagebuch</div><button class="fab" data-act="check">${IC.check}<span>Check vor dem Trade</span></button><div class="tabs">${NAV.map(([k, l]) => `<a href="#${k}" ${k === cur ? 'aria-current="page"' : ''}>${IC[k]}${l}</a>`).join('')}</div><div class="state">${K ? 'Dein Konto bei Capital.com' : 'Beispieldaten, frei erfunden'}<br><span id="stamp">${stand()}</span></div>`;
+    const unfolded = focus ? [] : $$('#view details[open] summary span').map(x => x.textContent); // Aufgeklapptes bleibt beim Auffrischen offen
     const v = $('#view'); v.className = focus ? 'enter' : '';
     v.innerHTML = { heute: vToday, uebersicht: vOverview, trades: vTrades, trade: vTrade, auswertung: vAnalysis, mehr: vMore }[r](id);
+    for (const d of $$('#view details')) if (unfolded.includes(d.querySelector('summary span').textContent)) d.open = true;
     if (r !== 'mehr' && r !== 'trade') v.querySelector('.top').insertAdjacentHTML('beforeend', `<a class="gear" href="#mehr" aria-label="Einstellungen">${IC.mehr}</a>`);
     if (r !== 'mehr') { const t = trouble(); if (t) v.querySelector('.body')?.insertAdjacentHTML('afterbegin', t); }
     graphs(r, id);

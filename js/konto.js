@@ -49,7 +49,7 @@
     me.lageFrom = ts => ts - LAGE_DAYS * TB.DAY;
     me.pack = now => {
       const fine = TB.zoned(TB.addDays(TB.dayOf(now), -4), 0, 0, TB.DUBAI);
-      return { v: 1, account: me.account, synced: me.synced, notes: me.notes, trades: me.trades, spread: me.spread, flows: me.rawFlows, control: me.control, fine,
+      return { v: 1, account: me.account, synced: me.synced, notes: me.notes, trades: me.trades, spread: me.spread, flows: me.rawFlows, control: me.control && { from: me.control.from }, fine,
         bars: Object.fromEntries(Object.entries(bars).map(([k, l]) => [k, thin(l.filter(b => b.ts >= (INDICES.includes(k) ? me.lageFrom(now) - 2 * TB.DAY : fine)), fine).map(pack)])) };
     };
     return me;
