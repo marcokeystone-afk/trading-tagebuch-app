@@ -254,7 +254,7 @@
 
   // ── Übersicht ──
   const PERIODS = [['week', 'Woche'], ['month', 'Monat'], ['year', 'Jahr'], ['all', 'Alles']];
-  const PNAME = { week: () => 'diese Woche', month: () => 'im ' + dfmt(today, { month: 'long' }), year: () => 'in ' + today.slice(0, 4), all: () => (K ? 'im letzten Jahr' : 'insgesamt') };
+  const PNAME = { week: () => 'diese Woche', month: () => 'im ' + dfmt(today, { month: 'long' }), year: () => 'in ' + today.slice(0, 4), all: () => 'insgesamt' };
   function vOverview() {
     const list = inPeriod(ui.period), s = TB.stats(list, balanceBefore(ui.period), flowsIn(ui.period)), bal = K ? K.account.cash ?? null : S.START_BALANCE + TB.sum(closed().map(t => t.net));
     const sorted = list.filter(t => t.net != null).sort((a, b) => b.net - a.net), best = sorted.filter(t => t.net > 0).slice(0, 3), worst = sorted.filter(t => t.net < 0).reverse().slice(0, 3);
@@ -277,16 +277,16 @@
     return `<section class="card panel"><h2>Was Disziplin bringt</h2><div><div class="n num">${usds(net0(a))}</div><div class="soft">${pl(a.length, 'Trade', 'Trades')} nach deinen Regeln</div></div><div><div class="n num">${usds(net0(b))}</div><div class="soft">${pl(b.length, 'Trade', 'Trades')} gegen deine Regeln, davon ${away} unterwegs</div></div></section>`;
   }
   function calendar() {
-    const m = ui.month, days = TB.groupBy(closed(), t => TB.dayOf(t.exitTs)), first = m + '-01';
-    let cells = '', d = TB.monday(TB.weekday(first) > 4 ? TB.addDays(first, 7 - TB.weekday(first)) : first);
+    const m = ui.month, days = TB.groupBy(closed(), t => TB.dayOf(t.exitTs)), first = m + '-01', all = Object.keys(days).some(x => TB.weekday(x) > 4); // Wochenende nur zeigen, wenn dort je gehandelt wurde
+    let cells = '', d = TB.monday(!all && TB.weekday(first) > 4 ? TB.addDays(first, 7 - TB.weekday(first)) : first);
     for (; d.slice(0, 7) <= m; d = TB.addDays(d, 1)) {
-      if (TB.weekday(d) > 4) continue;
+      if (!all && TB.weekday(d) > 4) continue;
       if (d.slice(0, 7) < m) { cells += '<i></i>'; continue; }
       const l = days[d], v = l && net0(l), now = d === today ? ' now' : '';
       cells += l ? `<button type="button" class="${v > 0 ? 'g' : v < 0 ? 'l' : ''}${now}" data-act="calday" data-v="${d}" aria-label="${short(d)}: ${sign(v, 0)}${nf(v, 0)} Dollar">${+d.slice(8)}<b class="num">${sign(v, 0)}${nf(v, 0)}</b></button>` : `<div class="${now}">${+d.slice(8)}</div>`;
     }
     const prev = new Date(Date.parse(first) - TB.DAY).toISOString().slice(0, 7), next = TB.addDays(first, 32).slice(0, 7), min = (data.trades[0] ? TB.dayOf(data.trades[0].entryTs) : today).slice(0, 7);
-    return `<div class="calhead"><button type="button" data-act="month" data-v="${prev}" aria-label="Voriger Monat" ${prev < min ? 'disabled' : ''}>‹</button><h2>${dfmt(first, { month: 'long', year: 'numeric' })}</h2><button type="button" data-act="month" data-v="${next}" aria-label="Nächster Monat" ${next > today.slice(0, 7) ? 'disabled' : ''}>›</button></div><div class="cal"><span>Mo</span><span>Di</span><span>Mi</span><span>Do</span><span>Fr</span>${cells}</div>`;
+    return `<div class="calhead"><button type="button" data-act="month" data-v="${prev}" aria-label="Voriger Monat" ${prev < min ? 'disabled' : ''}>‹</button><h2>${dfmt(first, { month: 'long', year: 'numeric' })}</h2><button type="button" data-act="month" data-v="${next}" aria-label="Nächster Monat" ${next > today.slice(0, 7) ? 'disabled' : ''}>›</button></div><div class="cal${all ? ' week' : ''}"><span>Mo</span><span>Di</span><span>Mi</span><span>Do</span><span>Fr</span>${all ? '<span>Sa</span><span>So</span>' : ''}${cells}</div>`;
   }
 
   // ── Trades ──
@@ -356,7 +356,7 @@
         m('Pro Bruch in R', rr(bad.avgR, 2), 'Was ein Trade gegen deine Regeln im Schnitt einbringt.')])}
       ${sec('Kosten', [
         m('Spread, geschätzt', usd(neg(s.spread)), 'Der Unterschied zwischen Kauf- und Verkaufskurs. Er steckt im Ergebnis und wird hier geschätzt.'),
-        m('Finanzierung', usd(neg(s.financing)), 'Kosten für Positionen über Nacht. ' + (K ? 'Steht hier „fehlt“, hat Capital.com keine einem Trade zugeordnet.' : 'In den Beispieldaten gibt es keine.'))])}
+        m('Finanzierung', usd(neg(s.financing)), 'Kosten für Positionen über Nacht. ' + (K ? 'Dividenden, die Capital.com auf Indizes bucht, sind mitgezählt. Steht hier „fehlt“, gab es keine zugeordnete Buchung.' : 'In den Beispieldaten gibt es keine.'))])}
       </div></div>`;
   }
   const DIMS = {
@@ -395,13 +395,21 @@
   }
 
   // ── Einstellungen ──
+  /** Gebuchte Abschlüsse gegen die Trades im Tagebuch, zum Vergleich mit Capital.com. Je Monat, weil sich so eine Abweichung finden lässt. */
+  function control() {
+    const c = K && K.control; if (!c) return '';
+    const d = v => `<span class="${v < 0 ? 'neg' : v > 0 ? 'pos' : ''}">${sign(v, 2)}${nf(v, 2)} $</span>`, li = (l, v) => `<div><span>${l}</span><b class="num">${v}</b></div>`;
+    const bad = c.lost || Math.abs(c.costLost) >= 0.01, months = {};
+    for (const t of c.months || []) months[t.month] = t;
+    return `<details class="metric control"><summary><span>Kontrolle mit Capital.com</span><b class="num">${bad ? 'Rest offen' : 'vollständig'}</b></summary><div class="rows">${li(`Gebuchte Abschlüsse: ${c.closes}`, d(c.sum))}${c.lost ? li(`Davon ohne Trade im Tagebuch: ${c.lost}`, d(c.lostSum)) : ''}${li(`Finanzierung und Dividenden: ${c.costs}`, d(c.costSum))}${Math.abs(c.costLost) >= 0.01 ? li('Davon keinem Trade zugeordnet', d(c.costLost)) : ''}</div><p>Je Monat (Dubai-Zeit): Zahl der Abschlüsse und Summe, wie Capital.com sie gebucht hat. Teilschließungen zählen einzeln.</p><div class="rows">${Object.keys(months).sort().reverse().map(m => li(`${dfmt(m + '-01', { month: 'long', year: 'numeric' })}: ${months[m].n}`, d(months[m].sum))).join('')}</div></details>`;
+  }
   /** Zugang zum Konto, nur im Windows-Programm. Die Eingaben gehen direkt an das Programm und werden hier nirgends gespeichert. */
   function vKonto() {
     if (!host) return '';
     const p = t => `<p class="soft">${t}</p>`, bad = t => (t ? `<p class="neg" role="alert">${esc(t)}</p>` : ''), f = (id, l, type) => `<input type="${type}" id="${id}" aria-label="${l}" placeholder="${l}" autocomplete="off" spellcheck="false">`;
     if (!acct.login) return `<section class="card abgleich"><h2>Capital.com</h2>${p('Hier hinterlegst du den API-Schlüssel deines Kontos. Er liegt nur in der Windows-Anmeldeinformationsverwaltung auf diesem PC. Das Tagebuch liest nur: Aufträge sind im Programm gesperrt.')}${f('capkey', 'API-Schlüssel', 'password')}${f('capuser', 'E-Mail-Adresse bei Capital.com', 'text')}${f('cappass', 'Kennwort des API-Schlüssels', 'password')}<div class="chips"><button type="button" class="btn" data-act="capital" ${acct.wait ? 'disabled' : ''}>${acct.wait ? 'Prüft den Zugang …' : 'Verbinden'}</button></div>${bad(acct.formError)}</section>`;
     const n = K ? K.trades.length : 0, off = K && K.account.currency && K.account.currency !== 'USD';
-    return `<section class="card abgleich"><h2>Capital.com</h2>${p(acct.progress ? `Lädt noch: ${esc(acct.progress)}` : K ? `Verbunden. ${pl(n, 'Trade', 'Trades')} aus den letzten zwölf Monaten, ${stand()}.` : 'Verbunden. Die ersten Daten werden geladen …')}${off ? `<p class="note">Dieses Konto läuft in ${esc(K.account.currency)}. Beträge tragen trotzdem ein $, deine Limits passen dann nicht.</p>` : ''}${K && K.notes.length ? `<details class="metric"><summary><span>Was fehlt</span><b class="num">${K.notes.length}</b></summary><p>${K.notes.map(esc).join('<br>')}</p></details>` : ''}<div class="chips">${acct.error ? '<button type="button" class="btn" data-act="capitalretry">Noch einmal</button>' : ''}${K ? '<button type="button" class="btn second" data-act="report">Prüfbericht speichern</button>' : ''}<button type="button" class="btn second" data-act="capitaloff">${ui.sureOff ? 'Zugang wirklich löschen?' : 'Zugang löschen'}</button></div>${bad(acct.error)}</section>`;
+    return `<section class="card abgleich"><h2>Capital.com</h2>${p(acct.progress ? `Lädt noch: ${esc(acct.progress)}` : K ? `Verbunden. ${pl(n, 'Trade', 'Trades')} ${K.control && K.control.from ? `seit ${dfmt(TB.dayOf(K.control.from), { day: 'numeric', month: 'long', year: 'numeric' })}` : ''}, ${stand()}.` : 'Verbunden. Die ersten Daten werden geladen …')}${off ? `<p class="note">Dieses Konto läuft in ${esc(K.account.currency)}. Beträge tragen trotzdem ein $, deine Limits passen dann nicht.</p>` : ''}${control()}${K && K.notes.length ? `<details class="metric"><summary><span>Was fehlt</span><b class="num">${K.notes.length}</b></summary><p>${K.notes.map(esc).join('<br>')}</p></details>` : ''}<div class="chips">${acct.error ? '<button type="button" class="btn" data-act="capitalretry">Noch einmal</button>' : ''}${K ? '<button type="button" class="btn second" data-act="report">Prüfbericht speichern</button>' : ''}<button type="button" class="btn second" data-act="capitaloff">${ui.sureOff ? 'Zugang wirklich löschen?' : 'Zugang löschen'}</button></div>${bad(acct.error)}</section>`;
   }
   function vMore() {
     const r = data.rules, f = (k, l, h) => `<label class="f"><span>${l}<br><span class="soft small">${h}</span></span><input type="number" inputmode="numeric" min="1" id="r-${k}" data-rule="${k}" value="${r[k]}"></label>`;

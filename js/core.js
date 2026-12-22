@@ -1,6 +1,7 @@
 // Rechenkern des Trading-Tagebuchs. Reine Funktionen ohne Oberfläche, damit PC, iPhone und Tests dieselben Zahlen liefern.
 (function (root) {
   'use strict';
+  const RANGE = ['DE40', 'FR40', 'EU50']; // Nur für diese Märkte gilt die Asia-Range
   const DUBAI = 'Asia/Dubai', AMS = 'Europe/Amsterdam', MIN = 60000, DAY = 86400000;
 
   const DEFAULT_RULES = {
@@ -69,7 +70,7 @@
       list.forEach((t, i) => {
         const b = [], m = (marks && marks[t.id]) || {};
         const closed = list.filter(x => x !== t && x.exitTs != null && x.exitTs <= t.entryTs);
-        if (t.entryTs < rangeEnd) b.push('early');
+        if (RANGE.includes(t.idx) && t.entryTs < rangeEnd) b.push('early');
         if (i >= rules.maxTrades) b.push('tooMany');
         if (closed.filter(x => x.exitReason === 'stop').length >= rules.maxStops) b.push('afterStop');
         if (-closed.reduce((s, x) => s + (x.net || 0), 0) >= rules.maxLoss) b.push('afterLoss');

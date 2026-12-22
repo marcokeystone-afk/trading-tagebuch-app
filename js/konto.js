@@ -27,12 +27,12 @@
   }
 
   function create() {
-    const me = { trades: [], flows: [], notes: [], spread: {}, account: {}, synced: 0, fine: 0, INDICES, STEP };
+    const me = { trades: [], flows: [], notes: [], spread: {}, account: {}, synced: 0, fine: 0, control: null, INDICES, STEP };
     let bars = {}, extra = [];
     /** Übernimmt einen Stand. Ohne Kurse bleiben die bisherigen stehen. */
     me.take = s => {
       me.rawFlows = s.flows || [];
-      Object.assign(me, { trades: s.trades, notes: s.notes || [], spread: s.spread || {}, account: s.account || {}, synced: s.synced, flows: (s.flows || []).map(f => ({ day: TB.dayOf(f.ts), amount: f.amount })) });
+      Object.assign(me, { trades: s.trades, notes: s.notes || [], spread: s.spread || {}, account: s.account || {}, synced: s.synced, control: s.control || null, flows: (s.flows || []).map(f => ({ day: TB.dayOf(f.ts), amount: f.amount })) });
       if (s.bars) { bars = Object.fromEntries(Object.entries(s.bars).map(([k, l]) => [k, unpack(l)])); me.fine = s.fine || 0; }
       const net = TB.sum(s.trades.map(t => t.net || 0)) + TB.sum(me.flows.map(f => f.amount));
       me.start = me.account.cash == null ? null : me.account.cash - net;
@@ -49,7 +49,7 @@
     me.lageFrom = ts => ts - LAGE_DAYS * TB.DAY;
     me.pack = now => {
       const fine = TB.zoned(TB.addDays(TB.dayOf(now), -4), 0, 0, TB.DUBAI);
-      return { v: 1, account: me.account, synced: me.synced, notes: me.notes, trades: me.trades, spread: me.spread, flows: me.rawFlows, fine,
+      return { v: 1, account: me.account, synced: me.synced, notes: me.notes, trades: me.trades, spread: me.spread, flows: me.rawFlows, control: me.control, fine,
         bars: Object.fromEntries(Object.entries(bars).map(([k, l]) => [k, thin(l.filter(b => b.ts >= (INDICES.includes(k) ? me.lageFrom(now) - 2 * TB.DAY : fine)), fine).map(pack)])) };
     };
     return me;
