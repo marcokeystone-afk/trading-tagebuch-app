@@ -17,6 +17,11 @@
     return { d, lo: d - e, hi: d + e, level: Math.abs(d) > Math.max(SURE * se, e) ? 'klar' : Math.abs(d) > e ? 'moeglich' : 'offen' };
   }
 
+  /** Zu jedem Trade der, der am selben Tag direkt davor zu Ende ging, sonst null. */
+  function before(trades) {
+    const byDay = {}; trades.forEach(t => (byDay[TB.dayOf(t.entryTs)] ||= []).push(t));
+    return new Map(trades.map(t => [t, byDay[TB.dayOf(t.entryTs)].filter(x => x !== t && x.exitTs != null && x.exitTs <= t.entryTs).sort((a, b) => b.exitTs - a.exitTs)[0] || null]));
+  }
   /** Fakten über die Trades: { n, from, to, facts: [{ id, label, text, level }] }. level: fakt (gezählt), klar, moeglich oder offen (Vergleich). */
   function read(trades) {
     const all = trades.filter(t => !TB.isOpen(t) && t.net != null).sort((a, b) => a.entryTs - b.entryTs), facts = [];
@@ -41,8 +46,7 @@
     }
     put('tage', 'Handelstage', `${days.length} Handelstage, typisch ${num(median(days.map(l => l.length)))} Trades am Tag, höchstens ${Math.max(...days.map(l => l.length))}. ${dayNets.filter(x => x > 0).length} Tage im Gewinn, ${dayNets.filter(x => x < 0).length} im Verlust. Schlechtester Tag ${usd(Math.min(...dayNets))}, bester ${usd(Math.max(...dayNets))}.`);
 
-    // Was am selben Tag direkt davor zu Ende ging
-    const prev = new Map(all.map(t => [t, byDay[day(t)].filter(x => x !== t && x.exitTs <= t.entryTs).sort((a, b) => b.exitTs - a.exitTs)[0] || null]));
+    const prev = before(all);
     const [after, rest] = split(t => prev.get(t) && prev.get(t).net < 0);
     versus('nachverlust', 'Nach einem Verlust am selben Tag', after, 'Direkt nach einem Verlust', rest, 'Alle anderen');
     versus('schnell', 'Schnell wieder eingestiegen', ...((a, b) => [a, `Höchstens ${SOON} Minuten nach einem Verlust`, b, 'Später nach einem Verlust'])(...split(t => t.entryTs - prev.get(t).exitTs <= SOON * TB.MIN, after)));
@@ -81,6 +85,6 @@
     return { findings: ok, dropped: list.length - ok.length };
   }
 
-  TB.verhalten = { read, compare, check, MIN_N };
+  TB.verhalten = { read, before, usd, compare, check, MIN_N };
   if (typeof module !== 'undefined') module.exports = TB.verhalten;
 })(typeof window !== 'undefined' ? window : globalThis);

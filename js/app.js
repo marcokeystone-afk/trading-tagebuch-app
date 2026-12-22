@@ -73,6 +73,34 @@
     }
     if (n) store(FACTS, facts);
   }
+  // ── Vier Ausstiege im Vergleich: Der PC rechnet jeden abgeschlossenen neuen Trade nach, das iPhone bekommt das Ergebnis ──
+  const EXITS = 'tagebuch333.ausstieg', X = TB.ausstieg, tried = new Map(); let exits = host ? load(EXITS, {}) : {}, turn = null;
+  /** Ergebnis eines Trades: { why } ohne Vergleich, { state: 'wartet' } vor der Rechnung oder das Ergebnis aus ausstieg.js. */
+  function exitOf(t) {
+    const p = X.plan(t); if (!p || p.why) return p;
+    const e = (host ? exits : K ? K.exits : {})[t.id]; return e && e.key === p.key ? e : { state: 'wartet' };
+  }
+  /** Fragt der Reihe nach die Minutenkurse der Trades ab, deren Vergleich noch offen ist, jeden höchstens alle zehn Minuten. */
+  function replay() {
+    if (!host || !K || (turn && Date.now() - turn.ts < TB.MIN)) return;
+    turn = null;
+    for (const t of data.trades) {
+      const e = exitOf(t); if (!e || e.why || e.state === 'fertig' || Date.now() - (tried.get(t.id) || 0) < 10 * TB.MIN) continue;
+      const p = X.plan(t); tried.set(t.id, Date.now()); turn = { id: t.id, ts: Date.now() };
+      tell({ type: 'minuten', id: t.id, epic: t.idx, from: p.start, to: p.end }); return;
+    }
+  }
+  function gotMinutes(m) {
+    if (!turn || turn.id !== m.id) return;
+    turn = null;
+    const t = data.trades.find(x => x.id === m.id), p = t && X.plan(t);
+    if (p && !p.why) {
+      const now = Date.now(), one = JSON.parse(m.minuten).bars.map(([ts, o, h, l, c, sp]) => ({ ts, o, h, l, c, sp }));
+      const e = X.compare(p, X.merge(one, K.candles(t.idx, p.start, p.end, true) || [], K.spread[t.idx], now), now);
+      if (JSON.stringify(e) !== JSON.stringify(exits[t.id])) { exits = { ...exits, [t.id]: e }; store(EXITS, exits); redraw(); soon(); }
+    }
+    replay();
+  }
   /** Für das iPhone: ältere Einträge nur mit dem, was die Auswertung braucht. */
   const slimFacts = now => Object.fromEntries(Object.entries(facts).map(([id, f]) => [id, now - f.at < 30 * TB.DAY ? f : { v: f.v, at: f.at, price: f.price, h1: f.h1, h4: f.h4, asia: f.asia, zone: f.zone, spot: f.spot }]));
   /** Marktlage zum Zeitpunkt ts, klein genug zum Speichern: Handelszeiten und Ereignisse, dazu Zonen, Trend und Level je Zeiteinheit unter z. */
@@ -127,7 +155,7 @@
   const spreadOf = idx => (K ? K.spread[idx] : S.IDX[idx].spread);
 
   // ── Abgleich zwischen PC und iPhone ──
-  const ready = () => (host ? link.account && link.paired : hosted && Y.phone.pairing() && Y.phone.signedIn()), mine = () => JSON.stringify({ v: 1, sent: Date.now(), entries, app: TB.VERSION, ...(host ? { login: !!acct.login || !!K } : {}), ...(host && K ? { konto: { ...K.pack(Date.now(), slimLage), test, insight, facts: slimFacts(Date.now()) } } : {}) });
+  const ready = () => (host ? link.account && link.paired : hosted && Y.phone.pairing() && Y.phone.signedIn()), mine = () => JSON.stringify({ v: 1, sent: Date.now(), entries, app: TB.VERSION, ...(host ? { login: !!acct.login || !!K } : {}), ...(host && K ? { konto: { ...K.pack(Date.now(), slimLage), test, insight, reports, facts: slimFacts(Date.now()), exits } } : {}) });
   function take(theirs) {
     const all = Y.merge(entries, theirs.entries), changed = JSON.stringify(Y.flatten(Y.expand(all, ''))) !== JSON.stringify(Y.flatten(Y.expand(entries, '')));
     entries = all; store(ENTRIES, entries);
@@ -272,17 +300,31 @@
     return `<section class="card" id="warn"><h2>Warnungen heute</h2><div class="rows">${l.map(w => (w.trade ? `<a href="#trade-${esc(w.trade)}">${line(w)}</a>` : `<div>${line(w)}</div>`)).join('')}</div></section>`;
   }
   // ── KI-Assistent: Das Programm rechnet, die KI liest nur die Zusammenfassung. Er läuft auf dem PC, das iPhone zeigt das Ergebnis ──
-  const KI = 'tagebuch333.ki.verhalten'; let ki = { ...((host && window.TB_HOST.ki) || {}) }, insight = host ? load(KI, null) : null, kiTried = false;
+  const KI = 'tagebuch333.ki.verhalten'; let ki = { ...((host && window.TB_HOST.ki) || {}) }, insight = host ? load(KI, null) : null, kiNext = 0;
+  const REPORTS = 'tagebuch333.ki.berichte'; let reports = host ? load(REPORTS, {}) : {}; const reportsNow = () => (host ? reports : (K && K.reports) || {}), tries = {};
   /** Trades vor dem 22.12.2026: Sie zählen nicht für Einstiegsarten, zeigen aber, wie gehandelt wurde. */
   const oldFacts = () => TB.verhalten.read(data.trades.filter(t => t.entryTs < TB.FRESH));
   function askKi() {
     const f = oldFacts(); if (!host || !ki.login || ki.busy || f.n < 30) return;
-    kiTried = true; ki.busy = true; ki.error = ''; ki.asked = f; tell({ type: 'kiVerhalten', facts: f });
+    ki.busy = true; ki.error = ''; ki.asked = f; tell({ type: 'kiFrage', art: 'verhalten', facts: f });
   }
-  /** Fragt von selbst, einmal und erst, wenn der Verlauf vollständig geladen ist. Nach einem Fehler erst wieder beim nächsten Start oder von Hand. */
-  function autoKi() { if (host && K && !insight && !kiTried && !acct.busy && !acct.progress && !acct.error) askKi(); }
+  const freshTrades = () => data.trades.filter(t => t.entryTs >= TB.FRESH);
+  /** Wochenbericht: ab Montag für die Woche davor. War der PC aus, kommt er beim nächsten Start in derselben Woche. */
+  function askReport(byHand) {
+    const l = freshTrades(), w = TB.bericht.due(l, data.now, reports); if (!w || (!byHand && (tries[w] || 0) >= 3)) return;
+    tries[w] = (tries[w] || 0) + 1; ki.busy = true; ki.error = ''; ki.asked = TB.bericht.read(l, w, data.breaks, data.marks, TB.bericht.ruleFor(reports, w), Object.fromEntries(l.map(t => [t.id, exitOf(t)]))); tell({ type: 'kiFrage', art: 'woche', facts: { facts: ki.asked.facts } });
+  }
+  /** Fragt von selbst, erst wenn der Verlauf vollständig geladen ist. Nach einem Fehler wartet er zwölf Stunden, von Hand geht es sofort. */
+  function autoKi() { if (!host || !K || !ki.login || ki.busy || Date.now() < kiNext || acct.busy || acct.progress || acct.error) return; if (!insight) askKi(); if (!ki.busy) askReport(); }
   function gotInsight(m) {
     const f = ki.asked; Object.assign(ki, m.ki, { error: m.error || '', asked: null });
+    if (m.art === 'woche') {
+      const r = m.result && f && TB.bericht.check(JSON.parse(m.result), f.facts);
+      if (r) { reports = Object.fromEntries(Object.entries({ ...reports, [f.week]: { ...r, at: Date.now(), n: f.n, kept: f.kept, facts: f.facts.filter(x => r.facts.includes(x.id)) } }).sort().slice(-26)); store(REPORTS, reports); soon(); tell({ type: 'remind', title: 'Dein Wochenbericht ist da', text: `Deine Regel für diese Woche: ${TB.bericht.RULES[r.rule].text}` }); }
+      else { ki.error ||= 'Der Wochenbericht passte nicht zu deinen Zahlen und wurde verworfen. Der Assistent versucht es später noch einmal.'; kiNext = Date.now() + 12 * HOUR; }
+      return redraw();
+    }
+    if (m.error) kiNext = Date.now() + 12 * HOUR;
     if (m.result && f) { insight = { at: Date.now(), ...f, ...TB.verhalten.check(JSON.parse(m.result), f.facts) }; store(KI, insight); soon(); if (insight.findings.length) tell({ type: 'remind', title: 'Dein Assistent hat etwas gefunden', text: `${insight.findings[0].title}. Mehr unter Auswertung, Assistent.` }); }
     redraw();
   }
@@ -329,14 +371,15 @@
     const m = e.data;
     if (m.konto) acct = { ...acct, ...m.konto };
     if (m.step === 'kerzen') { K && K.addBars(JSON.parse(m.kerzen)); return redraw(); }
+    if (m.step === 'minuten') return gotMinutes(m);
     if (m.step === 'konto') return tookKonto(m);
     if (m.step === 'regeltest') return testBars(JSON.parse(m.text));
     if (m.step === 'klemme') return gotClip(m);
     if (m.step === 'bild') { const mine = fresh && fresh.id === m.id; if (m.data) { gotPic(m.id, m.data); if (mine && !fresh.ok) { fresh.ok = true; announce(); } return; } if (!m.error) { setTimeout(() => asked2.delete(m.id), 5000); return; } shown.delete(m.id); delete user.pics[m.id]; save(); picError = m.error; if (mine) { if (fresh.keys) failed(); fresh = null; } return redraw(); }
     if (m.step === 'bilder') { if (m.error) link.error = m.error; if (m.result) { asked2.clear(); redraw(); } return; }
     if (m.step === 'ki') { Object.assign(ki, m.ki); return redraw(); }
-    if (m.step === 'kiverhalten') return gotInsight(m);
-    if (m.step === 'kizugang') { Object.assign(ki, m.ki, { wait: false, formError: m.error || '' }); if (!m.error) { kiTried = false; autoKi(); } return draw(); }
+    if (m.step === 'kiantwort') return gotInsight(m);
+    if (m.step === 'kizugang') { Object.assign(ki, m.ki, { wait: false, formError: m.error || '' }); if (!m.error) { kiNext = 0; autoKi(); } return draw(); }
     if (m.step === 'zugang') { acct.wait = false; acct.formError = m.error || ''; return draw(); }
     Object.assign(link, m.sync); link.error = m.error || '';
     if (m.step === 'koppeln' && m.result) link.qr = m.result;
@@ -352,7 +395,7 @@
   /** Neuer Stand vom Konto. Einen offenen Kurschart nur neu zeichnen, wenn sich dieser Trade geändert hat. */
   function tookKonto(m) {
     const was = data, had = !!K, r = route(), one = () => r[0] === 'trade' && JSON.stringify([byId(r[1]), data.marks[(byId(r[1]) || {}).id]]), before = one();
-    if (m.snapshot) { takeSnapshot(JSON.parse(m.snapshot)); refresh(); record(); placePics(); if (!remindWarn()) remindPics(); soon(); } // Eine Meldung nach der anderen, die Erinnerung ans Bild kommt sonst mit dem nächsten Stand
+    if (m.snapshot) { takeSnapshot(JSON.parse(m.snapshot)); refresh(); record(); replay(); placePics(); if (!remindWarn()) remindPics(); soon(); } // Eine Meldung nach der anderen, die Erinnerung ans Bild kommt sonst mit dem nächsten Stand
     autoKi();
     if (!had && K) { resetPeriods(); refresh(); return ck ? closeSheet() || draw() : draw(); }
     if (r[0] !== 'trade' || before !== one() || $('#price.wait')) redraw(); else stamp();
@@ -482,7 +525,7 @@
         <section class="card"><svg id="day" class="g" role="img" aria-label="Tagesverlauf mit Asia-Range und Ergebnissen"></svg></section>
         <div class="late">${vLage()}</div>
       </div><div class="col">
-        ${vWarn()}${vPicBox()}${rate.map(t => `<section class="card"><div class="bar-top" style="margin-bottom:2px"><h2 style="margin:0">Wie lief dieser Trade?</h2>${unrated.length > 1 ? `<span class="soft small">danach noch ${unrated.length - 1}</span>` : ''}</div><div class="bar-top"><a class="soft" href="#trade-${t.id}">${name(t)}, ${hm(t.entryTs)} Uhr, ${lots(t)}</a><b class="num">${usds(t.net)}</b></div>${rating(t)}</section>`).join('')}
+        ${vWarn()}${vRule()}${vPicBox()}${rate.map(t => `<section class="card"><div class="bar-top" style="margin-bottom:2px"><h2 style="margin:0">Wie lief dieser Trade?</h2>${unrated.length > 1 ? `<span class="soft small">danach noch ${unrated.length - 1}</span>` : ''}</div><div class="bar-top"><a class="soft" href="#trade-${t.id}">${name(t)}, ${hm(t.entryTs)} Uhr, ${lots(t)}</a><b class="num">${usds(t.net)}</b></div>${rating(t)}</section>`).join('')}
         ${open.length ? `<section class="card"><h2>Offen</h2><div class="rows">${open.map(t => `<a href="#trade-${t.id}"><span><b>${name(t)}</b><br><span class="soft small">${lots(t)} seit ${hm(t.entryTs)} Uhr, Risiko ${usd(t.risk)}</span></span><b class="num">${usds(t.openNet)}</b></a>`).join('')}</div></section>` : ''}
         ${data.opened.length ? `<section class="card"><h2>Von dir bestätigt</h2><div class="rows">${data.opened.map(c => `<div><span><b>${esc(TB.market(c.idx))} ${c.dir === 'long' ? 'Long' : 'Short'}</b><br><span class="soft small">Risiko ${usd(c.risk)}, wartet auf den PC</span></span><button class="link" data-act="undo" data-v="${esc(c.id)}">Entfernen</button></div>`).join('')}</div></section>` : ''}
         ${others.length ? `<section class="card"><h2>${rate.length ? 'Weitere Trades heute' : 'Trades heute'}</h2><div class="rows">${others.map(row).join('')}</div></section>` : ''}
@@ -576,6 +619,24 @@
     if (f.z) return card(zoneFacts(t, f, { P, line, box, way, last }));
     return card(`<div class="rows">${line('Trend', TB.TREND[TB.trendOf(f, t.dir)], `1 Std. ${way(f.h1)}, 4 Std. ${way(f.h4)}`)}${line('Asia-Range', f.asia ? box(f.asia) : 'noch nicht fertig', f.asia ? TB.PLACE[TB.placeOf(f)] : '')}${f.sell ? zone('Verkaufszone', f.sell) + zone('Kaufzone', f.buy) : ''}${f.prev ? line('Vortag', box(f.prev)) : ''}${last.join('')}</div><p class="soft small" style="margin-top:10px">Eigene Rechnung, Stand ${hm(f.at)} Uhr. Zonen im TradingView-Bild können anders liegen.</p>`);
   }
+  const exitRule = 'Einstieg, erster Stop und erstes Ziel sind immer deine. Beim Teilgewinn geht die Hälfte bei 1 R hinaus, bei einem Ziel unter 1 R auf halbem Weg. Nach fünf Tagen zählt der letzte Kurs. Finanzierung und Rutschen beim Stop sind nicht eingerechnet.';
+  /** Was bei anderem Ausstieg herausgekommen wäre. */
+  function vExits(t) {
+    const e = exitOf(t), card = x => `<section class="card" id="exits"><h2>Vier Ausstiege im Vergleich</h2>${x}</section>`; if (!e) return '';
+    if (e.why) return card(`<p class="soft">${{ stop: 'Ohne einen Stop von Anfang an lässt sich dieser Trade nicht vergleichen.', staffel: 'Die Positionen liegen zeitlich zu weit auseinander, um sie als einen Einstieg nachzurechnen.', menge: 'Die Größe der Ausstiege ist nicht vollständig bekannt.' }[e.why]}</p>`);
+    if (!e.r) return card(`<p class="soft">${host ? 'Wird gerechnet, sobald die Kurse dafür geladen sind.' : 'Kommt vom PC, sobald er ihn gerechnet hat.'}</p>`);
+    const row = k => { const v = e.r[k]; return `<div><span>${X.NAMES[k]}${e.unclear.includes(k) ? `<br><span class="soft small">Reihenfolge unklar, im besten Fall ${rr(e.best[k], 2)}</span>` : ''}</span><b class="num">${v == null ? '<span class="soft">läuft noch</span>' : `${rr(v, 2)}${t.risk ? `<br><span class="soft small">${usds(v * t.risk)}</span>` : ''}`}</b></div>`; };
+    return card(`<div class="rows">${X.KINDS.map(row).join('')}</div><p class="soft small" style="margin-top:10px">${e.assumed ? 'Du hattest kein Ziel gesetzt, gerechnet ist mit 2 R. ' : ''}${e.unclear.length ? 'Unklar heißt: In derselben Kerze wurden zwei Marken erreicht, etwa Stop und Ziel. Dann zählt der schlechtere Fall. ' : ''}${e.coarse ? 'Für einen Teil gab es nur 5-Minuten-Kurse. ' : ''}${exitRule}</p>`);
+  }
+  /** Derselbe Vergleich über alle neuen Trades des Zeitraums. */
+  function vExitSum(list) {
+    const own = list.filter(t => t.entryTs >= TB.FRESH); if (!K || !own.length) return '';
+    const all = own.map(exitOf), s = X.summary(all), n = f => all.filter(f).length, why = [[n(e => e.why === 'stop'), 'ohne Stop von Anfang an'], [n(e => e.why && e.why !== 'stop'), 'nicht als ein Einstieg nachrechenbar'], [n(e => !e.why && e.state !== 'fertig'), 'noch nicht fertig gerechnet']].filter(x => x[0]).map(([k, x]) => `${k} ${x}`).join(', ');
+    const say = r => `${rr(r.d, 2)} gegenüber deinem${r.level === 'wenig' ? '' : `, Spanne ${rr(r.lo, 2)} bis ${rr(r.hi, 2)}, ${{ offen: 'kann Zufall sein', moeglich: 'Hinweis, noch nicht sicher', klar: 'deutlich' }[r.level]}`}`;
+    return `<section class="card" id="exitsum"><h2>Vier Ausstiege im Vergleich</h2><p class="soft small">Beruht auf ${s.n} von ${own.length} ${own.length === 1 ? 'neuen Trade' : 'neuen Trades'}${why ? `, ${why}` : ''}.${s.n ? ` Reihenfolge von Stop, Teilgewinn und Ziel unklar: ${s.unclear}${s.unclear ? ', dort zählt der schlechtere Fall' : ''}.` : ''}${s.assumed ? ` Ohne eigenes Ziel, gerechnet mit 2 R: ${s.assumed}.` : ''}</p>
+      ${s.n ? `<div class="rows">${s.rows.map(r => `<div><span>${X.NAMES[r.k]}${r.d == null ? '' : `<br><span class="soft small">${say(r)}</span>`}${r.best - r.mean > .005 ? `<br><span class="soft small">im besten Fall ${rr(r.best, 2)}</span>` : ''}</span><b class="num">${rr(r.mean, 2)}</b></div>`).join('')}</div>` : ''}
+      <p class="soft small" style="margin-top:10px">Schnitt je Trade. ${s.n < X.MIN_N ? `Unter ${X.MIN_N} Trades sagt der Unterschied noch nichts aus. ` : ''}${exitRule}</p></section>`;
+  }
   /** Dieselben Angaben und Begriffe wie im Indikator auf dem Chart, damit sich beides nebeneinander vergleichen lässt. */
   function zoneFacts(t, f, { P, line, box, way, last }) {
     const z = f.z, zone = (name, s, dir) => (s.box ? line(name + (s.box.next ? ' (next)' : ''), `${box(s.box)}<br>${stars(s.box)}`, whyText(s.box, dir)) : line(name, 'keine')) + (s.gone ? line(`${name}, gebrochen`, box(s.gone)) : '');
@@ -603,7 +664,7 @@
       <div class="three"><section class="card"><h2>Bewertung</h2>${rating(t)}<p class="soft small" style="margin-top:12px">Welcher Einstieg war es?</p>${setupPick(t)}<div style="margin-top:12px">${b.length ? b.map(x => `<span class="tag">${TB.BREAKS[x]}</span>`).join('') : '<span class="tag ok">Alle Regeln eingehalten</span>'}</div></section>
       <section class="card"><h2>Kurse</h2><div class="rows"><div><span>Einstieg${t.legs ? ' im Schnitt' : ''}</span><b class="num">${px(t.entry)}</b></div><div><span>Stop${t.legs ? ' im Schnitt' : ''}</span><b class="num">${px(t.stop)}</b></div><div><span>Ausstieg${t.legs ? ' im Schnitt' : ''}</span><b class="num">${op ? 'offen' : px(t.exit)}</b></div><div><span>Spread, geschätzt</span><b class="num">${usd(neg(t.spreadCost))}</b></div></div></section>
       <section class="card"><h2>Notiz</h2><div class="chips" style="margin:12px 0">${TAGS.map(x => `<button type="button" class="pick" data-act="tag" data-id="${id}" data-v="${x}" aria-pressed="${n.tags.includes(x)}">${x}</button>`).join('')}</div><textarea id="note" data-id="${id}" aria-label="Notiz" placeholder="Was hast du gesehen, was hast du gefühlt?">${esc(n.text)}</textarea></section></div>
-      ${K ? `<div class="two">${vCourse(t)}${vFacts(t)}</div>${vLegs(t)}` : ''}
+      ${K ? `<div class="two">${vCourse(t)}${vFacts(t)}</div>${vExits(t)}${vLegs(t)}` : ''}
     </div>`;
   }
 
@@ -615,18 +676,35 @@
     const list = inPeriod(ui.ap), s = TB.stats(list, balanceBefore(ui.ap), flowsIn(ui.ap), restIn(ui.ap)), per = seg('ap', [['fresh', phone() ? 'Neu' : 'Neu ab 22. Dez.'], ...PERIODS()], ui.ap);
     return ui.part === 'zahlen' ? numbers(list, s, parts, per) : patterns(list, parts, per);
   }
+  /** Ein Wochenbericht: was auffiel, die Regel danach und ob die vorige gehalten hat. */
+  function vReport(w, r) {
+    const R = TB.bericht.RULES, k = r.kept;
+    return `<section class="card finding" id="bericht"><h2>${esc(r.title)}</h2><p class="soft small">Bericht für ${short(w)} bis ${short(TB.addDays(w, 6))}, ${pl(r.n, 'Trade', 'Trades')}</p><p>${esc(r.text)}</p><div class="rows proof">${r.facts.map(fact).join('')}</div></section>
+      <section class="card panel"><h2>Deine Regel für die Woche danach</h2><p class="rule">${esc(R[r.rule].text)}</p><p class="soft small">${esc(r.why)}</p></section>
+      ${k && R[k.rule] ? `<section class="card"><h2>Hat die vorige Regel gehalten?</h2><p>${esc(R[k.rule].text)}</p><p class="soft">${esc(TB.bericht.said(k))}</p></section>` : ''}`;
+  }
+  /** Auf „Heute“: die Regel, die gerade gilt, mit dem Stand dieser Woche. */
+  function vRule() {
+    if (!K) return '';
+    const w = TB.bericht.weekOf(data.now), k = TB.bericht.ruleFor(reportsNow(), w); if (!k) return '';
+    const c = TB.bericht.count(k, freshTrades().filter(t => TB.bericht.weekOf(t.entryTs) === w), data.breaks, data.marks);
+    return `<section class="card" id="regel"><h2>Deine Regel diese Woche</h2><p>${esc(TB.bericht.RULES[k].text)}</p><p class="soft small">${c.broken ? `Bisher ${c.broken} Mal nicht eingehalten.` : c.chance ? 'Bisher eingehalten.' : 'Bisher kam sie noch nicht zum Tragen.'}</p></section>`;
+  }
   const LEVEL = { fakt: ['ok', 'gezählt'], klar: ['ok', 'deutlich'], moeglich: ['', 'kann Zufall sein'], offen: ['', 'offen'] };
+  const fact = f => `<div><span>${esc(f.label)}<br><span class="soft small">${esc(f.text)}</span></span><span class="tag ${LEVEL[f.level][0]}">${LEVEL[f.level][1]}</span></div>`;
   function vInsight(parts) {
     const r = host ? insight : K && K.insight, top = (h, x) => `<div class="top"><div><h1>Dein Assistent</h1><div class="huge name">${h}</div><div class="soft">${x}</div></div>${parts}</div>`, card = x => `<section class="card">${x}</section>`;
     const state = `${ki.busy ? '<p class="note" role="status">Die KI liest gerade deine Zusammenfassung. Das dauert meist ein bis drei Minuten.</p>' : ''}${ki.error ? `<p class="neg" role="alert">${esc(ki.error)}</p>` : ''}`;
     if (!K) return `${top('Noch nicht bereit', 'Er braucht dein echtes Konto.')}<div class="body">${card('<p class="soft">Mit den Beispieldaten arbeitet der Assistent nicht.</p>')}</div>`;
+    const rs = reportsNow(), w = Object.keys(rs).sort().pop(), open = host && ki.login && !ki.busy && TB.bericht.due(freshTrades(), data.now, reports);
+    const weekly = `${w ? vReport(w, rs[w]) : ''}${open ? `<section class="card"><h2>Wochenbericht fehlt noch</h2><p class="soft">Er kommt von selbst. Du kannst ihn auch gleich anfordern.</p><div class="chips"><button type="button" class="btn second" data-act="kiweek">Jetzt schreiben</button></div></section>` : ''}${w && r ? '<h2 style="padding:0 4px">Aus deinen alten Trades</h2>' : ''}`;
     const again = l => (host && ki.login && !ki.busy ? `<div class="chips"><button type="button" class="btn${r ? ' second' : ''}" data-act="kirun">${l}</button></div>` : '');
     if (!r) {
       const f = oldFacts(), why = !host ? 'Er läuft auf dem PC. Das Ergebnis erscheint danach auch hier.' : !ki.login ? 'Hinterlege zuerst deinen Schlüssel von Anthropic in den Einstellungen.' : f.n < 30 ? 'Für eine Auswertung braucht er mindestens 30 abgeschlossene Trades vor dem 22. Dezember.' : 'Er beginnt von selbst, sobald dein Verlauf vollständig geladen ist.';
-      return `${top('Noch keine Auswertung', why)}<div class="body">${state || ki.login || !host ? state && card(state) : card('<a class="btn" href="#mehr">Zu den Einstellungen</a>')}${ki.error ? again('Noch einmal versuchen') : ''}</div>`;
+      return `${w ? top('Wochenbericht', 'Jeden Montag für die Woche davor') : top('Noch keine Auswertung', why)}<div class="body">${weekly}${state || ki.login || !host ? state && card(state) : card('<a class="btn" href="#mehr">Zu den Einstellungen</a>')}${ki.error ? again('Noch einmal versuchen') : ''}</div>`;
     }
-    const by = Object.fromEntries(r.facts.map(f => [f.id, f])), fact = f => `<div><span>${esc(f.label)}<br><span class="soft small">${esc(f.text)}</span></span><span class="tag ${LEVEL[f.level][0]}">${LEVEL[f.level][1]}</span></div>`;
-    return `${top(r.findings.length ? pl(r.findings.length, 'Auffälligkeit', 'Auffälligkeiten') : 'Nichts Auffälliges', `${pl(r.n, 'Trade', 'Trades')} vom ${short(r.from)} bis ${short(r.to)}, gelesen am ${short(TB.dayOf(r.at))}`)}<div class="body">${state && card(state)}
+    const by = Object.fromEntries(r.facts.map(f => [f.id, f]));
+    return `${top(r.findings.length ? pl(r.findings.length, 'Auffälligkeit', 'Auffälligkeiten') : 'Nichts Auffälliges', `${pl(r.n, 'Trade', 'Trades')} vom ${short(r.from)} bis ${short(r.to)}, gelesen am ${short(TB.dayOf(r.at))}`)}<div class="body">${state && card(state)}${weekly}
       ${r.findings.map(x => `<section class="card finding"><h2>${esc(x.title)}</h2><p>${esc(x.text)}</p><p class="note"><b>Zum Ausprobieren:</b> ${esc(x.tip)}</p><div class="rows proof">${x.facts.map(i => fact(by[i])).join('')}</div></section>`).join('')}
       <p class="soft small" style="padding:0 4px">Die Zahlen hat das Programm gerechnet. Text und Vorschläge stammen von der KI und sind eine Einschätzung. Ein Unterschied zeigt nicht, woran er liegt.${r.dropped ? ` ${r.dropped === 1 ? 'Eine Aussage wurde' : `${r.dropped} Aussagen wurden`} weggelassen, weil sie nicht zu den Zahlen passt${r.dropped === 1 ? 'e' : 'en'}.` : ''}</p>
       <details class="card metric"><summary><span>Alles, was die KI bekommen hat</span><b class="num">${r.facts.length}</b></summary><div class="rows proof">${r.facts.map(fact).join('')}</div></details>${again('Neu auswerten')}</div>`;
@@ -639,6 +717,7 @@
     return `<div class="top"><div><h1>Im Schnitt pro Trade</h1><div class="huge num">${hero(s.avgR, true, 'R', 2)}</div></div>${parts}</div>
     <div class="body">${per}<p class="note"><b>${{ few: 'Zu wenige Trades', open: 'Noch nicht belegt', clear: 'Wahrscheinlich echt' }[conf]}.</b> ${say} ${miss ? `Bei ${pl(miss, 'Trade', 'Trades')} fehlt der Stop, dort gibt es kein R.` : ''}${gone ? ` ${pl(gone, 'Trade zählt', 'Trades zählen')} nicht mit, weil das Ergebnis fehlt.` : ''}</p>
       <section class="card"><h2 style="margin-bottom:2px">So verteilen sich deine Trades</h2><p class="soft small">1 R ist der Betrag, den du beim Trade riskiert hast. +2 R heißt: doppelt so viel gewonnen wie riskiert.</p><svg id="hist" class="g" role="img" aria-label="Verteilung der Ergebnisse in R" style="margin-top:16px"></svg></section>
+      ${vExitSum(list)}
       <div class="three">
       ${sec('Ertrag', [
         m('Rendite (ROI)', pcs(s.roi), 'Zuwachs deines Kontos in Prozent. Ein- und Auszahlungen werden herausgerechnet, sonst würde eine Einzahlung wie Gewinn aussehen.'),
@@ -729,12 +808,12 @@
     b.forEach(t => data.breaks[t.id].filter(x => x !== 'manual' || data.breaks[t.id].length === 1).forEach(x => { cost[x] = (cost[x] || 0) + (t.net || 0); }));
     const worst = Object.keys(cost).sort((x, y) => cost[x] - cost[y])[0], s = TB.stats(l, 1e5), sk = K ? user.checks.filter(c => c.scene === 'real' && c.result === 'skipped' && TB.dayOf(c.ts) >= from && TB.dayOf(c.ts) <= to).length : base.skipped.filter(x => x.day >= from && x.day <= to).length + (from === TB.monday(today) ? user.checks.filter(c => c.result === 'skipped' && c.scene === user.scene).length : 0);
     const rule = worst && cost[worst] < 0 ? NEXT[worst] : b.length ? NEXT.manual : 'Weiter so: erst der Check, dann der Trade.', best = [...a].sort((x, y) => y.net - x.net)[0];
-    const min = TB.monday(data.trades[0] ? TB.dayOf(data.trades[0].entryTs) : today), prev = TB.addDays(from, -7), next = TB.addDays(from, 7);
+    const rep = reportsNow()[from], min = TB.monday(data.trades[0] ? TB.dayOf(data.trades[0].entryTs) : today), prev = TB.addDays(from, -7), next = TB.addDays(from, 7);
     return `<div class="top"><div><h1>${short(from)} bis ${short(TB.addDays(from, 4))}</h1><div class="huge num">${hero(s.net, true)}</div><div class="soft">${pl(s.n, 'Trade', 'Trades')}${s.sumR != null ? `, ${rr(s.sumR)}` : ''}</div></div>${parts}</div>
     <div class="body"><div class="calhead" style="margin:0 -8px"><button type="button" data-act="week" data-v="${prev}" aria-label="Vorige Woche" ${prev < min ? 'disabled' : ''}>‹</button><h2>Wochenrückblick</h2><button type="button" data-act="week" data-v="${next}" aria-label="Nächste Woche" ${next > today ? 'disabled' : ''}>›</button></div>
       <div class="three"><section class="card"><h2>Was lief gut</h2><div class="rows"><div><span>Nach deinen Regeln<br><span class="soft small">${pl(a.length, 'Trade', 'Trades')}</span></span><b class="num">${usds(net0(a))}</b></div>${best && best.net > 0 ? `<a href="#trade-${best.id}"><span>Bester davon<br><span class="soft small">${name(best)}, ${short(TB.dayOf(best.entryTs))}</span></span><b class="num">${usds(best.net)}</b></a>` : ''}<div><span>Bewusst ausgelassen</span><b class="num">${sk}</b></div></div></section>
       <section class="card"><h2>Was hat Geld gekostet</h2><div class="rows">${Object.keys(cost).sort((x, y) => cost[x] - cost[y]).map(k => `<div><span>${TB.BREAKS[k]}</span><b class="num">${usds(cost[k])}</b></div>`).join('') || '<p class="soft">Kein Regelbruch in dieser Woche.</p>'}</div>${Object.keys(cost).length > 1 ? '<p class="soft small">Ein Trade kann mehrere Regeln brechen und zählt dann mehrfach.</p>' : ''}</section>
-      <section class="card panel"><h2>Deine Regel für die nächste Woche</h2><p class="rule">${rule}</p></section></div></div>`;
+      ${rep ? '' : `<section class="card panel"><h2>Deine Regel für die nächste Woche</h2><p class="rule">${rule}</p></section>`}</div>${rep ? vReport(from, rep) : ''}</div>`;
   }
 
   // ── Einstellungen ──
@@ -883,13 +962,13 @@
     assign: (v, d) => { gather(d.id); (user.marks[d.id] ||= {}).setup = v; ui.assigned = d.id; save(); },
     tag: (v, d) => { gather(d.id); const n = user.notes[d.id] ||= { text: '', tags: [] }; n.tags = n.tags.includes(v) ? n.tags.filter(x => x !== v) : [...n.tags, v]; save(); },
     undo: v => { user.checks = user.checks.filter(c => c.id !== v); save(); },
-    csv: () => tell({ type: 'csv', text: TB.csv(data.trades, data.breaks, data.marks, Object.fromEntries(data.trades.map(t => [t.id, TB.group.noteOf(t, user.notes)])), Object.fromEntries(data.trades.map(t => [t.id, factsOf(t)]))) }), backups: () => tell({ type: 'backups' }),
+    csv: () => tell({ type: 'csv', text: TB.csv(data.trades, data.breaks, data.marks, Object.fromEntries(data.trades.map(t => [t.id, TB.group.noteOf(t, user.notes)])), Object.fromEntries(data.trades.map(t => [t.id, factsOf(t)])), Object.fromEntries(data.trades.map(t => [t.id, exitOf(t)]))) }), backups: () => tell({ type: 'backups' }),
     connect: () => { link.typed = $('#client').value; hostStep({ type: 'connect', client: link.typed }); }, disconnect: () => hostStep({ type: 'disconnect' }), pair: () => hostStep({ type: 'pair', text: mine() }), unpair: () => hostStep({ type: 'unpair' }),
     qrdone: () => { link.qr = ''; }, syncnow: () => { sync(); }, phonesign: () => { Y.phone.signIn(); }, phoneunpair: () => { Y.phone.unpair(); localStorage.removeItem(SNAP); localStorage.removeItem(REAL); K = null; today = S.TODAY; resetPeriods(); Object.assign(link, { last: null, error: '', done: '' }); },
     phonepair: () => { link.error = pairWith($('#paircode').value); },
     scan: () => { link.error = ''; setTimeout(() => TB.scan(t => { const bad = pairWith(t); if (!bad) { refresh(); draw(); } return bad; })); },
     copypair: () => { navigator.clipboard.writeText(Y.phone.code()).then(() => { link.done = 'Kopiert'; draw(); }, () => { link.error = 'Kopieren ging nicht. Bitte erlaube es in Safari.'; draw(); }); },
-    ki: () => { ki.wait = true; ki.formError = ''; tell({ type: 'ki', key: $('#kikey').value }); }, kirun: () => askKi(), kioff: () => { if (!ui.sureKi) { ui.sureKi = true; return; } ui.sureKi = false; ki.error = ''; tell({ type: 'kiOff' }); },
+    ki: () => { ki.wait = true; ki.formError = ''; tell({ type: 'ki', key: $('#kikey').value }); }, kirun: () => askKi(), kiweek: () => askReport(true), kioff: () => { if (!ui.sureKi) { ui.sureKi = true; return; } ui.sureKi = false; ki.error = ''; tell({ type: 'kiOff' }); },
     capital: () => { const v = id => $(id).value, login = { apiKey: v('#capkey'), user: v('#capuser'), password: v('#cappass') }; acct.wait = true; acct.formError = ''; tell({ type: 'capital', login }); },
     capitaloff: () => { if (!ui.sureOff) { ui.sureOff = true; return; } ui.sureOff = false; tell({ type: 'capitalOff' }); }, capitalretry: () => { acct.error = ''; tell({ type: 'capitalRetry' }); }, report: () => tell({ type: 'report' }), prices: () => tell({ type: 'prices' }),
     reset: () => { if (!ui.sure) { ui.sure = true; return; } ui.sure = false; user = { ...blank(), pics: user.pics }; save(); },
