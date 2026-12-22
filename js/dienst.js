@@ -1,0 +1,38 @@
+// Meldungen bei geschlossener App: verbindet das iPhone mit dem eigenen Dienst im Internet (dienst/). Hier liegen nur seine Adresse und das selbst gewählte Kennwort, kein Schlüssel von Capital.com.
+(function (root) {
+  'use strict';
+  const TB = root.TB, KEY = 'tagebuch333.dienst';
+  const get = () => { try { return JSON.parse(root.localStorage.getItem(KEY)); } catch { return null; } }, set = v => (v ? root.localStorage.setItem(KEY, JSON.stringify(v)) : root.localStorage.removeItem(KEY));
+  /** Adresse, wie Cloudflare sie zeigt, mit oder ohne https. null, wenn es keine ist. */
+  function address(text) { try { const u = new URL(/^https?:/i.test(text.trim()) ? text.trim() : 'https://' + text.trim()); return u.protocol === 'https:' && u.hostname.endsWith('.workers.dev') ? u.origin : null; } catch { return null; } }
+  async function call(d, method, path, body) {
+    let r; try { r = await root.fetch(d.url + path, { method, headers: { Authorization: 'Bearer ' + d.pass, ...(body ? { 'Content-Type': 'application/json' } : {}) }, body: body && JSON.stringify(body), cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer', redirect: 'error', signal: AbortSignal.timeout(20000) }); }
+    catch { throw new Error('Der Dienst ist nicht erreichbar. Stimmt die Adresse, und bist du im Internet?'); }
+    const j = await r.json().catch(() => ({})); if (!r.ok || j.v !== 1) throw new Error(j.error || `Der Dienst antwortet nicht wie erwartet (${r.status}).`); return j;
+  }
+  const able = () => 'serviceWorker' in navigator && 'PushManager' in root && 'Notification' in root;
+  const same = (sub, pub) => { const k = sub.options && sub.options.applicationServerKey, b = k && new Uint8Array(k), p = TB.sync.unurl64(pub); return !!b && b.length === p.length && b.every((x, i) => x === p[i]); };
+  /** Speichert die Verbindung nur, wenn der Dienst das Kennwort annimmt. */
+  async function connect(url, pass) { const a = address(url); if (!a) throw new Error('Das ist nicht die Adresse des Dienstes. Sie endet auf „workers.dev“.'); if (!pass) throw new Error('Das Kennwort fehlt.'); const d = { url: a, pass }, s = await call(d, 'GET', '/stand'); set(d); return s; }
+  /** Schaltet Meldungen ein. Das iPhone verlangt dafür einen Tipp, und das Tagebuch muss vom Home-Bildschirm geöffnet sein. */
+  async function on(state) {
+    if (!able()) throw new Error('Meldungen gehen nur im Tagebuch vom Home-Bildschirm.');
+    if (await Notification.requestPermission() !== 'granted') throw new Error('Meldungen sind nicht erlaubt. Schalte sie in den iPhone-Einstellungen unter „Mitteilungen“ für das Tagebuch ein.');
+    const reg = await navigator.serviceWorker.ready; let sub = await reg.pushManager.getSubscription();
+    if (sub && !same(sub, state.pub)) { await sub.unsubscribe(); sub = null; }
+    sub ||= await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: TB.sync.unurl64(state.pub) });
+    return call(get(), 'POST', '/meldungen', sub.toJSON());
+  }
+  /** Fragt den Stand ab. Hat das iPhone seine Anmeldung zu Meldungen erneuert, bekommt der Dienst die neue. here sagt, ob Meldungen auf diesem Gerät ankommen. */
+  async function look() {
+    const d = get(); let s = await call(d, 'GET', '/stand'), sub = null;
+    if (able() && Notification.permission === 'granted') { const reg = await navigator.serviceWorker.getRegistration(); sub = reg && await reg.pushManager.getSubscription(); }
+    if (sub && same(sub, s.pub) && s.on !== sub.endpoint) s = await call(d, 'POST', '/meldungen', sub.toJSON());
+    return { ...s, here: !!sub && s.on === sub.endpoint };
+  }
+  const probe = () => call(get(), 'POST', '/probe');
+  async function off() { const d = get(); set(null); if (d) await call(d, 'DELETE', '/meldungen').catch(() => {}); if (able()) { const reg = await navigator.serviceWorker.getRegistration(), sub = reg && await reg.pushManager.getSubscription(); if (sub) await sub.unsubscribe(); } }
+
+  TB.dienst = { address, linked: () => !!get(), connect, on, look, probe, off };
+  if (typeof module !== 'undefined') module.exports = TB.dienst;
+})(typeof window !== 'undefined' ? window : globalThis);

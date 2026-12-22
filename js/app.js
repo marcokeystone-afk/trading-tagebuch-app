@@ -301,6 +301,38 @@
     const line = w => `<span><b>${esc(w.title)}</b><br><span class="soft small">${esc(w.text)}</span></span><span class="soft small num">${hm(w.ts)}</span>`;
     return `<section class="card" id="warn"><h2>Warnungen heute</h2><div class="rows">${l.map(w => (w.trade ? `<a href="#trade-${esc(w.trade)}">${line(w)}</a>` : `<div>${line(w)}</div>`)).join('')}</div></section>`;
   }
+  // ── Wache über offene Trades (wache.js): Termine und ungewöhnliche Bewegungen, nur Fakten ──
+  const W = TB.wache, limits = {};
+  /** Was eine ungewöhnliche Bewegung ist, je Markt einmal am Tag gerechnet. */
+  function limitsOf(idx) { const l = K.candles(idx, data.now - 25 * TB.DAY, data.now, false); if (!l || !l.length) return null; const k = `${today}/${l.length > 2000}`; if (!limits[idx] || limits[idx].k !== k) limits[idx] = { k, v: W.norm(l) }; return limits[idx].v; }
+  /** Offene Trades mit ihren letzten Stops. price ist der letzte bekannte Kurs. */
+  const openNow = () => data.trades.filter(TB.isOpen).map(t => {
+    const legs = TB.group.legsOf(t).filter(TB.isOpen), l = K.candles(t.idx, data.now - 6 * 60 * TB.MIN, data.now, false), last = l && l[l.length - 1];
+    return { t, idx: t.idx, dir: t.dir, stops: legs.map(x => (x.stops && x.stops.length ? x.stops[x.stops.length - 1].level : x.stop) ?? null), net: t.openNet, price: last && data.now - last.ts < 15 * TB.MIN ? last.c + (t.dir === 'short' ? K.spread[t.idx] || 0 : 0) : null };
+  });
+  const comingUp = l => { const m = new Map(); for (const o of l) for (const e of W.upcoming(o.idx, data.now)) m.set(e.key, { e, l: [...((m.get(e.key) || {}).l || []), o] }); return [...m.values()].sort((a, b) => a.e.ts - b.e.ts); };
+  /** Bewegungen der letzten 24 Stunden, seit der Trade offen ist. Nur fertige Kerzen zählen. */
+  const strong = l => [...new Set(l.map(o => o.idx))].flatMap(idx => {
+    const mine = l.filter(o => o.idx === idx), from = Math.max(data.now - TB.DAY, Math.min(...mine.map(o => o.t.entryTs))), b = K.candles(idx, from - W.SPAN, data.now, false), lim = b && b.length ? limitsOf(idx) : null;
+    return lim ? W.moves(W.closes(b.filter(x => x.ts + 5 * TB.MIN <= data.now)), lim, from).map(m => ({ m, l: mine })) : [];
+  });
+  /** Meldet am PC über Windows, was gerade ansteht oder geschieht. */
+  function remindWatch() {
+    if (!host || !K) return false;
+    const l = openNow(), news = []; if (!l.length) return false;
+    for (const x of comingUp(l)) { const b = W.due(x.e, data.now), k = `${x.e.key}/${b}`; if (b !== null && !told.has(k)) { told.add(k); news.push(W.eventText(x.e, x.l, data.now)); } }
+    for (const x of strong(l)) { const k = `bewegung/${x.l[0].idx}`; if (data.now - x.m.ts < NEAR && !(data.now - (movedAt[k] || 0) < W.PAUSE)) { movedAt[k] = x.m.ts; news.push(W.moveText(x.m, x.l)); } }
+    if (news.length) tell({ type: 'remind', title: news.length > 1 ? `${news.length} Hinweise zu offenen Trades` : news[0].title, text: news.map(n => (news.length > 1 ? n.title + '. ' : '') + n.text).join('\n') });
+    return news.length > 0;
+  }
+  const movedAt = {};
+  function vWatch() {
+    if (!K) return '';
+    const l = openNow(), sent = ((guard.state || {}).log || []).filter(x => data.now - x.ts < TB.DAY); if (!l.length && !sent.length) return '';
+    const names = x => [...new Set(x.map(o => TB.market(o.idx)))].join(', '), line = (a, b, c) => `<div><span><b>${esc(a)}</b><br><span class="soft small">${esc(b)}</span></span><span class="soft small num">${c}</span></div>`;
+    const events = comingUp(l).map(x => line(x.e.title, names(x.l), `${TB.dayOf(x.e.ts) === today ? '' : 'morgen '}${hm(x.e.ts)}`)), moves = sent.length ? [] : strong(l).reverse().map(x => { const t = W.moveText(x.m, x.l); return line(t.title, t.text.split(' Offen:')[0], hm(x.m.ts)); });
+    return `<section class="card" id="wache"><h2>Zu deinen offenen Trades</h2><div class="rows">${events.join('')}${sent.map(x => line(x.title, x.text, hm(x.ts))).join('')}${moves.join('')}</div>${events.length || !l.length ? '' : `<p class="soft small">${data.now > W.END ? 'Die Terminliste ist abgelaufen und braucht ein Update.' : 'In den nächsten 24 Stunden steht kein großer Termin an.'}</p>`}</section>`;
+  }
   // ── KI-Assistent: Das Programm rechnet, die KI liest nur die Zusammenfassung. Er läuft auf dem PC, das iPhone zeigt das Ergebnis und stellt nur eigene Fragen (direkt.js) ──
   const KI = 'tagebuch333.ki.verhalten'; let ki = { ...(host ? window.TB_HOST.ki || {} : hosted ? TB.direkt.status() : {}) }, insight = host ? load(KI, null) : null, kiNext = 0;
   const REPORTS = 'tagebuch333.ki.berichte'; let reports = host ? load(REPORTS, {}) : {}; const reportsNow = () => (host ? reports : (K && K.reports) || {}), tries = {};
@@ -503,7 +535,7 @@
   async function opened() {
     const at = Date.now(), idle = () => document.visibilityState === 'visible' && Date.now() - at < 15000 && !ck && !$('.scan') && !/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName);
     await sync(); if (hosted && !link.busy && await Y.phone.renew(idle)) return;
-    travel();
+    travel(); watchNow();
   }
   // ── Unterwegs: Meldet sich der PC nicht, holt das iPhone neue Trades selbst (unterwegs.js) ──
   const PC_AWAY = 6 * TB.MIN; let trip = { ...(hosted ? TB.unterwegs.status() : {}), busy: false, error: '', progress: '', halted: false };
@@ -516,10 +548,19 @@
     const r = route(), one = () => r[0] === 'trade' && JSON.stringify([byId(r[1]), data.marks[(byId(r[1]) || {}).id]]), before = one();
     takeSnapshot(TB.unterwegs.overlay(pcStand)); refresh(); if (r[0] !== 'trade' || before !== one()) redraw(); else stamp();
   }
+  // ── Meldungen bei geschlossener App (dienst.js) ──
+  let guard = { linked: hosted && TB.dienst.linked(), state: null, busy: false, error: '', formError: '', said: '' };
+  /** Führt einen Schritt mit dem Dienst aus und zeigt danach seinen Stand. */
+  async function guarded(step, field = 'error') {
+    if (guard.busy) return; guard.busy = true; guard[field] = ''; guard.said = ''; if (route()[0] === 'mehr') redraw();
+    try { await step(); guard.linked = TB.dienst.linked(); guard.state = guard.linked ? await TB.dienst.look() : null; guard.error = ''; } catch (e) { guard[field] = e.message; guard.linked = TB.dienst.linked(); }
+    guard.busy = false; if (['mehr', 'heute'].includes(route()[0])) redraw();
+  }
+  const watchNow = () => { if (hosted && guard.linked) return guarded(async () => {}); };
   /** Neuer Stand vom Konto. Einen offenen Kurschart nur neu zeichnen, wenn sich dieser Trade geändert hat. */
   function tookKonto(m) {
     const was = data, had = !!K, r = route(), one = () => r[0] === 'trade' && JSON.stringify([byId(r[1]), data.marks[(byId(r[1]) || {}).id]]), before = one();
-    if (m.snapshot) { takeSnapshot(JSON.parse(m.snapshot)); refresh(); record(); replay(); placePics(); if (!remindWarn()) remindPics(); soon(); } // Eine Meldung nach der anderen, die Erinnerung ans Bild kommt sonst mit dem nächsten Stand
+    if (m.snapshot) { takeSnapshot(JSON.parse(m.snapshot)); refresh(); record(); replay(); placePics(); if (!remindWarn() && !remindWatch()) remindPics(); soon(); } // Eine Meldung nach der anderen, die Erinnerung ans Bild kommt sonst mit dem nächsten Stand
     autoKi();
     if (!had && K) { resetPeriods(); refresh(); return ck ? closeSheet() || draw() : draw(); }
     if (r[0] !== 'trade' || before !== one() || $('#price.wait')) redraw(); else stamp();
@@ -559,6 +600,7 @@
   function trouble() {
     const box = (t, b) => `<div class="note sync" role="status"><span>${t}</span>${b}</div>`, go = l => `<a class="btn" href="#mehr">${l}</a>`;
     if (hosted && !Y.phone.pairing()) return box('<b>Noch nicht mit dem PC verbunden.</b> Eingaben bleiben bisher nur auf diesem Gerät.', go('Verbinden'));
+    { const s = hosted && guard.linked && guard.state, late = s && s.ok && Date.now() - s.ok > 10 * TB.MIN; if (s && !s.missing.length && (!s.here || s.error || late)) return box(`<b>Meldungen unterwegs stehen.</b> ${esc(!s.here ? 'Sie kommen auf diesem iPhone nicht an.' : s.error || `Zuletzt geprüft: ${when(s.ok)}.`)}`, go('Ansehen')); }
     if (hosted && !Y.phone.signedIn()) return box('<b>Der Abgleich wartet.</b> Dafür fehlt noch die Anmeldung bei Microsoft.', '<button type="button" class="btn" data-act="phonesign">Anmelden</button>');
     if (link.error && ready()) return box(`<b>Der Abgleich klappt gerade nicht.</b> ${esc(link.error)}`, '<button type="button" class="btn second" data-act="syncnow">Noch einmal</button>');
     return '';
@@ -649,7 +691,7 @@
         <section class="card"><svg id="day" class="g" role="img" aria-label="Tagesverlauf mit Asia-Range und Ergebnissen"></svg></section>
         <div class="late">${vLage()}</div>
       </div><div class="col">
-        ${vWarn()}${vNews(true)}${vRule()}${vPicBox()}${rate.map(t => `<section class="card"><div class="bar-top" style="margin-bottom:2px"><h2 style="margin:0">Wie lief dieser Trade?</h2>${unrated.length > 1 ? `<span class="soft small">danach noch ${unrated.length - 1}</span>` : ''}</div><div class="bar-top"><a class="soft" href="#trade-${t.id}">${name(t)}, ${hm(t.entryTs)} Uhr, ${lots(t)}</a><b class="num">${usds(t.net)}</b></div>${rating(t)}</section>`).join('')}
+        ${vWarn()}${vWatch()}${vNews(true)}${vRule()}${vPicBox()}${rate.map(t => `<section class="card"><div class="bar-top" style="margin-bottom:2px"><h2 style="margin:0">Wie lief dieser Trade?</h2>${unrated.length > 1 ? `<span class="soft small">danach noch ${unrated.length - 1}</span>` : ''}</div><div class="bar-top"><a class="soft" href="#trade-${t.id}">${name(t)}, ${hm(t.entryTs)} Uhr, ${lots(t)}</a><b class="num">${usds(t.net)}</b></div>${rating(t)}</section>`).join('')}
         ${open.length ? `<section class="card"><h2>Offen</h2><div class="rows">${open.map(t => `<a href="#trade-${t.id}"><span><b>${name(t)}</b><br><span class="soft small">${lots(t)} seit ${hm(t.entryTs)} Uhr, Risiko ${usd(t.risk)}</span></span><b class="num">${usds(t.openNet)}</b></a>`).join('')}</div></section>` : ''}
         ${data.opened.length ? `<section class="card"><h2>Von dir bestätigt</h2><div class="rows">${data.opened.map(c => `<div><span><b>${esc(TB.market(c.idx))} ${c.dir === 'long' ? 'Long' : 'Short'}</b><br><span class="soft small">Risiko ${usd(c.risk)}, wartet auf ${trip.login ? 'Capital.com' : 'den PC'}</span></span><button class="link" data-act="undo" data-v="${esc(c.id)}">Entfernen</button></div>`).join('')}</div></section>` : ''}
         ${others.length ? `<section class="card"><h2>${rate.length ? 'Weitere Trades heute' : 'Trades heute'}</h2><div class="rows">${others.map(row).join('')}</div></section>` : ''}
@@ -962,6 +1004,16 @@
     const at = pcStand && TB.unterwegs.news(pcStand);
     return `${head}${p(trip.busy ? `Holt neue Trades bei Capital.com${trip.progress ? `: ${esc(trip.progress)}` : ''} … Lass das Tagebuch so lange offen.` : at ? `Zuletzt selbst geholt: ${when(at)}.` : pcStand ? 'Bereit. Der Stand vom PC ist der neueste. Bleibt der PC aus, holt das iPhone neue Trades beim Öffnen selbst.' : 'Verbunden. Gleich das iPhone zuerst einmal mit dem PC ab, darauf baut es auf.')}${at && K && K.notes.length ? `<details class="metric"><summary><span>Was fehlt</span><b class="num">${K.notes.length}</b></summary><p>${K.notes.map(esc).join('<br>')}</p></details>` : ''}<div class="chips"><button type="button" class="btn" data-act="tripnow" ${trip.busy || !pcStand ? 'disabled' : ''}>Jetzt holen</button><button type="button" class="btn second" data-act="tripoff">${ui.sureTrip ? 'Zugang wirklich löschen?' : 'Zugang löschen'}</button></div>${bad(trip.error)}</section>`;
   }
+  /** Meldungen bei geschlossener App, über den eigenen Dienst bei Cloudflare. */
+  function vGuard() {
+    if (!hosted || !Y.phone.pairing()) return '';
+    const p = t => `<p class="soft">${t}</p>`, bad = t => (t ? `<p class="neg" role="alert">${esc(t)}</p>` : ''), btn = (a, l, second) => `<button type="button" class="btn ${second ? 'second' : ''}" data-act="${a}" ${guard.busy ? 'disabled' : ''}>${l}</button>`, s = guard.state, typed = guard.typed || {}, head = '<section class="card abgleich" id="dienst"><h2>Meldungen unterwegs</h2>';
+    if (!guard.linked) return `${head}${p('Dein eigener Dienst im Internet prüft jede Minute deine offenen Trades. Er meldet große Termine und ungewöhnliche Bewegungen, auch wenn das Tagebuch geschlossen und der PC aus ist.')}<input type="text" id="gurl" aria-label="Adresse des Dienstes" placeholder="Adresse des Dienstes" autocomplete="off" autocapitalize="off" spellcheck="false" value="${esc(typed.gurl)}"><input type="password" id="gpass" aria-label="Kennwort des Dienstes" placeholder="Kennwort des Dienstes" autocomplete="off" value="${esc(typed.gpass)}"><div class="chips">${btn('glink', guard.busy ? 'Verbindet …' : 'Verbinden')}</div>${bad(guard.formError)}</section>`;
+    const lost = s && !s.here, old = s && s.ok && Date.now() - s.ok > 10 * TB.MIN;
+    return `${head}${!s ? p(guard.busy ? 'Fragt den Dienst …' : 'Verbunden.') : s.missing.length ? `<p class="note">Bei Cloudflare fehlt noch: ${s.missing.map(esc).join(', ')}.</p>` : lost ? '<p class="note">Meldungen kommen auf diesem iPhone noch nicht an. Schalte sie ein.</p>' : s.error ? `<p class="note">${esc(s.error)}${s.ok ? ` Zuletzt geprüft: ${when(s.ok)}.` : ''}</p>` : old ? `<p class="note">Der Dienst hat seit ${when(s.ok)} nichts mehr geprüft.</p>` : p(s.ok ? `Läuft. Zuletzt geprüft: ${when(s.ok)}, ${pl(s.open.length, 'offener Trade', 'offene Trades')}.` : 'Eingeschaltet. Die erste Prüfung kommt in der nächsten Minute.')}
+      ${s && !s.missing.length ? p(s.ki ? `Den Grund einer Bewegung sucht die KI. Diesen Monat verbraucht: ${n1(s.spent)} $ von ${nf(s.limit, 0)} $.` : 'Den Grund einer Bewegung sucht die KI erst, wenn du bei Cloudflare KI_SCHLUESSEL einträgst.') : ''}
+      <div class="chips">${s && lost ? btn('gon', 'Meldungen einschalten') : s ? btn('gprobe', 'Probe schicken') : ''}${btn('glook', 'Neu prüfen', true)}${btn('goff', ui.sureGuard ? 'Wirklich trennen?' : 'Trennen', true)}</div>${guard.said ? `<p class="soft" role="status">${esc(guard.said)}</p>` : ''}${bad(guard.error)}</section>`;
+  }
   /** Zugang zum Konto, nur im Windows-Programm. Die Eingaben gehen direkt an das Programm und werden hier nirgends gespeichert. */
   function vKonto() {
     if (!host) return '';
@@ -973,7 +1025,7 @@
   /** Zugang zur KI. Am PC geht der Schlüssel direkt an das Programm und wird hier nirgends gespeichert, das iPhone hat einen eigenen. */
   function vKi() {
     if (ki.limit == null) return '';
-    const p = t => `<p class="soft">${t}</p>`, bad = t => (t ? `<p class="neg" role="alert">${esc(t)}</p>` : ''), cash = `Diesen Monat ${host ? 'am PC' : 'am iPhone'} verbraucht: ${n1(ki.spent)} $ von ${nf(ki.limit, 0)} $.`, split = ' Deine 50 $ im Monat sind geteilt: 40 $ für den PC, 10 $ für das iPhone.';
+    const p = t => `<p class="soft">${t}</p>`, bad = t => (t ? `<p class="neg" role="alert">${esc(t)}</p>` : ''), cash = `Diesen Monat ${host ? 'am PC' : 'am iPhone'} verbraucht: ${n1(ki.spent)} $ von ${nf(ki.limit, 0)} $.`, split = ' Deine 50 $ im Monat sind geteilt: 35 $ für den PC, 10 $ für das iPhone, 5 $ für die Meldungen unterwegs.';
     if (!ki.login) return `<section class="card abgleich" id="ki"><h2>KI-Assistent</h2>${p('Hier hinterlegst du deinen Schlüssel von Anthropic. ' + (host ? 'Er liegt nur in der Windows-Anmeldeinformationsverwaltung auf diesem PC.' : 'Leg dafür am besten einen eigenen an, dann kannst du ihn einzeln sperren, falls du das iPhone verlierst. Er liegt nur auf diesem iPhone und wird nicht abgeglichen.') + ' Die KI bekommt eine Zusammenfassung deiner Trades in Zahlen, deine Grenzen, Notizen und Schlagworte, nie deine Zugänge oder deinen Kontostand. Handeln kann sie nicht.')}<input type="password" id="kikey" aria-label="Schlüssel von Anthropic" placeholder="Schlüssel von Anthropic" autocomplete="off" spellcheck="false"><div class="chips"><button type="button" class="btn" data-act="ki" ${ki.wait ? 'disabled' : ''}>${ki.wait ? 'Prüft den Schlüssel …' : 'Verbinden'}</button></div>${p(`Bei ${nf(ki.limit, 0)} $ im Monat ist Schluss, das prüft das Tagebuch vor jeder Anfrage.${split}`)}${bad(ki.formError)}</section>`;
     return `<section class="card abgleich" id="ki"><h2>KI-Assistent</h2>${p(`Verbunden. ${cash}`)}${p('Gezählt wird, was dieses Tagebuch verbraucht. Den genauen Betrag zeigt dir Anthropic.' + split)}<div class="chips"><button type="button" class="btn second" data-act="kioff">${ui.sureKi ? 'Schlüssel wirklich löschen?' : 'Schlüssel löschen'}</button></div>${bad(ki.error)}</section>`;
   }
@@ -995,7 +1047,7 @@
     const r = data.rules, f = (k, l, h) => `<label class="f"><span>${l}<br><span class="soft small">${h}</span></span><input type="number" inputmode="numeric" min="1" id="r-${k}" data-rule="${k}" value="${r[k]}"></label>`;
     return `<div class="top"><div class="huge name" style="margin:0">Einstellungen</div></div><div class="body"><div class="two"><div class="col">
       <section class="card"><h2>Ansicht</h2>${seg('look', [['light', 'Hell'], ['dark', 'Dunkel'], ['auto', 'Automatisch']], look, true)}<p class="soft small" style="margin-top:10px">PC und iPhone merken sich ihre Wahl getrennt.</p></section>
-      ${vBack()}${vKonto()}${host ? vKi() + vVoice() : ''}${K || pending() ? '' : `<section class="card"><h2>Beispielsituation</h2><div class="chips">${Object.entries(S.SCENES).map(([k, v]) => `<button type="button" class="pick" data-act="scene" data-v="${k}" aria-pressed="${k === user.scene}">${v.label}</button>`).join('')}</div><p class="soft small" style="margin-top:10px">Zum Ausprobieren: So reagieren „Heute“ und der Check in jeder Lage. Alle Kurse und Trades sind erfunden.</p></section>`}${vLink()}${vTrip()}${!host && K ? vKi() + vVoice() : ''}</div>
+      ${vBack()}${vKonto()}${host ? vKi() + vVoice() : ''}${K || pending() ? '' : `<section class="card"><h2>Beispielsituation</h2><div class="chips">${Object.entries(S.SCENES).map(([k, v]) => `<button type="button" class="pick" data-act="scene" data-v="${k}" aria-pressed="${k === user.scene}">${v.label}</button>`).join('')}</div><p class="soft small" style="margin-top:10px">Zum Ausprobieren: So reagieren „Heute“ und der Check in jeder Lage. Alle Kurse und Trades sind erfunden.</p></section>`}${vLink()}${vTrip()}${vGuard()}${!host && K ? vKi() + vVoice() : ''}</div>
       <section class="card"><h2>Deine Regeln</h2><div class="rows">${f('maxTrades', 'Trades pro Tag', 'höchstens')}${f('maxLoss', 'Tagesverlust in $', 'danach ist Schluss')}${f('maxStops', 'Stop-Losses pro Tag', 'danach ist Schluss')}${f('maxRisk', 'Risiko pro Trade in $', 'höchstens')}</div></section></div>
       <div class="chips">${host ? '<button class="btn second" data-act="csv">Trades als CSV speichern</button><button class="btn second" data-act="backups">Sicherungen öffnen</button>' : ''}<button class="btn second" data-act="reset">${ui.sure ? (ready() ? 'Wirklich auf PC und iPhone zurücksetzen?' : 'Wirklich alles zurücksetzen?') : 'Meine Eingaben zurücksetzen'}</button></div><p class="soft small" style="padding:0 4px">Version ${TB.VERSION}</p></div>`;
   }
@@ -1117,6 +1169,10 @@
       TB.unterwegs.connect(login).then(() => '', e => e.message).then(formError => { if (!formError) trip.typed = null; Object.assign(trip, TB.unterwegs.status(), { wait: false, formError, halted: false, error: '' }); draw(); travel(); });
     },
     tripnow: () => { travel(true); }, tripoff: () => { if (!ui.sureTrip) { ui.sureTrip = true; return; } ui.sureTrip = false; TB.unterwegs.off(); Object.assign(trip, TB.unterwegs.status(), { error: '', formError: '' }); if (pcStand) takeSnapshot(pcStand); },
+    glink: () => { const url = $('#gurl').value, pass = $('#gpass').value; guarded(async () => { await TB.dienst.connect(url, pass); guard.typed = null; }, 'formError'); },
+    gon: () => { const s = guard.state; guarded(() => TB.dienst.on(s)); }, glook: () => { watchNow(); },
+    gprobe: () => { guarded(async () => { const r = await TB.dienst.probe(); if (r.sent !== 'ok') throw new Error('Die Probe kam nicht durch. Schalte die Meldungen neu ein.'); }).then(() => { if (!guard.error) { guard.said = 'Die Probe ist unterwegs und sollte gleich erscheinen.'; redraw(); } }); },
+    goff: () => { if (!ui.sureGuard) { ui.sureGuard = true; return; } ui.sureGuard = false; guarded(() => TB.dienst.off()); },
     capital: () => { const v = id => $(id).value, login = { apiKey: v('#capkey'), user: v('#capuser'), password: v('#cappass') }; acct.wait = true; acct.formError = ''; tell({ type: 'capital', login }); },
     capitaloff: () => { if (!ui.sureOff) { ui.sureOff = true; return; } ui.sureOff = false; tell({ type: 'capitalOff' }); }, capitalretry: () => { acct.error = ''; tell({ type: 'capitalRetry' }); }, report: () => tell({ type: 'report' }), prices: () => tell({ type: 'prices' }),
     reset: () => { if (!ui.sure) { ui.sure = true; return; } ui.sure = false; user = { ...blank(), pics: user.pics }; save(); },
@@ -1133,7 +1189,7 @@
     if (act === 'ck') { const k = b.dataset.k; ck[k] = k === 'risk' ? +v : v === 'true' ? true : v === 'false' ? false : v; return again(b); }
     if (act === 'done') { user.checks.push({ ...ck, id: 'c' + Date.now() + Math.random().toString(36).slice(2, 6), scene: K ? 'real' : user.scene, result: v, ts: data.now }); save(); closeSheet(); refresh(); draw(); return; }
     if (act !== 'reset') ui.sure = false;
-    if (act !== 'capitaloff') ui.sureOff = false; if (act !== 'tripoff') ui.sureTrip = false; if (act !== 'kioff') ui.sureKi = false; if (act !== 'voiceoff') ui.sureVoice = false;
+    if (act !== 'capitaloff') ui.sureOff = false; if (act !== 'tripoff') ui.sureTrip = false; if (act !== 'goff') ui.sureGuard = false; if (act !== 'kioff') ui.sureKi = false; if (act !== 'voiceoff') ui.sureVoice = false;
     ACT[act](v, b.dataset); refresh();
     if (act !== 'calday' || route()[0] === 'trades') { draw(); refocus(b); }
   });
@@ -1145,7 +1201,7 @@
     if (t.id === 'ckrisk' && ck) { ck.risk = +t.value > 0 ? +t.value : null; setTimeout(() => ck && sheet()); }
     if (t.dataset.rule) { const n = Math.floor(+t.value); if (n >= 1) { user.rules[t.dataset.rule] = n; save(); refresh(); } t.value = data.rules[t.dataset.rule]; }
   });
-  document.addEventListener('input', e => { if (e.target.closest('#unterwegs')) (trip.typed ||= {})[e.target.id] = e.target.value; /* Den Schlüssel holt man aus Safari, dazwischen zeichnet sich die Seite neu */ if (e.target.id === 'frage') chat.draft = e.target.value; if (e.target.id === 'note') { gather(e.target.dataset.id); (user.notes[e.target.dataset.id] ||= { text: '', tags: [] }).text = e.target.value; save(); } });
+  document.addEventListener('input', e => { if (e.target.closest('#dienst')) (guard.typed ||= {})[e.target.id] = e.target.value; if (e.target.closest('#unterwegs')) (trip.typed ||= {})[e.target.id] = e.target.value; /* Den Schlüssel holt man aus Safari, dazwischen zeichnet sich die Seite neu */ if (e.target.id === 'frage') chat.draft = e.target.value; if (e.target.id === 'note') { gather(e.target.dataset.id); (user.notes[e.target.dataset.id] ||= { text: '', tags: [] }).text = e.target.value; save(); } });
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && ck) closeSheet(); });
   document.addEventListener('paste', e => { const r = route(), l = [...(e.clipboardData ? e.clipboardData.files : [])].filter(f => f.type.startsWith('image/')); if (!K || ck || !l.length) return; if (r[0] === 'trade' && byId(r[1])) { e.preventDefault(); const id = byId(r[1]).id; addPics(l, id, guessArt(id)); } else if (host) { e.preventDefault(); addPics(l, LOOSE).then(() => tell({ type: 'fresh' })); } });
   document.addEventListener('visibilitychange', () => { if (host && document.visibilityState !== 'visible' && speaking) { hush(); redraw(); } }); if (synth) synth.getVoices(); // Der erste Aufruf lädt die Stimmen

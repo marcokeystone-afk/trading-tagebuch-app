@@ -2,7 +2,7 @@
 (function (root) {
   'use strict';
   const HOST = 'https://api.anthropic.com/v1', MODEL = 'claude-opus-5-6', KEY = 'tagebuch333.ki.schluessel', COSTS = 'tagebuch333.ki.kosten';
-  // Der Monatsrahmen von 50 $ ist fest geteilt: 10 $ hier, 40 $ auf dem PC (Assistant.cs). So hält er auch, wenn sich die Geräte nicht abgleichen.
+  // Der Monatsrahmen von 50 $ ist fest geteilt: 10 $ hier, 35 $ auf dem PC (Assistant.cs), 5 $ für den Dienst unterwegs (dienst/grund.mjs). So hält er auch, wenn sich die Geräte nicht abgleichen.
   const LIMIT = 10, IN = 4, OUT = 20, MILLION = 1e6, MAX = 8000; // Dollar je Million Tokens
   // Derselbe Auftrag wie in Prompts.cs, ein Test vergleicht beide
   const SYSTEM = `Du bist der Trading-Assistent im Tagebuch eines privaten Traders. Du schreibst Deutsch, per Du, in kurzen, einfachen Sätzen ohne Fachwörter, ohne Lob und ohne Vorwürfe.
