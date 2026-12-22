@@ -246,6 +246,9 @@
   const dur = m => m == null ? none : m < 60 ? `${Math.round(m)} Min.` : `${Math.floor(m / 60)} Std. ${Math.round(m % 60)} Min.`;
   const px = v => v == null ? none : v.toLocaleString('de-DE', { minimumFractionDigits: 1, maximumFractionDigits: 2 });
   const name = t => `${esc(TB.market(t.idx))} ${t.dir === 'long' ? 'Long' : 'Short'}`;
+  // Kontrakte wie bei Capital.com: „10 Kontrakte“, bei mehreren Positionen dazu „2 × 5“ oder „5 + 3“
+  const size = v => v.toLocaleString('de-DE', { maximumFractionDigits: 3 }), lots = t => (t.size > 0 ? `${size(t.size)} ${t.size === 1 ? 'Kontrakt' : 'Kontrakte'}` : 'Größe fehlt');
+  const lotsOf = t => { const l = TB.group.legsOf(t).map(x => x.size); return l.length < 2 ? '' : l.every(v => v === l[0]) ? `${l.length} × ${size(l[0])}` : l.map(size).join(' + '); };
   const pl = (n, a, b) => `${n} ${n === 1 ? a : b}`;
   const seg = (id, items, cur, wide) => `<div class="seg${wide ? ' wide' : ''}" role="group">${items.map(([k, l]) => `<button type="button" data-act="${id}" data-v="${k}" aria-pressed="${k === cur}">${l}</button>`).join('')}</div>`;
 
@@ -309,8 +312,8 @@
         <section class="card"><svg id="day" class="g" role="img" aria-label="Tagesverlauf mit Asia-Range und Ergebnissen"></svg></section>
         <div class="late">${vLage()}</div>
       </div><div class="col">
-        ${rate.map(t => `<section class="card"><div class="bar-top" style="margin-bottom:2px"><h2 style="margin:0">Wie lief dieser Trade?</h2>${unrated.length > 1 ? `<span class="soft small">danach noch ${unrated.length - 1}</span>` : ''}</div><div class="bar-top"><a class="soft" href="#trade-${t.id}">${name(t)}, ${hm(t.entryTs)} Uhr</a><b class="num">${usds(t.net)}</b></div>${rating(t)}</section>`).join('')}
-        ${open.length ? `<section class="card"><h2>Offen</h2><div class="rows">${open.map(t => `<a href="#trade-${t.id}"><span><b>${name(t)}</b><br><span class="soft small">seit ${hm(t.entryTs)} Uhr, Risiko ${usd(t.risk)}</span></span><b class="num">${usds(t.openNet)}</b></a>`).join('')}</div></section>` : ''}
+        ${rate.map(t => `<section class="card"><div class="bar-top" style="margin-bottom:2px"><h2 style="margin:0">Wie lief dieser Trade?</h2>${unrated.length > 1 ? `<span class="soft small">danach noch ${unrated.length - 1}</span>` : ''}</div><div class="bar-top"><a class="soft" href="#trade-${t.id}">${name(t)}, ${hm(t.entryTs)} Uhr, ${lots(t)}</a><b class="num">${usds(t.net)}</b></div>${rating(t)}</section>`).join('')}
+        ${open.length ? `<section class="card"><h2>Offen</h2><div class="rows">${open.map(t => `<a href="#trade-${t.id}"><span><b>${name(t)}</b><br><span class="soft small">${lots(t)} seit ${hm(t.entryTs)} Uhr, Risiko ${usd(t.risk)}</span></span><b class="num">${usds(t.openNet)}</b></a>`).join('')}</div></section>` : ''}
         ${data.opened.length ? `<section class="card"><h2>Von dir bestätigt</h2><div class="rows">${data.opened.map(c => `<div><span><b>${esc(TB.market(c.idx))} ${c.dir === 'long' ? 'Long' : 'Short'}</b><br><span class="soft small">Risiko ${usd(c.risk)}, wartet auf den PC</span></span><button class="link" data-act="undo" data-v="${esc(c.id)}">Entfernen</button></div>`).join('')}</div></section>` : ''}
         ${others.length ? `<section class="card"><h2>${rate.length ? 'Weitere Trades heute' : 'Trades heute'}</h2><div class="rows">${others.map(row).join('')}</div></section>` : ''}
       </div></div>
@@ -326,8 +329,8 @@
   };
   function row(t) {
     const b = data.breaks[t.id], m = data.marks[t.id] || {};
-    const sub = b.length ? b.filter(x => x !== 'manual' || b.length === 1).slice(0, 2).map(x => `<span class="tag">${TB.BREAKS[x]}</span>`).join('') : `<span class="soft small">${m.place ? 'Am Desk, nach Plan' : 'Noch nicht bewertet'}</span>`;
-    return `<a href="#trade-${t.id}"><span><b>${name(t)}</b> <span class="soft">${hm(t.entryTs)}${t.legs ? `, ${t.legs.length} Positionen` : ''}</span><br>${sub}</span><span class="r"><b class="num">${usds(TB.isOpen(t) ? t.openNet : t.net)}</b><br><span class="soft small num">${TB.isOpen(t) ? 'offen' : t.risk ? rr(TB.rOf(t)) : t.stop != null ? 'Risiko fehlt' : 'Stop fehlt'}</span></span></a>`;
+    const sub = b.length ? b.filter(x => x !== 'manual' || b.length === 1).slice(0, 2).map(x => `<span class="tag">${TB.BREAKS[x]}</span>`).join('') : `<span class="soft small">${m.place && m.plan ? 'Am Desk, nach Plan' : 'Noch nicht bewertet'}</span>`;
+    return `<a href="#trade-${t.id}"><span><b>${name(t)}</b> <span class="soft">${hm(t.entryTs)}, ${lots(t)}${t.legs ? ` (${lotsOf(t)})` : ''}</span><br>${sub}</span><span class="r"><b class="num">${usds(TB.isOpen(t) ? t.openNet : t.net)}</b><br><span class="soft small num">${TB.isOpen(t) ? 'offen' : t.risk ? rr(TB.rOf(t)) : t.stop != null ? 'Risiko fehlt' : 'Stop fehlt'}</span></span></a>`;
   }
 
   // ── Übersicht ──
@@ -380,9 +383,9 @@
   const gather = id => { const t = byId(id); if (t) TB.group.gather(t, user); };
   /** Die einzelnen Positionen eines Trades und die Wahl, sie zusammenzufassen oder zu trennen. */
   function vLegs(t) {
-    const legs = TB.group.legsOf(t), prev = TB.group.before(t, data.trades), many = legs.length > 1, size = v => v.toLocaleString('de-DE', { maximumFractionDigits: 3 }), parts = l => (l.exits || []).map(x => `<br>${hm(x.ts)} Uhr: ${size(x.size)} zu ${px(x.level)} geschlossen`).join('');
+    const legs = TB.group.legsOf(t), prev = TB.group.before(t, data.trades), many = legs.length > 1, parts = l => (l.exits || []).map(x => `<br>${hm(x.ts)} Uhr: ${lots(x)} zu ${px(x.level)} geschlossen`).join('');
     if (!many && !prev && !parts(t)) return '';
-    const leg = (l, i) => `<div><span><b>${hm(l.entryTs)} Uhr</b> zu ${px(l.entry)}<br><span class="soft small">Größe ${size(l.size)}, ${TB.isOpen(l) ? 'noch offen' : `Ausstieg ${hm(l.exitTs)} Uhr zu ${px(l.exit)}`}, Stop ${px(l.stop)}${parts(l)}</span></span><span class="r"><b class="num">${usds(TB.isOpen(l) ? l.openNet : l.net)}</b>${i ? `<br><button type="button" class="link" data-act="split" data-v="${esc(l.id)}">Abtrennen</button>` : ''}</span></div>`;
+    const leg = (l, i) => `<div><span><b>${lots(l)}</b> um ${hm(l.entryTs)} Uhr zu ${px(l.entry)}<br><span class="soft small">${TB.isOpen(l) ? 'noch offen' : `Ausstieg ${hm(l.exitTs)} Uhr zu ${px(l.exit)}`}, Stop ${px(l.stop)}${parts(l)}</span></span><span class="r"><b class="num">${usds(TB.isOpen(l) ? l.openNet : l.net)}</b>${i ? `<br><button type="button" class="link" data-act="split" data-v="${esc(l.id)}">Abtrennen</button>` : ''}</span></div>`;
     return `<section class="card"><h2>${many ? `Ein Trade aus ${legs.length} Positionen` : 'Position'}</h2><div class="rows">${legs.map(leg).join('')}</div>${prev ? `<div class="chips" style="margin-top:12px"><button type="button" class="btn second" data-act="join" data-id="${esc(t.id)}" data-v="${esc(prev.id)}">Mit dem Trade von ${hm(prev.entryTs)} Uhr zusammenfassen</button></div>` : ''}</section>`;
   }
   const TAGS = ['Ausbruch sauber', 'Zu spät rein', 'Nachrichten', 'Ungeduld', 'Frust', 'Müde'];
@@ -392,7 +395,7 @@
     const day = TB.dayOf(t.entryTs), b = data.breaks[id], n = TB.group.noteOf(t, user.notes), op = TB.isOpen(t), cell = (l, v, s) => `<div><dt>${l}</dt><dd class="num">${v}</dd>${s ? `<div class="small">${s}</div>` : ''}</div>`;
     return `<div class="top trade"><div><a class="back" href="#trades">‹ Trades</a><div class="huge name">${name(t)}</div><div class="soft">${phone() ? dfmt(day, { weekday: 'short', day: 'numeric', month: 'short' }) : full(day)}, ${hm(t.entryTs)} ${op ? 'Uhr, noch offen' : `bis ${hm(t.exitTs)} Uhr`}</div></div><div class="huge num">${hero(op ? t.openNet : t.net, true)}</div></div>
     <div class="body"><section class="card"><div class="price" id="price"></div><div class="chips" style="margin-top:12px"><button type="button" class="pick" data-act="levels" aria-pressed="${ui.levels}">Zonen und Vortag</button></div></section>
-      <dl class="kpis card">${cell('Ergebnis in R', op ? 'offen' : rr(TB.rOf(t)), t.risk || op ? '' : t.stop != null ? 'Das Risiko ließ sich nicht berechnen' : 'Capital.com nennt keinen Stop')}${cell('Risiko', usd(t.risk))}${cell('Zwischendurch im Plus', op ? 'offen' : usds(t.mfe), t.legs && t.mfe != null ? 'höchstens, Positionen addiert' : '')}${cell('Zwischendurch im Minus', op ? 'offen' : usd(neg(t.mae)), t.legs && t.mae != null ? 'höchstens, Positionen addiert' : '')}${cell('Dauer', op ? 'offen' : dur((t.exitTs - t.entryTs) / TB.MIN))}</dl>
+      <dl class="kpis card">${cell('Ergebnis in R', op ? 'offen' : rr(TB.rOf(t)), t.risk || op ? '' : t.stop != null ? 'Das Risiko ließ sich nicht berechnen' : 'Capital.com nennt keinen Stop')}${cell('Größe', lots(t), lotsOf(t))}${cell('Risiko', usd(t.risk))}${cell('Zwischendurch im Plus', op ? 'offen' : usds(t.mfe), t.legs && t.mfe != null ? 'höchstens, Positionen addiert' : '')}${cell('Zwischendurch im Minus', op ? 'offen' : usd(neg(t.mae)), t.legs && t.mae != null ? 'höchstens, Positionen addiert' : '')}${cell('Dauer', op ? 'offen' : dur((t.exitTs - t.entryTs) / TB.MIN))}</dl>
       <div class="three"><section class="card"><h2>Bewertung</h2>${rating(t)}<p class="soft small" style="margin-top:12px">Welcher Einstieg war es?</p>${setupPick(t)}<div style="margin-top:12px">${b.length ? b.map(x => `<span class="tag">${TB.BREAKS[x]}</span>`).join('') : '<span class="tag ok">Alle Regeln eingehalten</span>'}</div></section>
       <section class="card"><h2>Kurse</h2><div class="rows"><div><span>Einstieg${t.legs ? ' im Schnitt' : ''}</span><b class="num">${px(t.entry)}</b></div><div><span>Stop${t.legs ? ' im Schnitt' : ''}</span><b class="num">${px(t.stop)}</b></div><div><span>Ausstieg${t.legs ? ' im Schnitt' : ''}</span><b class="num">${op ? 'offen' : px(t.exit)}</b></div><div><span>Spread, geschätzt</span><b class="num">${usd(neg(t.spreadCost))}</b></div></div></section>
       <section class="card"><h2>Notiz</h2><div class="chips" style="margin:12px 0">${TAGS.map(x => `<button type="button" class="pick" data-act="tag" data-id="${id}" data-v="${x}" aria-pressed="${n.tags.includes(x)}">${x}</button>`).join('')}</div><textarea id="note" data-id="${id}" aria-label="Notiz" placeholder="Was hast du gesehen, was hast du gefühlt?">${esc(n.text)}</textarea></section></div>

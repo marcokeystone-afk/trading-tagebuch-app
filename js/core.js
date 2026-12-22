@@ -239,16 +239,16 @@
     const num = (v, d = 2) => (v == null ? '' : v.toFixed(d).replace('.', ',')), two = n => String(n).padStart(2, '0'), kurs = v => num(v, v == null || Math.abs(v * 10 - Math.round(v * 10)) < 1e-6 ? 1 : 2);
     const time = ts => { if (ts == null) return ''; const p = parts(ts, DUBAI); return `${p.day} ${two(p.h)}:${two(p.m)}`; };
     const text = v => { const s = String(v ?? ''); return `"${(/^[=+\-@\t\r]/.test(s) ? "'" + s : s).replace(/"/g, '""')}"`; };
-    const head = ['Markt', 'Richtung', 'Einstieg (Dubai)', 'Ausstieg (Dubai)', 'Einstiegskurs', 'Stop', 'Ausstiegskurs', 'Ergebnis USD', 'Risiko USD', 'Ergebnis in R', 'Ort', 'Einstiegsart', 'Regelbrüche', 'Schlagwörter', 'Notiz'];
+    const head = ['Markt', 'Richtung', 'Einstieg (Dubai)', 'Ausstieg (Dubai)', 'Kontrakte', 'Positionen', 'Einstiegskurs', 'Stop', 'Ausstiegskurs', 'Ergebnis USD', 'Risiko USD', 'Ergebnis in R', 'Ort', 'Einstiegsart', 'Regelbrüche', 'Schlagwörter', 'Notiz'];
     const rows = [...trades].sort((a, b) => a.entryTs - b.entryTs).map(t => {
       const m = (marks || {})[t.id] || {}, n = (notes || {})[t.id] || {};
-      return [text(market(t.idx)), t.dir === 'long' ? 'Long' : 'Short', time(t.entryTs), time(t.exitTs), kurs(t.entry), kurs(t.stop), kurs(t.exit), num(t.net), num(t.risk), num(rOf(t)),
+      return [text(market(t.idx)), t.dir === 'long' ? 'Long' : 'Short', time(t.entryTs), time(t.exitTs), t.size == null ? '' : String(+t.size.toFixed(4)).replace('.', ','), legs(t).length, kurs(t.entry), kurs(t.stop), kurs(t.exit), num(t.net), num(t.risk), num(rOf(t)),
         { desk: 'Am Desk', away: 'Unterwegs' }[m.place] || '', ENTRIES[m.setup] || '', text((breaks[t.id] || []).map(b => BREAKS[b]).join(', ')), text((n.tags || []).join(', ')), text(n.text)].join(';');
     });
     return [head.join(';'), ...rows].join('\r\n') + '\r\n';
   }
 
-  const VERSION = '0.9.1'; // Gleich in Directory.Build.props und sw.js, ein Test prüft das
+  const VERSION = '0.9.2'; // Gleich in Directory.Build.props und sw.js, ein Test prüft das
   root.TB = root.TB || {};
   Object.assign(root.TB, { VERSION, market, DUBAI, AMS, MIN, DAY, DEFAULT_RULES, BREAKS, ENTRIES, ASK, early, asks, TIMED, TIMES, HOURS, hours, session, tradable, parts, dayOf, zoned, asiaRange, addDays, weekday, monday, isOpen, rOf, findBreaks, stats, drawdown, roi, confidence, groupBy, periodFrom, dayState, check, csv, sum, mean });
   if (typeof module !== 'undefined') module.exports = root.TB;
