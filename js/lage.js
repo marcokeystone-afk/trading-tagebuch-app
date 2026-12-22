@@ -162,6 +162,16 @@
     return m.h1.zones.filter(z => z.dir === dir && z.stars >= RULE.minStars).map(z => ({ ...z, away: d(z) })).sort((a, b) => a.away - b.away || b.stars - a.stars)[0] || null;
   }
 
+  /** Hält die Lage fest, wie sie beim Einstieg war, klein genug zum Speichern. at ist der Zeitpunkt der letzten fertigen Kerze.
+      Zonen, Range und Ereignisse stehen mit ihren Kursen da, damit sie sich später mit Bildern aus anderen Programmen vergleichen lassen. */
+  function facts(m) {
+    if (!m || !m.last) return null;
+    const n = v => (v == null ? null : +v.toFixed(2)), box = r => r && { hi: n(r.hi), lo: n(r.lo) }, ev = e => e && { dir: e.dir, ts: e.ts, ...(e.name ? { name: e.name } : {}), ...(e.form ? { form: e.form } : {}), ...(e.v ?? e.line) != null ? { v: n(e.v ?? e.line) } : {} };
+    const zone = dir => m.h1.zones.filter(z => z.dir === dir).map(z => ({ z, d: dir === 'long' ? Math.max(0, m.last.c - z.hi) : Math.max(0, z.lo - m.last.c) })).sort((a, b) => a.d - b.d).slice(0, 3).map(({ z }) => ({ lo: n(z.lo), hi: n(z.hi), ts: z.ts, stars: z.stars }));
+    return { v: 1, at: m.now, price: n(m.last.c), h1: m.h1.trend, h4: m.h4.trend, m5: m.m5.trend, atr: n(m.h1.atr), asia: m.asia && m.asia.done ? { ...box(m.asia), out: m.asia.out, hiTaken: m.asia.hiTaken, loTaken: m.asia.loTaken } : null,
+      london: m.london && m.london.done ? box(m.london) : null, prev: box(m.prev), buy: zone('long'), sell: zone('short'), sweep: ev(m.sweep), retest: ev(m.retest), pattern: ev(m.pattern), early: ev(m.early), turn: ev(m.turn) };
+  }
+
   /** Zonen in Trendrichtung, die die letzte Kerze berührt hat. */
   const inZone = (m, dir) => m.h1.zones.filter(z => z.dir === dir && z.stars >= RULE.minStars && (dir === 'long' ? m.last.l <= z.hi && m.last.c >= z.lo : m.last.h >= z.lo && m.last.c <= z.hi));
 
@@ -222,6 +232,6 @@
     return { all: part(trades), first: part(trades.filter(t => t.entryTs < splitTs)), second: part(trades.filter(t => t.entryTs >= splitTs)) };
   }
 
-  TB.lage = { RULE, tracker, market, read, FORMS, trend, nearest, runner, backtest, verdict };
+  TB.lage = { RULE, tracker, market, read, FORMS, trend, nearest, facts, runner, backtest, verdict };
   if (typeof module !== 'undefined') module.exports = TB.lage;
 })(typeof window !== 'undefined' ? window : globalThis);

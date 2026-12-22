@@ -27,12 +27,12 @@
   }
 
   function create() {
-    const me = { trades: [], view: null, flows: [], rest: [], notes: [], spread: {}, account: {}, synced: 0, fine: 0, control: null, history: {}, test: null, MARKETS, STEP };
+    const me = { trades: [], view: null, flows: [], rest: [], notes: [], spread: {}, account: {}, synced: 0, fine: 0, control: null, history: {}, test: null, facts: {}, MARKETS, STEP };
     let bars = {}, extra = [], charts = [];
     /** Übernimmt einen Stand. Ohne Kurse bleiben die bisherigen stehen. */
     me.take = s => {
       me.rawFlows = s.flows || [];
-      Object.assign(me, { trades: s.trades, notes: s.notes || [], spread: s.spread || {}, account: s.account || {}, synced: s.synced, control: s.control || null, rest: ((s.control && s.control.rest) || []).map(([ts, cost, amount]) => ({ ts, cost: !!cost, amount })), history: s.history || {}, test: s.test || null, flows: (s.flows || []).map(f => ({ ts: f.ts, day: TB.dayOf(f.ts), amount: f.amount })) });
+      Object.assign(me, { trades: s.trades, notes: s.notes || [], spread: s.spread || {}, account: s.account || {}, synced: s.synced, control: s.control || null, rest: ((s.control && s.control.rest) || []).map(([ts, cost, amount]) => ({ ts, cost: !!cost, amount })), history: s.history || {}, test: s.test || null, facts: s.facts || {}, flows: (s.flows || []).map(f => ({ ts: f.ts, day: TB.dayOf(f.ts), amount: f.amount })) });
       if (s.bars) { bars = Object.fromEntries(Object.entries(s.bars).map(([k, l]) => [k, unpack(l)])); me.fine = s.fine || 0; }
       if (s.charts) charts = s.charts.map(c => ({ ...c, bars: unpack(c.bars) }));
       me.show(s.trades);
@@ -51,6 +51,8 @@
       const x = [...extra, ...charts].find(e => e.epic === idx && e.from <= from && e.to >= to);
       return x ? x.bars.filter(b => b.ts >= from && b.ts < to) : null;
     };
+    /** Reichen die Kerzen über den Einstieg hinaus? Erst dann ist die letzte Kerze davor sicher fertig. */
+    me.past = (idx, ts) => { const l = bars[idx]; return !!l && l.length > 0 && l[0].ts <= me.lageFrom(ts) + 4 * TB.DAY && l[l.length - 1].ts > ts - STEP; };
     /** Was die Marktlage zum Zeitpunkt ts braucht. */
     me.lageFrom = ts => ts - LAGE_DAYS * TB.DAY;
     /** Zeitraum im Kurschart eines Trades. */

@@ -130,7 +130,7 @@ label.f{display:flex;justify-content:space-between;align-items:center;gap:16px}l
 .q input{min-height:40px;padding:0 8px;text-align:center}
 .dot{width:18px;height:18px;border-radius:50%;border:1.5px solid var(--edge);display:grid;place-items:center;color:#fff}
 .dot svg{width:10px;height:10px;stroke-width:2.6}
-.dot.ok{background:var(--gain);border-color:var(--gain)}.dot.no{background:var(--loss);border-color:var(--loss)}.dot.warn{border-color:var(--soft);color:var(--soft);font-size:11px;font-weight:600}
+.dot.ok{background:var(--gain);border-color:var(--gain)}.dot.no{background:var(--loss);border-color:var(--loss)}.dot.warn,.dot.off{border-color:var(--soft);color:var(--soft);font-size:11px;font-weight:600}
 .foot{border-radius:20px;background:var(--fill);padding:15px 16px 16px;margin-top:14px}
 .foot .v{font-size:18px;font-weight:600;letter-spacing:-.02em}.foot .w{font-size:13px;min-height:38px}
 .foot.no{background:var(--loss-bg)}.foot.no .v{color:var(--neg)}.foot.ok{background:var(--gain-bg)}.foot.ok .v{color:var(--pos)}

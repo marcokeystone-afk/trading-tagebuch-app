@@ -58,6 +58,21 @@
     const checks = all.filter(c => TB.dayOf(c.ts) === today), waiting = opened.filter(c => !hit[c.id] && TB.dayOf(c.ts) === today);
     data = { trades, marks, rules, now, synced: K.synced, breaks: TB.findBreaks(trades, rules, marks), checks, opened: waiting, state: TB.dayState(trades, today, rules, waiting) };
   }
+  // ── Marktlage beim Einstieg: Der PC hält sie für jeden neuen Trade fest, das iPhone bekommt sie mit dem Stand ──
+  const FACTS = 'tagebuch333.lage'; let facts = host ? load(FACTS, {}) : {};
+  const factsOf = t => (host ? facts : K ? K.facts : {})[t.id] || null;
+  function record() {
+    if (!host || !K) return;
+    let n = 0;
+    for (const t of data.trades) {
+      if (t.entryTs < TB.FRESH || facts[t.id] || !K.past(t.idx, t.entryTs)) continue;
+      const f = TB.lage.facts(lage(t.idx, t.entryTs));
+      if (f && t.entryTs - f.at < 15 * TB.MIN) { facts = { ...facts, [t.id]: f }; n++; } // Bei einer Lücke in den Kursen lieber nichts als eine alte Lage
+    }
+    if (n) store(FACTS, facts);
+  }
+  /** Für das iPhone: ältere Einträge nur mit dem, was die Auswertung braucht. */
+  const slimFacts = now => Object.fromEntries(Object.entries(facts).map(([id, f]) => [id, now - f.at < 60 * TB.DAY ? f : { v: f.v, at: f.at, price: f.price, h1: f.h1, h4: f.h4, asia: f.asia }]));
   /** Kerzen für einen Trade: fertig, unterwegs vom Programm oder auf diesem Gerät nicht vorhanden. */
   const asked = new Set();
   function candles(idx, from, to, fine) {
@@ -83,13 +98,13 @@
   const slimLage = t => { const m = K.candles(t.idx, K.lageFrom(t.entryTs), t.entryTs, false) && lage(t.idx, t.entryTs); return m && m.last ? { last: { c: m.last.c }, prev: m.prev, h1: { zones: ['long', 'short'].map(d => TB.lage.nearest(m, d)).filter(Boolean) } } : null; };
   const lageNow = idx => { const ts = Math.min(data.now, data.synced); return lage(idx, ts, !K && TB.dayOf(ts) === today ? data.salts[idx] : ''); };
   const closed = () => data.trades.filter(t => !TB.isOpen(t)), byId = id => data.trades.find(t => t.id === id) || data.trades.find(t => t.legs && t.legs.some(l => l.id === id)), good = t => !data.breaks[t.id].length;
-  const since = p => TB.periodFrom(p, data.now), inPeriod = p => { const s = since(p); return closed().filter(t => t.exitTs > s); };
+  const since = p => TB.periodFrom(p, data.now), within = p => { const s = since(p); return t => (p === 'fresh' ? t.entryTs >= s : t.exitTs > s); }, inPeriod = p => closed().filter(within(p));
   const flowsIn = p => { const s = since(p); return K ? K.flows.filter(f => f.ts > s) : []; }, restIn = p => { const s = since(p); return K ? K.rest.filter(x => x.ts > s) : []; }, net0 = l => TB.sum(l.map(t => t.net || 0));
-  const balanceBefore = p => { const s = since(p), b = K ? K.start : S.START_BALANCE; return b == null ? null : b + net0(closed().filter(t => t.exitTs <= s)) + (K ? TB.sum([...K.flows, ...K.rest].filter(f => f.ts <= s).map(f => f.amount)) : 0); };
+  const balanceBefore = p => { const s = since(p), b = K ? K.start : S.START_BALANCE; return b == null ? null : b + net0(closed().filter(t => !within(p)(t))) + (K ? TB.sum([...K.flows, ...K.rest].filter(f => f.ts <= s).map(f => f.amount)) : 0); };
   const spreadOf = idx => (K ? K.spread[idx] : S.IDX[idx].spread);
 
   // ── Abgleich zwischen PC und iPhone ──
-  const ready = () => (host ? link.account && link.paired : hosted && Y.phone.pairing() && Y.phone.signedIn()), mine = () => JSON.stringify({ v: 1, sent: Date.now(), entries, app: TB.VERSION, ...(host ? { login: !!acct.login || !!K } : {}), ...(host && K ? { konto: { ...K.pack(Date.now(), slimLage), test } } : {}) });
+  const ready = () => (host ? link.account && link.paired : hosted && Y.phone.pairing() && Y.phone.signedIn()), mine = () => JSON.stringify({ v: 1, sent: Date.now(), entries, app: TB.VERSION, ...(host ? { login: !!acct.login || !!K } : {}), ...(host && K ? { konto: { ...K.pack(Date.now(), slimLage), test, facts: slimFacts(Date.now()) } } : {}) });
   function take(theirs) {
     const all = Y.merge(entries, theirs.entries), changed = JSON.stringify(Y.flatten(Y.expand(all, ''))) !== JSON.stringify(Y.flatten(Y.expand(entries, '')));
     entries = all; store(ENTRIES, entries);
@@ -246,7 +261,7 @@
   /** Neuer Stand vom Konto. Einen offenen Kurschart nur neu zeichnen, wenn sich dieser Trade geändert hat. */
   function tookKonto(m) {
     const was = data, had = !!K, r = route(), one = () => r[0] === 'trade' && JSON.stringify([byId(r[1]), data.marks[(byId(r[1]) || {}).id]]), before = one();
-    if (m.snapshot) { takeSnapshot(JSON.parse(m.snapshot)); refresh(); placePics(); remindPics(); soon(); }
+    if (m.snapshot) { takeSnapshot(JSON.parse(m.snapshot)); refresh(); record(); placePics(); remindPics(); soon(); }
     if (!had && K) { resetPeriods(); refresh(); return ck ? closeSheet() || draw() : draw(); }
     if (r[0] !== 'trade' || before !== one() || $('#price.wait')) redraw(); else stamp();
   }
@@ -447,6 +462,23 @@
     const leg = (l, i) => `<div><span><b>${lots(l)}</b> um ${hm(l.entryTs)} Uhr zu ${px(l.entry)}<br><span class="soft small">${TB.isOpen(l) ? 'noch offen' : `Ausstieg ${hm(l.exitTs)} Uhr zu ${px(l.exit)}`}, Stop ${px(l.stop)}${parts(l)}</span></span><span class="r"><b class="num">${usds(TB.isOpen(l) ? l.openNet : l.net)}</b>${i ? `<br><button type="button" class="link" data-act="split" data-v="${esc(l.id)}">Abtrennen</button>` : ''}</span></div>`;
     return `<section class="card"><h2>${many ? `Ein Trade aus ${legs.length} Positionen` : 'Position'}</h2><div class="rows">${legs.map(leg).join('')}</div>${prev ? `<div class="chips" style="margin-top:12px"><button type="button" class="btn second" data-act="join" data-id="${esc(t.id)}" data-v="${esc(prev.id)}">Mit dem Trade von ${hm(prev.entryTs)} Uhr zusammenfassen</button></div>` : ''}</section>`;
   }
+  /** Was während des Trades geschah: Einstiege, Stop, Ziel, Teilausstiege. */
+  function vCourse(t) {
+    const day = TB.dayOf(t.entryTs), l = TB.steps(t), at = ts => `${TB.dayOf(ts) === day ? '' : `${short(TB.dayOf(ts))} `}${hm(ts)}`, s = t.dir === 'long' ? 1 : -1, tol = t.stop == null ? 0 : Math.abs(t.entry - t.stop) * 0.1;
+    const spot = v => { const d = s * (v - t.entry); return t.stop == null ? '' : Math.abs(d) <= tol ? ', Break-Even' : d > 0 ? ', im Gewinn' : ''; };
+    const text = e => ({ in: () => `Einstieg, ${lots(e)}`, part: () => `Teilausstieg, ${lots(e)}`, out: () => `Ausstieg, ${lots(e)}`, target: () => (e.level == null ? 'Ziel entfernt' : e.was === undefined ? 'Ziel gesetzt' : 'Ziel geändert'),
+      stop: () => (e.level == null ? 'Stop entfernt' : (e.was === undefined ? 'Stop gesetzt' : 'Stop geändert') + spot(e.level)) }[e.kind]());
+    return `<section class="card" id="course"><h2>Verlauf</h2><div class="rows">${l.map(e => `<div><span><span class="soft num">${at(e.ts)}</span> ${text(e)}</span><b class="num">${e.level == null ? '–' : px(e.level)}</b></div>`).join('')}</div>${l.some(e => e.kind === 'stop') ? '' : '<p class="soft small">Einen Stop nennt Capital.com für diesen Trade nicht.</p>'}</section>`;
+  }
+  /** Marktlage beim Einstieg nach eigener Rechnung, zum Vergleich mit den angehängten Bildern. */
+  function vFacts(t) {
+    const f = factsOf(t), card = x => `<section class="card" id="facts"><h2>Marktlage beim Einstieg</h2>${x}</section>`;
+    if (!f) return t.entryTs < TB.FRESH ? '' : card(`<p class="soft">${host ? 'Wird festgehalten, sobald die Kurse bis zum Einstieg geladen sind.' : 'Kommt vom PC, sobald er sie festgehalten hat.'}</p>`);
+    const P = v => p0(v, t.idx), line = (l, v, sub) => `<div><span>${l}${sub ? `<br><span class="soft small">${sub}</span>` : ''}</span><b class="num">${v}</b></div>`, box = r => `${P(r.lo)} bis ${P(r.hi)}`;
+    const zone = (l, z) => (z && z[0] ? line(l, box(z[0]), stars(z[0])) : line(l, 'keine')), way = d => (d ? WAY[d] : 'unklar');
+    const last = [['sweep', 'Fehlausbruch'], ['retest', 'Rücktest'], ['pattern', ''], ['early', ''], ['turn', 'Wende']].filter(([k]) => f[k] && t.entryTs - f[k].ts <= 4 * 3600000).sort((a, b) => f[b[0]].ts - f[a[0]].ts).map(([k, l]) => line(l || TB.lage.FORMS[f[k].form], hm(f[k].ts), [way(f[k].dir), f[k].name, f[k].v == null ? '' : `bei ${P(f[k].v)}`].filter(Boolean).join(', ')));
+    return card(`<div class="rows">${line('Trend', TB.TREND[TB.trendOf(f, t.dir)], `1 Std. ${way(f.h1)}, 4 Std. ${way(f.h4)}`)}${line('Asia-Range', f.asia ? box(f.asia) : 'noch nicht fertig', f.asia ? TB.PLACE[TB.placeOf(f)] : '')}${f.sell ? zone('Verkaufszone', f.sell) + zone('Kaufzone', f.buy) : ''}${f.prev ? line('Vortag', box(f.prev)) : ''}${last.join('')}</div><p class="soft small" style="margin-top:10px">Eigene Rechnung, Stand ${hm(f.at)} Uhr. Zonen im TradingView-Bild können anders liegen.</p>`);
+  }
   const TAGS = ['Ausbruch sauber', 'Zu spät rein', 'Nachrichten', 'Ungeduld', 'Frust', 'Müde'];
   function vTrade(id) {
     const t = byId(id); if (!t) return `<div class="top"><h1>${K ? 'Diesen Trade gibt es hier nicht.' : 'Diesen Trade gibt es in der gewählten Beispielsituation nicht.'}</h1></div><div class="body"><a class="back" href="#trades">Zu den Trades</a></div>`;
@@ -459,7 +491,7 @@
       <div class="three"><section class="card"><h2>Bewertung</h2>${rating(t)}<p class="soft small" style="margin-top:12px">Welcher Einstieg war es?</p>${setupPick(t)}<div style="margin-top:12px">${b.length ? b.map(x => `<span class="tag">${TB.BREAKS[x]}</span>`).join('') : '<span class="tag ok">Alle Regeln eingehalten</span>'}</div></section>
       <section class="card"><h2>Kurse</h2><div class="rows"><div><span>Einstieg${t.legs ? ' im Schnitt' : ''}</span><b class="num">${px(t.entry)}</b></div><div><span>Stop${t.legs ? ' im Schnitt' : ''}</span><b class="num">${px(t.stop)}</b></div><div><span>Ausstieg${t.legs ? ' im Schnitt' : ''}</span><b class="num">${op ? 'offen' : px(t.exit)}</b></div><div><span>Spread, geschätzt</span><b class="num">${usd(neg(t.spreadCost))}</b></div></div></section>
       <section class="card"><h2>Notiz</h2><div class="chips" style="margin:12px 0">${TAGS.map(x => `<button type="button" class="pick" data-act="tag" data-id="${id}" data-v="${x}" aria-pressed="${n.tags.includes(x)}">${x}</button>`).join('')}</div><textarea id="note" data-id="${id}" aria-label="Notiz" placeholder="Was hast du gesehen, was hast du gefühlt?">${esc(n.text)}</textarea></section></div>
-      ${K ? vLegs(t) : ''}
+      ${K ? `<div class="two">${vCourse(t)}${vFacts(t)}</div>${vLegs(t)}` : ''}
     </div>`;
   }
 
@@ -467,7 +499,7 @@
   function vAnalysis() {
     const parts = seg('part', [['zahlen', 'Kennzahlen'], ['muster', 'Muster'], ['woche', 'Woche']], ui.part);
     if (ui.part === 'woche') return week(parts);
-    const list = inPeriod(ui.ap), s = TB.stats(list, balanceBefore(ui.ap), flowsIn(ui.ap), restIn(ui.ap)), per = seg('ap', PERIODS(), ui.ap);
+    const list = inPeriod(ui.ap), s = TB.stats(list, balanceBefore(ui.ap), flowsIn(ui.ap), restIn(ui.ap)), per = seg('ap', [['fresh', phone() ? 'Neu' : 'Neu ab 22. Dez.'], ...PERIODS()], ui.ap);
     return ui.part === 'zahlen' ? numbers(list, s, parts, per) : patterns(list, parts, per);
   }
   function numbers(list, s, parts, per) {
@@ -517,11 +549,14 @@
     weekday: ['Wochentag', t => TB.weekday(TB.dayOf(t.entryTs)), k => ['Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag', 'Sonntag'][k]],
     idx: ['Markt', t => t.idx, k => esc(TB.market(k))], dir: ['Richtung', t => t.dir, k => (k === 'long' ? 'Long' : 'Short')],
     place: ['Ort', t => (data.marks[t.id] || {}).place || 'x', k => ({ desk: 'Am Desk', away: 'Unterwegs', x: 'Unbewertet' }[k])],
+    stop: ['Stop', t => TB.stopWay(t), k => TB.STOPS[k]], parts: ['Teilgewinne', t => (TB.partial(t) ? 'a' : 'b'), k => (k === 'a' ? 'Mit Teilgewinn' : 'Ohne Teilgewinn')],
+    trend: ['Trend', t => { const f = factsOf(t); return f ? TB.trendOf(f, t.dir) : 'x'; }, k => TB.TREND[k] || 'Nicht festgehalten'], range: ['Asia-Range', t => { const f = factsOf(t); return f ? TB.placeOf(f) : 'x'; }, k => TB.PLACE[k] || 'Nicht festgehalten'],
+    open: ['Handelszeit', t => (TB.tradable(t.entryTs, t.idx) ? 'a' : 'b'), k => (k === 'a' ? 'In der Handelszeit' : 'Außerhalb')],
     rule: ['Regeln', t => (good(t) ? 'a' : 'b'), k => (k === 'a' ? 'Eingehalten' : 'Gebrochen')],
   };
   /** Ein Trade nach dem anderen, ein Tipp je Trade. */
   function assign(list) {
-    const open = list.filter(t => !(data.marks[t.id] || {}).setup).sort((a, b) => b.entryTs - a.entryTs), t = open[0], last = ui.assigned && byId(ui.assigned), kind = last && (data.marks[last.id] || {}).setup;
+    const open = list.filter(t => (!K || t.entryTs >= TB.FRESH) && !(data.marks[t.id] || {}).setup).sort((a, b) => b.entryTs - a.entryTs), t = open[0], last = ui.assigned && byId(ui.assigned), kind = last && (data.marks[last.id] || {}).setup;
     const done = kind ? `<p class="soft small" style="margin-top:12px">Zuletzt: ${name(last)}, ${short(TB.dayOf(last.entryTs))}, ${TB.ENTRIES[kind]}. <a href="#trade-${last.id}">Ändern</a></p>${kind === 'pattern' ? kinds(formsOf(last.dir), `data-act="mark" data-id="${last.id}" data-k="form"`, (data.marks[last.id] || {}).form) : ''}` : '';
     if (!t) return done && `<section class="card"><h2>Alle Trades sind zugeordnet</h2>${done}</section>`;
     return `<section class="card" id="assign"><h2>Welcher Einstieg war es?</h2><p class="soft small">Noch ${pl(open.length, 'Trade', 'Trades')} ohne Einstiegsart in diesem Zeitraum.</p><div class="bar-top" style="margin-top:8px"><a href="#trade-${t.id}"><b>${name(t)}</b>, ${short(TB.dayOf(t.entryTs))} ${hm(t.entryTs)} Uhr</a><b class="num">${usds(t.net)}</b></div>${kinds(Object.entries(TB.ENTRIES), `data-act="assign" data-id="${t.id}"`, null)}${done}</section>`;
@@ -534,7 +569,7 @@
     <div class="body"><div class="bar-top">${per}<div class="chips">${Object.entries(DIMS).map(([k, d]) => `<button type="button" class="pick" data-act="dim" data-v="${k}" aria-pressed="${k === ui.dim}">${d[0]}</button>`).join('')}</div></div>
       ${ui.dim === 'setup' ? assign(list) : ''}
       <section class="card"><div class="bars">${rows.map(r => `<div class="bar"><span>${esc(r.l)}<br><span class="soft small">${pl(r.n, 'Trade', 'Trades')}</span></span><div class="track" style="--zero:${zero}%"><i class="${r.v < 0 ? 'l' : ''}" style="left:${r.v < 0 ? zero + r.v / w * 100 : zero}%;width:${Math.abs(r.v) / w * 100}%"></i></div><span class="r"><b class="num">${usds(r.v)}</b><br><span class="soft small num">${rr(r.r, 2)}</span></span></div>`).join('') || '<p class="note">Keine Trades in diesem Zeitraum.</p>'}</div></section>
-      <p class="soft small" style="padding:0 4px">Balken: Summe in Dollar. Darunter: Durchschnitt pro Trade in R. Uhrzeiten gelten für Dubai. ${low && top !== low && low.r < 0 ? `Am schwächsten: ${esc(low.l)} mit ${rr(low.r, 2)}.` : ''} Gruppen unter 10 Trades sagen noch nichts aus.</p>${vTest()}</div>`;
+      <p class="soft small" style="padding:0 4px">Balken: Summe in Dollar. Darunter: Durchschnitt pro Trade in R. Uhrzeiten gelten für Dubai. ${low && top !== low && low.r < 0 ? `Am schwächsten: ${esc(low.l)} mit ${rr(low.r, 2)}.` : ''} Gruppen unter 10 Trades sagen noch nichts aus.${ui.dim === 'stop' || ui.dim === 'parts' ? ' Wer den Stop nachzieht oder Teilgewinne mitnimmt, war vorher schon im Plus. Der Unterschied zeigt also nicht, dass es daran lag.' : ''}</p>${vTest()}</div>`;
   }
   const KIND = { ...TB.ENTRIES, break: 'Range-Ausbruch, Stop gegenüber', 'break-mid': 'Range-Ausbruch, Stop Mitte', pattern: 'Chartmuster nach Nackenlinie', early: 'Schulter-Kopf-Schulter, früh' };
   const FOUND = {
@@ -557,8 +592,7 @@
   }
   const NEXT = {
     afterStop: 'Ist meine Grenze an Stop-Losses erreicht, schließe ich die Handelsplattform bis zum nächsten Tag.', away: 'Ich handle nur am Desk. Unterwegs öffne ich die Handelsplattform nicht.',
-    offTime: 'Zone, Fehlausbruch und Rücktest handle ich nur in der Handelszeit des Markts.', noEntry: 'Passt kein Einstieg zu meinen fünf Arten, lasse ich den Trade aus.',
-    early: 'Einen Range-Ausbruch handle ich erst, wenn die Asia-Range fertig ist.', tooMany: 'Nach dem letzten erlaubten Trade ist der Handelstag beendet.', afterLoss: 'Ist das Verlustlimit erreicht, ist der Tag vorbei.', risk: 'Ich lege das Risiko vor dem Einstieg fest und bleibe unter meinem Limit.', manual: 'Vor jedem Trade mache ich den Check und halte mich an das Ergebnis.',
+    tooMany: 'Nach dem letzten erlaubten Trade ist der Handelstag beendet.', afterLoss: 'Ist das Verlustlimit erreicht, ist der Tag vorbei.', risk: 'Ich lege das Risiko vor dem Einstieg fest und bleibe unter meinem Limit.', manual: 'Vor jedem Trade mache ich den Check und halte mich an das Ergebnis.',
   };
   function week(parts) {
     const from = ui.week, to = TB.addDays(from, 6), l = closed().filter(t => { const d = TB.dayOf(t.entryTs); return d >= from && d <= to; }), a = l.filter(good), b = l.filter(t => !good(t)), cost = {};
@@ -607,19 +641,20 @@
   let ck = null, opener = null;
   const unanswered = () => ({ breakout: null, trend: null, zone: null, sweep: null, retest: null, neck: null, shoulder: null, confirm: null, stop: null, form: null });
   const WHY = {
-    range: () => `Die Asia-Range läuft noch bis ${hm(TB.asiaRange(today).end)} Uhr.`, breakout: () => 'Der Ausbruch ist noch nicht da.', stop: () => 'Ohne Stop kein Trade.', session: () => `Für diesen Einstieg ist gerade keine Handelszeit: ${sessionLine(data.now, ck.idx)[1]}.`, noEntry: () => 'Das ist keine deiner fünf Einstiegsarten.',
+    range: () => `Die Asia-Range läuft noch bis ${hm(TB.asiaRange(today).end)} Uhr.`, breakout: () => 'Der Ausbruch ist noch nicht da.', stop: () => 'Der Stop steht noch nicht.', session: () => `Außerhalb der Handelszeit, ${sessionLine(data.now, ck.idx)[1]}.`,
     sweep: () => 'Es gab keinen Fehlausbruch.', retest: () => 'Das Level hat noch nicht gehalten.', shoulder: () => 'Die rechte Schulter steht noch nicht.', neck: () => 'Die Nackenlinie ist noch nicht gebrochen.',
-    trend: () => 'Der Trend passt nicht zu deiner Richtung.', zone: () => 'Der Kurs ist nicht in einer Zone. Dazwischen wird nicht gehandelt.', confirm: () => 'Die Bestätigung fehlt noch.', risk: () => `Mehr als ${usd(data.rules.maxRisk)} Risiko.`,
+    trend: () => 'Der Trend passt nicht zu deiner Richtung.', zone: () => 'Der Kurs ist nicht in einer Zone.', confirm: () => 'Die Bestätigung fehlt noch.', risk: () => `Mehr als ${usd(data.rules.maxRisk)} Risiko.`,
     budget: () => `Heute sind nur noch ${usd(data.state.budget)} Risiko frei.`, away: () => 'Du bist nicht am Desk.', 'limit-stop': () => `Du hattest heute schon ${pl(data.state.stops, 'Stop-Loss', 'Stop-Losses')}.`, 'limit-loss': () => 'Dein Verlustlimit ist erreicht.', 'limit-count': () => `Du hattest heute schon ${data.state.count} Trades.`,
   };
   function sheet() {
     const el = $('#sheet'), top = el.scrollTop, st = data.state, rg = TB.asiaRange(today), res = TB.check(ck, { now: data.now, day: today, rules: data.rules, state: st, syncedTs: data.synced });
     const kind = ck.setup, early = kind === 'pattern' && TB.early(ck.form), long = ck.dir === 'long', timed = TB.TIMED.includes(kind), m = timed || kind === 'pattern' ? lageNow(ck.idx) : null, L = f => (m ? old + f() : 'keine Kurse vorhanden'), sp = spreadOf(ck.idx), old = res.stale ? 'Alter Stand: ' : '';
     const pick = (k, v, l) => `<button type="button" class="pick" data-act="ck" data-k="${k}" data-v="${v}" aria-pressed="${String(ck[k]) === String(v)}">${l}</button>`;
-    const mark = s => `<span class="dot ${s}" role="img" aria-label="${{ ok: 'erfüllt', no: 'nicht erfüllt', open: 'offen', warn: 'ungeprüft' }[s]}">${{ ok: IC.check, no: IC.x, open: '', warn: '?' }[s]}</span>`, stat = k => res.no.includes(k) ? 'no' : res.open.includes(k) ? 'open' : 'ok';
+    const mark = s => `<span class="dot ${s}" role="img" aria-label="${{ ok: 'erfüllt', no: 'nicht erfüllt', open: 'offen', warn: 'ungeprüft', off: 'trifft nicht zu' }[s]}">${{ ok: IC.check, no: IC.x, open: '', warn: '?', off: '–' }[s]}</span>`, stat = k => res.no.includes(k) ? 'no' : res.hints.includes(k) ? 'off' : res.open.includes(k) || res.todo.includes(k) ? 'open' : 'ok';
     const lim = st.stopReason ? 'no' : res.stale || st.unknown ? 'warn' : 'ok', rk = res.no.some(x => x === 'risk' || x === 'budget') ? 'no' : stat('risk');
-    const V = { no: ['no', 'Nicht handeln'], open: ['', !kind ? 'Welcher Einstieg ist es?' : `Noch ${pl(res.open.length, 'Antwort', 'Antworten')} offen`], unchecked: ['', 'Limit nicht geprüft'], ok: ['ok', 'Passt zu deinen Regeln'] }[res.verdict];
-    const why = res.verdict === 'no' ? res.no.map(k => WHY[k]()).join(' ') : res.verdict === 'unchecked' ? !res.stale ? 'Bei einem heutigen Trade fehlt der Stop oder das Ergebnis. Prüfe dein Limit selbst, bevor du handelst.' : `Der letzte Stand vom PC ist von ${TB.dayOf(data.synced) === today ? 'heute' : K ? short(TB.dayOf(data.synced)) : 'gestern'}, ${hm(data.synced)} Uhr. Zähl deine heutigen Trades selbst nach, bevor du handelst.` : res.verdict === 'ok' ? `Trade ${st.count + 1} von ${data.rules.maxTrades}, Risiko ${usd(ck.risk)}.` : kind ? 'Beantworte erst alle Punkte.' : 'Wähle oben deine Einstiegsart.';
+    const V = { no: ['no', 'Nicht handeln'], open: ['', `Noch ${pl(res.open.length, 'Antwort', 'Antworten')} offen`], unchecked: ['', 'Limit nicht geprüft'], ok: ['ok', 'Limit ist frei'] }[res.verdict];
+    const why = res.verdict === 'no' ? res.no.map(k => WHY[k]()).join(' ') : res.verdict === 'unchecked' ? !res.stale ? 'Bei einem heutigen Trade fehlt der Stop oder das Ergebnis. Prüfe dein Limit selbst, bevor du handelst.' : `Der letzte Stand vom PC ist von ${TB.dayOf(data.synced) === today ? 'heute' : K ? short(TB.dayOf(data.synced)) : 'gestern'}, ${hm(data.synced)} Uhr. Zähl deine heutigen Trades selbst nach, bevor du handelst.` : res.verdict === 'ok' ? `Trade ${st.count + 1} von ${data.rules.maxTrades}, Risiko ${usd(ck.risk)}.` : `Es ${res.open.length > 1 ? 'fehlen' : 'fehlt'} noch: ${res.open.map(k => ({ risk: 'dein Risiko', place: 'wo du bist' }[k])).join(' und ')}.`;
+    const seenToo = res.hints.length ? `<div class="w">Zum Einstieg notiert: ${res.hints.map(k => WHY[k]()).join(' ')}</div>` : '';
     const q = (st, t, sub, right) => `<div class="q">${mark(st)}<div class="t">${t}<span class="soft">${sub}</span></div>${right || ''}</div>`, two = (k, a, b) => `<div class="yes">${pick(k, a[0], a[1])}${pick(k, b[0], b[1])}</div>`, yn = k => two(k, [true, 'Ja'], [false, 'Nein']);
     const when = ts => `${TB.dayOf(ts) === today ? 'heute' : short(TB.dayOf(ts))} ${hm(ts)} Uhr`, ask = (k, t, sub) => q(stat(k), t, sub, yn(k));
     const seen = (e, none) => L(() => (e() && e().dir === ck.dir ? `Zuletzt ${e().name || TB.lage.FORMS[e().form]} bei ${p0(e().v ?? e().line, ck.idx)}, ${when(e().ts)}` : none));
@@ -638,14 +673,14 @@
     };
     el.innerHTML = `<div class="in" role="dialog" aria-modal="true" aria-labelledby="ckh"><div class="head"><h1 id="ckh">Check vor dem Trade</h1><button class="x" data-act="close" aria-label="Schließen">${IC.x}</button></div>
       <div class="sel">${seg('ckidx', IDXS.map(i => [i, TB.market(i)]), ck.idx, true)}${seg('ckdir', [['long', 'Long'], ['short', 'Short']], ck.dir, true)}</div>
-      ${kinds(Object.entries(TB.ENTRIES), 'data-act="cksetup"', kind)}
+      <p class="soft small" style="margin:0 0 8px">Einstiegsart und Fragen dazu sind freiwillig. Sie werden für die spätere Auswertung gespeichert.</p>${kinds(Object.entries(TB.ENTRIES), 'data-act="cksetup"', kind)}
       ${timed ? q(stat('session'), 'Handelszeit', shut(m) ? 'Dieser Markt ist gerade zu' : sessionLine(data.now, ck.idx).join(', ')) : kind !== 'break' ? '' : q(stat('range'), 'Range abgeschlossen', `${hm(rg.start)} bis ${hm(rg.end)} Uhr in Dubai`)}
       ${q(lim, 'Tageslimit frei', st.stopReason ? LIMIT[st.stopReason] : `${st.count} von ${data.rules.maxTrades} Trades, noch ${usd(st.budget)} riskierbar`)}
       ${kind === 'pattern' ? Q.form() : ''}${TB.asks(kind, ck.form).map(k => Q[k]()).join('')}
       ${q(res.no.includes('away') ? 'no' : stat('place'), 'Wo bist du?', 'Nur am Desk handeln', two('place', ['desk', 'Desk'], ['away', 'Unterwegs']))}
       <div class="q" style="border:0">${mark(rk)}<div class="t" style="grid-column:2/4">Wie viel riskierst du?</div><div class="wide">${[500, 1000, 1500, 2000].map(v => pick('risk', v, nf(v, 0))).join('')}<input type="number" inputmode="numeric" min="1" id="ckrisk" aria-label="Eigener Betrag in Dollar" placeholder="Betrag" value="${[500, 1000, 1500, 2000].includes(ck.risk) ? '' : ck.risk || ''}"></div></div>
-      <div class="foot ${V[0]}"><div role="status"><div class="v">${V[1]}</div><div class="w">${why}</div></div><div class="pair"><button class="btn ${res.verdict === 'ok' ? 'second' : ''}" data-act="done" data-v="skipped">Ausgelassen</button><button class="btn ${res.verdict === 'ok' ? '' : 'second'}" data-act="done" data-v="opened" ${ck.risk > 0 ? '' : 'disabled'}>${res.verdict === 'ok' ? 'Trade eröffnet' : 'Trotzdem eröffnet'}</button></div></div></div>`;
-    el.hidden = false; el.scrollTop = top; $('#app').inert = true; ck.verdict = res.verdict; ck.why = res.no;
+      <div class="foot ${V[0]}"><div role="status"><div class="v">${V[1]}</div><div class="w">${why}</div>${seenToo}</div><div class="pair"><button class="btn ${res.verdict === 'ok' ? 'second' : ''}" data-act="done" data-v="skipped">Ausgelassen</button><button class="btn ${res.verdict === 'ok' ? '' : 'second'}" data-act="done" data-v="opened" ${ck.risk > 0 ? '' : 'disabled'}>${res.verdict === 'ok' ? 'Trade eröffnet' : 'Trotzdem eröffnet'}</button></div></div></div>`;
+    el.hidden = false; el.scrollTop = top; $('#app').inert = true; ck.verdict = res.verdict; ck.why = res.no; ck.hints = res.hints;
   }
   function closeSheet() { $('#sheet').hidden = true; $('#app').inert = false; ck = null; const b = $('.fab'); if (opener && b) b.focus(); }
 
@@ -704,7 +739,7 @@
     assign: (v, d) => { gather(d.id); (user.marks[d.id] ||= {}).setup = v; ui.assigned = d.id; save(); },
     tag: (v, d) => { gather(d.id); const n = user.notes[d.id] ||= { text: '', tags: [] }; n.tags = n.tags.includes(v) ? n.tags.filter(x => x !== v) : [...n.tags, v]; save(); },
     undo: v => { user.checks = user.checks.filter(c => c.id !== v); save(); },
-    csv: () => tell({ type: 'csv', text: TB.csv(data.trades, data.breaks, data.marks, Object.fromEntries(data.trades.map(t => [t.id, TB.group.noteOf(t, user.notes)]))) }), backups: () => tell({ type: 'backups' }),
+    csv: () => tell({ type: 'csv', text: TB.csv(data.trades, data.breaks, data.marks, Object.fromEntries(data.trades.map(t => [t.id, TB.group.noteOf(t, user.notes)])), Object.fromEntries(data.trades.map(t => [t.id, factsOf(t)]))) }), backups: () => tell({ type: 'backups' }),
     connect: () => { link.typed = $('#client').value; hostStep({ type: 'connect', client: link.typed }); }, disconnect: () => hostStep({ type: 'disconnect' }), pair: () => hostStep({ type: 'pair', text: mine() }), unpair: () => hostStep({ type: 'unpair' }),
     qrdone: () => { link.qr = ''; }, syncnow: () => { sync(); }, phonesign: () => { Y.phone.signIn(); }, phoneunpair: () => { Y.phone.unpair(); localStorage.removeItem(SNAP); localStorage.removeItem(REAL); K = null; today = S.TODAY; resetPeriods(); Object.assign(link, { last: null, error: '', done: '' }); },
     phonepair: () => { link.error = pairWith($('#paircode').value); },
@@ -753,7 +788,7 @@
     else history.replaceState(null, '', p && old ? '#heute' : '#mehr');
   }
   if (host) takeSnapshot(window.TB_HOST.snapshot); else if (hosted && Y.phone.pairing()) { try { takeSnapshot(JSON.parse(localStorage.getItem(SNAP))); } catch { /* Unlesbar: kommt mit dem nächsten Abgleich neu */ } }
-  refresh(); applyLook();
+  refresh(); record(); applyLook();
   if (hosted) Y.phone.returned().catch(e => { link.error = e.message; draw(); }).then(opened); else sync();
   // Das iPhone hält die App oft tagelang im Speicher. Deshalb beim Öffnen nach einer neuen Fassung sehen und sie laden, sobald nichts eingegeben wird.
   if ('serviceWorker' in navigator && /(^localhost$|github\.io$)/.test(location.hostname)) {

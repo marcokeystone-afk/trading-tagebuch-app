@@ -52,13 +52,16 @@
   const weekday = day => (new Date(`${day}T00:00:00Z`).getUTCDay() + 6) % 7; // 0 = Montag
   const monday = day => addDays(day, -weekday(day));
 
-  // ── Einstiegsarten, von Marco am 22.12.2026 bestätigt. Bewusst wenige: Sonst lässt sich im Nachhinein jeder Trade begründen. ──
+  /** Marco, 22.12.2026: Ab hier werden Daten gesammelt, aus denen später ein eigenes Regelwerk entsteht. Ältere Trades wurden nicht so eröffnet und zählen dafür nicht. */
+  const FRESH = zoned('2026-12-22', 0, 0, DUBAI);
+
+  // ── Einstiegsarten, von Marco am 22.12.2026 bestätigt. Sie beschreiben einen Trade, sie erlauben oder verbieten ihn nicht. ──
   const ENTRIES = { break: 'Range-Ausbruch', zone: 'Zone', sweep: 'Fehlausbruch', retest: 'Rücktest', pattern: 'Chartmuster', none: 'Keine davon' };
   /** Was der Check je Einstiegsart fragt. */
   const ASK = { break: ['breakout', 'stop'], zone: ['trend', 'zone', 'confirm', 'stop'], sweep: ['sweep', 'confirm', 'stop'], retest: ['retest', 'confirm', 'stop'], pattern: ['neck', 'stop'], none: [] };
   const early = form => /Early$/.test(form || ''); // Schulter-Kopf-Schulter schon an der rechten Schulter, von Marco am 22.12.2026 erlaubt
   const asks = (setup, form) => (setup === 'pattern' && early(form) ? ['shoulder', 'confirm', 'stop'] : ASK[setup] || []);
-  const TIMED = ['zone', 'sweep', 'retest']; // nur zu den Handelszeiten von London und New York
+  const TIMED = ['zone', 'sweep', 'retest']; // hier zählt die Handelszeit des Markts
 
   // ── Einzelner Trade ──
   const isOpen = t => t.exitTs == null;
@@ -70,39 +73,66 @@
 
   // ── Regelbrüche ──
   const BREAKS = {
-    early: 'Vor Ende der Range',
     tooMany: 'Zu viele Trades am Tag',
     afterStop: 'Weiter trotz Stop-Grenze',
     afterLoss: 'Weiter nach dem Verlustlimit',
     risk: 'Zu viel Risiko',
     away: 'Unterwegs gehandelt',
-    offTime: 'Außerhalb der Handelszeit',
-    noEntry: 'Keine deiner Einstiegsarten',
     manual: 'Von dir als Regelbruch markiert',
   };
-  /** Liefert je Trade-ID die Liste der Brüche. marks: { id: { place, plan, setup } } */
+  /** Liefert je Trade-ID die Liste der Brüche. marks: { id: { place, plan } }. Einstiegsart und Handelszeit sind seit dem 22.12.2026 keine Regeln mehr, sondern Beschreibung. */
   function findBreaks(trades, rules, marks) {
     const out = {}, byDay = {};
     for (const t of trades) (byDay[dayOf(t.entryTs)] ||= []).push(t);
     for (const day in byDay) {
-      const list = byDay[day].sort((a, b) => a.entryTs - b.entryTs), rangeEnd = asiaRange(day).end;
+      const list = byDay[day].sort((a, b) => a.entryTs - b.entryTs);
       list.forEach((t, i) => {
         const b = [], m = (marks && marks[t.id]) || {};
         const closed = list.filter(x => x !== t && x.exitTs != null && x.exitTs <= t.entryTs);
-        if (m.setup === 'break' && t.entryTs < rangeEnd) b.push('early'); // Nur als Ausbruch zugeordnete Trades warten auf die Range
         if (i >= rules.maxTrades) b.push('tooMany');
         if (closed.filter(x => x.exitReason === 'stop').length >= rules.maxStops) b.push('afterStop');
         if (-list.filter(x => x !== t).flatMap(legs).reduce((s, x) => s + (x.exitTs != null && x.exitTs <= t.entryTs ? x.net || 0 : 0), 0) >= rules.maxLoss) b.push('afterLoss');
         if (t.risk != null && t.risk > rules.maxRisk + 0.5) b.push('risk');
         if (m.place === 'away') b.push('away');
-        if (TIMED.includes(m.setup) && !tradable(t.entryTs, t.idx)) b.push('offTime');
-        if (m.setup === 'none') b.push('noEntry');
         if (m.plan === 'broken') b.push('manual');
         out[t.id] = b;
       });
     }
     return out;
   }
+
+  // ── Verlauf eines Trades ──
+  /** Was während des Trades geschah, nach Uhrzeit: { ts, kind: 'in' | 'stop' | 'target' | 'part' | 'out', ... }. Gleiche Schritte mehrerer Positionen binnen zwei Minuten sind einer.
+      stop und target nennen das Level (null: entfernt) und, wie viele Positionen es betraf. */
+  function steps(t) {
+    const all = [], put = (ts, kind, x) => {
+      const o = all.findLast(e => e.kind === kind && ts - e.ts <= 2 * MIN && (kind === 'in' || kind === 'out' || e.level === x.level));
+      if (!o) all.push({ ts, kind, n: 1, ...x }); else { o.n++; if (x.size) { o.level = (o.level * o.size + x.level * x.size) / (o.size + x.size); o.size += x.size; } }
+    }, raw = [];
+    for (const l of legs(t)) {
+      raw.push([l.entryTs, 'in', { level: l.entry, size: l.size }]);
+      for (const [k, list] of [['stop', l.stops], ['target', l.targets]]) (list || []).forEach((x, i) => raw.push([x.ts, k, { level: x.level, was: i ? list[i - 1].level : undefined }]));
+      for (const x of l.exits || (l.exitTs == null ? [] : [{ ts: l.exitTs, level: l.exit, size: l.size }])) raw.push([x.ts, 'out', { level: x.level, size: x.size }]);
+    }
+    const rank = { in: 0, stop: 1, target: 2, out: 3 };
+    for (const [ts, k, x] of raw.sort((a, b) => a[0] - b[0] || rank[a[1]] - rank[b[1]])) put(ts, k, x);
+    const outs = all.filter(e => e.kind === 'out'); outs.slice(0, isOpen(t) ? undefined : -1).forEach(e => { e.kind = 'part'; });
+    return all;
+  }
+  /** Umgang mit dem Stop. be: Einstieg erreicht, trail: in den Gewinn gezogen, wide: vom Einstieg weiter weg gesetzt, tight: näher heran, same: unverändert, none: nie einer bekannt.
+      Bei mehreren Positionen zählt der Schritt, der am weitesten ging. Weiter weg geht vor, weil es das Risiko erhöht hat. */
+  function stopWay(t) {
+    const way = legs(t).map(l => {
+      const s = l.dir === 'long' ? 1 : -1, v = (l.stops || []).map(x => x.level);
+      if (!v.length) return l.stop == null ? 'none' : 'same';
+      const d = v.map(x => (x == null ? -Infinity : s * (x - l.entry))), first = Math.abs(l.entry - (l.stop ?? v[0])), tol = first * 0.1, best = Math.max(...d);
+      if (d.some((x, i) => i && x < Math.min(...d.slice(0, i)) - tol)) return 'wide';
+      return d.length < 2 && d[0] < -tol ? 'same' : best > tol ? 'trail' : best >= -tol ? 'be' : best > d[0] + tol ? 'tight' : 'same';
+    });
+    return ['wide', 'trail', 'be', 'tight', 'same'].find(k => way.includes(k)) || 'none';
+  }
+  /** Wurde ein Teil mit Gewinn geschlossen, während der Rest weiterlief? */
+  const partial = t => steps(t).some(e => e.kind === 'part' && (t.dir === 'long' ? e.level > t.entry : e.level < t.entry));
 
   // ── Kennzahlen ──
   const sum = a => a.reduce((s, x) => s + x, 0);
@@ -197,6 +227,7 @@
   /** Beginn eines Zeitraums als Zeitpunkt. Dieselben Zeiträume wie in der Auswertung von Capital.com: Sie zählen vom jetzigen Moment zurück. */
   function periodFrom(period, now) {
     const days = { d1: 1, d7: 7, d30: 30, d90: 90 }[period];
+    if (period === 'fresh') return FRESH;
     return days ? now - days * DAY : period === 'ytd' ? zoned(dayOf(now).slice(0, 5) + '01-01', 0, 0, DUBAI) : -Infinity;
   }
 
@@ -216,40 +247,46 @@
       budget: Math.max(0, rules.maxLoss + Math.min(0, net) - openRisk) };
   }
 
-  /** Empfehlung nach den eigenen Regeln. input.setup: Schlüssel aus ENTRIES oder null. Antworten mit null sind noch offen. */
+  /** Prüft die Tagesgrenzen, das Risiko und den Ort. Einstiegsart, Handelszeit und Fragen dazu beschreiben den Trade nur: Was nicht passt oder fehlt, steht in hints und todo und hält nichts auf. */
   function check(input, ctx) {
-    const { now, day, rules, state, syncedTs } = ctx, no = [], open = [], kind = input.setup;
-    if (kind === 'none') no.push('noEntry'); else if (!ASK[kind]) open.push('setup');
-    if (kind === 'break' && now < asiaRange(day).end) no.push('range');
-    if (TIMED.includes(kind) && !tradable(now, input.idx)) no.push('session');
+    const { now, day, rules, state, syncedTs } = ctx, no = [], open = [], hints = [], todo = [], kind = input.setup;
+    if (!ASK[kind]) todo.push('setup');
+    if (kind === 'break' && now < asiaRange(day).end) hints.push('range');
+    if (TIMED.includes(kind) && !tradable(now, input.idx)) hints.push('session');
     if (state.stopReason) no.push('limit-' + state.stopReason);
-    for (const k of asks(kind, input.form)) if (input[k] === false) no.push(k); else if (input[k] == null) open.push(k);
+    for (const k of asks(kind, input.form)) if (input[k] === false) hints.push(k); else if (input[k] == null) todo.push(k);
     if (!(input.risk > 0)) open.push('risk');
     else if (input.risk > rules.maxRisk) no.push('risk');
     else if (!state.stopReason && input.risk > state.budget) no.push('budget');
     if (input.place === 'away') no.push('away'); else if (input.place == null) open.push('place');
     const stale = now - syncedTs > rules.staleMin * MIN;
     const verdict = no.length ? 'no' : open.length ? 'open' : stale || state.unknown ? 'unchecked' : 'ok';
-    return { verdict, no, open, stale };
+    return { verdict, no, open, hints, todo, stale };
   }
+
+  // ── Marktlage beim Einstieg, festgehalten von lage.js (facts) ──
+  const STOPS = { wide: 'Weiter weg oder entfernt', trail: 'In den Gewinn gezogen', be: 'Auf Break-Even gezogen', tight: 'Näher herangezogen', same: 'Unverändert', none: 'Kein Stop bekannt' };
+  const TREND = { with: 'Mit dem Trend', against: 'Gegen den Trend', mixed: 'Trend uneinig' }, PLACE = { above: 'Über der Asia-Range', inside: 'In der Asia-Range', below: 'Unter der Asia-Range', none: 'Asia-Range noch nicht fertig' };
+  const trendOf = (f, dir) => (!f.h1 || f.h1 !== f.h4 ? 'mixed' : f.h1 === dir ? 'with' : 'against');
+  const placeOf = f => (!f.asia ? 'none' : f.price > f.asia.hi ? 'above' : f.price < f.asia.lo ? 'below' : 'inside');
 
   // ── Export ──
   /** CSV für Excel in deutscher Schreibweise. Texte, die Excel als Formel lesen würde, bekommen ein Hochkomma. */
-  function csv(trades, breaks, marks, notes) {
+  function csv(trades, breaks, marks, notes, lage) {
     const num = (v, d = 2) => (v == null ? '' : v.toFixed(d).replace('.', ',')), two = n => String(n).padStart(2, '0'), kurs = v => num(v, v == null || Math.abs(v * 10 - Math.round(v * 10)) < 1e-6 ? 1 : 2);
     const time = ts => { if (ts == null) return ''; const p = parts(ts, DUBAI); return `${p.day} ${two(p.h)}:${two(p.m)}`; };
     const text = v => { const s = String(v ?? ''); return `"${(/^[=+\-@\t\r]/.test(s) ? "'" + s : s).replace(/"/g, '""')}"`; };
-    const head = ['Markt', 'Richtung', 'Einstieg (Dubai)', 'Ausstieg (Dubai)', 'Kontrakte', 'Positionen', 'Einstiegskurs', 'Stop', 'Ausstiegskurs', 'Ergebnis USD', 'Risiko USD', 'Ergebnis in R', 'Ort', 'Einstiegsart', 'Regelbrüche', 'Schlagwörter', 'Notiz'];
+    const head = ['Markt', 'Richtung', 'Einstieg (Dubai)', 'Ausstieg (Dubai)', 'Kontrakte', 'Positionen', 'Einstiegskurs', 'Stop', 'Ausstiegskurs', 'Ergebnis USD', 'Risiko USD', 'Ergebnis in R', 'Ort', 'Einstiegsart', 'Stop-Verlauf', 'Teilgewinne', 'Höchster Gewinn USD', 'Höchster Verlust USD', 'Trend beim Einstieg', 'Lage zur Asia-Range', 'Regelbrüche', 'Schlagwörter', 'Notiz'];
     const rows = [...trades].sort((a, b) => a.entryTs - b.entryTs).map(t => {
-      const m = (marks || {})[t.id] || {}, n = (notes || {})[t.id] || {};
+      const m = (marks || {})[t.id] || {}, n = (notes || {})[t.id] || {}, f = (lage || {})[t.id];
       return [text(market(t.idx)), t.dir === 'long' ? 'Long' : 'Short', time(t.entryTs), time(t.exitTs), t.size == null ? '' : String(+t.size.toFixed(4)).replace('.', ','), legs(t).length, kurs(t.entry), kurs(t.stop), kurs(t.exit), num(t.net), num(t.risk), num(rOf(t)),
-        { desk: 'Am Desk', away: 'Unterwegs' }[m.place] || '', ENTRIES[m.setup] || '', text((breaks[t.id] || []).map(b => BREAKS[b]).join(', ')), text((n.tags || []).join(', ')), text(n.text)].join(';');
+        { desk: 'Am Desk', away: 'Unterwegs' }[m.place] || '', ENTRIES[m.setup] || '', STOPS[stopWay(t)], partial(t) ? 'Ja' : 'Nein', num(t.mfe), num(t.mae), f ? TREND[trendOf(f, t.dir)] : '', f ? PLACE[placeOf(f)] : '', text((breaks[t.id] || []).map(b => BREAKS[b]).join(', ')), text((n.tags || []).join(', ')), text(n.text)].join(';');
     });
     return [head.join(';'), ...rows].join('\r\n') + '\r\n';
   }
 
-  const VERSION = '0.9.3'; // Gleich in Directory.Build.props und sw.js, ein Test prüft das
+  const VERSION = '0.10.0'; // Gleich in Directory.Build.props und sw.js, ein Test prüft das
   root.TB = root.TB || {};
-  Object.assign(root.TB, { VERSION, market, DUBAI, AMS, MIN, DAY, DEFAULT_RULES, BREAKS, ENTRIES, ASK, early, asks, TIMED, TIMES, HOURS, hours, session, tradable, parts, dayOf, zoned, asiaRange, addDays, weekday, monday, isOpen, rOf, findBreaks, stats, drawdown, roi, confidence, groupBy, periodFrom, dayState, check, csv, sum, mean });
+  Object.assign(root.TB, { VERSION, market, DUBAI, AMS, MIN, DAY, DEFAULT_RULES, BREAKS, ENTRIES, ASK, early, asks, TIMED, FRESH, steps, stopWay, partial, STOPS, TREND, PLACE, trendOf, placeOf, TIMES, HOURS, hours, session, tradable, parts, dayOf, zoned, asiaRange, addDays, weekday, monday, isOpen, rOf, findBreaks, stats, drawdown, roi, confidence, groupBy, periodFrom, dayState, check, csv, sum, mean });
   if (typeof module !== 'undefined') module.exports = root.TB;
 })(typeof window !== 'undefined' ? window : globalThis);
