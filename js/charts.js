@@ -66,7 +66,7 @@
     const small = el.clientWidth < 500, L = window.LightweightCharts, ink = css('--ink'), soft = css('--soft'), off = 4 * 3600, sec = ts => Math.floor(ts / 1000) + off;
     chart = L.createChart(el, { autoSize: true, layout: { background: { color: 'transparent' }, textColor: soft, fontFamily: 'Geist, system-ui, sans-serif', fontSize: small ? 10 : 11, attributionLogo: true },
       grid: { vertLines: { visible: false }, horzLines: { color: css('--line') } }, rightPriceScale: { borderVisible: false }, timeScale: { borderVisible: false, timeVisible: true, secondsVisible: false },
-      localization: { locale: 'de-DE', priceFormatter: v => v.toLocaleString('de-DE', { maximumFractionDigits: 0 }) }, handleScroll: { vertTouchDrag: false } });
+      localization: { locale: 'de-DE', priceFormatter: v => v.toLocaleString('de-DE', { maximumFractionDigits: t.idx === 'GOLD' ? 1 : 0 }) }, handleScroll: { vertTouchDrag: false } });
     const s = chart.addSeries(L.CandlestickSeries, { upColor: css('--gain'), downColor: css('--loss'), wickUpColor: css('--gain'), wickDownColor: css('--loss'), borderVisible: false, priceLineVisible: false, lastValueVisible: false });
     s.setData(bars.map(b => ({ time: sec(b.ts), open: b.o, high: b.h, low: b.l, close: b.c })));
     // Asia-Range als Fläche zwischen Hoch und Tief

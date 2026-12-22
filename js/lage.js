@@ -78,8 +78,8 @@
         else { a.h = Math.max(a.h, b.h); a.l = Math.min(a.l, b.l); a.c = b.c; a.v += b.v || 0; }
         flush(k, b.ts + STEP);
       }
-      if (p.day !== m.day) { if (today) m.prev = today; today = { hi: b.h, lo: b.l }; m.day = p.day; m.asia = null; }
-      else { today.hi = Math.max(today.hi, b.h); today.lo = Math.min(today.lo, b.l); }
+      if (p.day !== m.day) { if (today && today.n >= 36) m.prev = today; today = { hi: b.h, lo: b.l, n: 1 }; m.day = p.day; m.asia = null; }
+      else { today.n++; today.hi = Math.max(today.hi, b.h); today.lo = Math.min(today.lo, b.l); }
       const a = m.asia;
       if (p.h >= TIMES.asia[0] && p.h < TIMES.asia[1]) { if (!a) m.asia = { hi: b.h, lo: b.l, hiTaken: false, loTaken: false, out: null }; else { a.hi = Math.max(a.hi, b.h); a.lo = Math.min(a.lo, b.l); } }
       else if (a) { if (b.h > a.hi) a.hiTaken = true; if (b.l < a.lo) a.loTaken = true; if (b.c > a.hi) a.out = 'long'; else if (b.c < a.lo) a.out = 'short'; }

@@ -1,7 +1,7 @@
 // Rechenkern des Trading-Tagebuchs. Reine Funktionen ohne Oberfläche, damit PC, iPhone und Tests dieselben Zahlen liefern.
 (function (root) {
   'use strict';
-  const RANGE = ['DE40', 'FR40', 'EU50']; // Nur für diese Märkte gilt die Asia-Range
+  const NAMES = { GOLD: 'Gold', BTCUSD: 'Bitcoin' }, market = idx => NAMES[idx] || idx; // Anzeigename zum Kürzel von Capital.com
   const DUBAI = 'Asia/Dubai', AMS = 'Europe/Amsterdam', MIN = 60000, DAY = 86400000;
 
   const DEFAULT_RULES = {
@@ -70,7 +70,7 @@
       list.forEach((t, i) => {
         const b = [], m = (marks && marks[t.id]) || {};
         const closed = list.filter(x => x !== t && x.exitTs != null && x.exitTs <= t.entryTs);
-        if (RANGE.includes(t.idx) && t.entryTs < rangeEnd) b.push('early');
+        if (m.setup === 'break' && t.entryTs < rangeEnd) b.push('early'); // Nur als Ausbruch zugeordnete Trades warten auf die Range
         if (i >= rules.maxTrades) b.push('tooMany');
         if (closed.filter(x => x.exitReason === 'stop').length >= rules.maxStops) b.push('afterStop');
         if (-closed.reduce((s, x) => s + (x.net || 0), 0) >= rules.maxLoss) b.push('afterLoss');
@@ -215,20 +215,20 @@
   // ── Export ──
   /** CSV für Excel in deutscher Schreibweise. Texte, die Excel als Formel lesen würde, bekommen ein Hochkomma. */
   function csv(trades, breaks, marks, notes) {
-    const num = (v, d = 2) => (v == null ? '' : v.toFixed(d).replace('.', ',')), two = n => String(n).padStart(2, '0');
+    const num = (v, d = 2) => (v == null ? '' : v.toFixed(d).replace('.', ',')), two = n => String(n).padStart(2, '0'), kurs = v => num(v, v == null || Math.abs(v * 10 - Math.round(v * 10)) < 1e-6 ? 1 : 2);
     const time = ts => { if (ts == null) return ''; const p = parts(ts, DUBAI); return `${p.day} ${two(p.h)}:${two(p.m)}`; };
     const text = v => { const s = String(v ?? ''); return `"${(/^[=+\-@\t\r]/.test(s) ? "'" + s : s).replace(/"/g, '""')}"`; };
-    const head = ['Index', 'Richtung', 'Einstieg (Dubai)', 'Ausstieg (Dubai)', 'Einstiegskurs', 'Stop', 'Ausstiegskurs', 'Ergebnis USD', 'Risiko USD', 'Ergebnis in R', 'Ort', 'Regelbrüche', 'Schlagwörter', 'Notiz'];
+    const head = ['Markt', 'Richtung', 'Einstieg (Dubai)', 'Ausstieg (Dubai)', 'Einstiegskurs', 'Stop', 'Ausstiegskurs', 'Ergebnis USD', 'Risiko USD', 'Ergebnis in R', 'Ort', 'Regelbrüche', 'Schlagwörter', 'Notiz'];
     const rows = [...trades].sort((a, b) => a.entryTs - b.entryTs).map(t => {
       const m = (marks || {})[t.id] || {}, n = (notes || {})[t.id] || {};
-      return [text(t.idx), t.dir === 'long' ? 'Long' : 'Short', time(t.entryTs), time(t.exitTs), num(t.entry, 1), num(t.stop, 1), num(t.exit, 1), num(t.net), num(t.risk), num(rOf(t)),
+      return [text(market(t.idx)), t.dir === 'long' ? 'Long' : 'Short', time(t.entryTs), time(t.exitTs), kurs(t.entry), kurs(t.stop), kurs(t.exit), num(t.net), num(t.risk), num(rOf(t)),
         { desk: 'Am Desk', away: 'Unterwegs' }[m.place] || '', text((breaks[t.id] || []).map(b => BREAKS[b]).join(', ')), text((n.tags || []).join(', ')), text(n.text)].join(';');
     });
     return [head.join(';'), ...rows].join('\r\n') + '\r\n';
   }
 
-  const VERSION = '0.4.4'; // Gleich in Directory.Build.props und sw.js, ein Test prüft das
+  const VERSION = '0.5.0'; // Gleich in Directory.Build.props und sw.js, ein Test prüft das
   root.TB = root.TB || {};
-  Object.assign(root.TB, { VERSION, DUBAI, AMS, MIN, DAY, DEFAULT_RULES, BREAKS, TIMES, session, tradable, parts, dayOf, zoned, asiaRange, addDays, weekday, monday, isOpen, rOf, findBreaks, stats, drawdown, roi, confidence, groupBy, periodFrom, dayState, check, csv, sum, mean });
+  Object.assign(root.TB, { VERSION, market, DUBAI, AMS, MIN, DAY, DEFAULT_RULES, BREAKS, TIMES, session, tradable, parts, dayOf, zoned, asiaRange, addDays, weekday, monday, isOpen, rOf, findBreaks, stats, drawdown, roi, confidence, groupBy, periodFrom, dayState, check, csv, sum, mean });
   if (typeof module !== 'undefined') module.exports = root.TB;
 })(typeof window !== 'undefined' ? window : globalThis);

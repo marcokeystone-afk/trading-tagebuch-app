@@ -1,7 +1,7 @@
 // Echte Daten aus dem Konto. Bietet der Oberfläche dasselbe wie sample.js, aber ohne etwas zu erfinden: Was fehlt, bleibt null.
 (function (root) {
   'use strict';
-  const TB = root.TB, STEP = 5 * TB.MIN, H1 = 60 * TB.MIN, INDICES = ['DE40', 'FR40', 'EU50'], LAGE_DAYS = 25;
+  const TB = root.TB, STEP = 5 * TB.MIN, H1 = 60 * TB.MIN, MARKETS = ['DE40', 'GOLD', 'BTCUSD'], LAGE_DAYS = 25;
   const unpack = l => l.map(([ts, o, h, l2, c, v]) => ({ ts, o, h, l: l2, c, v })), pack = b => [b.ts, b.o, b.h, b.l, b.c, b.v];
 
   /** Fasst ältere Kerzen zu Stunden zusammen. Für Trend und Zonen genügt das, für den Kurschart nicht. */
@@ -27,7 +27,7 @@
   }
 
   function create() {
-    const me = { trades: [], flows: [], notes: [], spread: {}, account: {}, synced: 0, fine: 0, control: null, INDICES, STEP };
+    const me = { trades: [], flows: [], notes: [], spread: {}, account: {}, synced: 0, fine: 0, control: null, MARKETS, STEP };
     let bars = {}, extra = [];
     /** Übernimmt einen Stand. Ohne Kurse bleiben die bisherigen stehen. */
     me.take = s => {
@@ -50,7 +50,7 @@
     me.pack = now => {
       const fine = TB.zoned(TB.addDays(TB.dayOf(now), -4), 0, 0, TB.DUBAI);
       return { v: 1, account: me.account, synced: me.synced, notes: me.notes, trades: me.trades, spread: me.spread, flows: me.rawFlows, control: me.control && { from: me.control.from }, fine,
-        bars: Object.fromEntries(Object.entries(bars).map(([k, l]) => [k, thin(l.filter(b => b.ts >= (INDICES.includes(k) ? me.lageFrom(now) - 2 * TB.DAY : fine)), fine).map(pack)])) };
+        bars: Object.fromEntries(Object.entries(bars).map(([k, l]) => [k, thin(l.filter(b => b.ts >= (MARKETS.includes(k) ? me.lageFrom(now) - 2 * TB.DAY : fine)), fine).map(pack)])) };
     };
     return me;
   }
@@ -63,6 +63,6 @@
   }
   const valid = s => !flaw(s);
 
-  TB.konto = { INDICES, STEP, create, match, thin, valid, flaw };
+  TB.konto = { MARKETS, STEP, create, match, thin, valid, flaw };
   if (typeof module !== 'undefined') module.exports = TB.konto;
 })(typeof window !== 'undefined' ? window : globalThis);

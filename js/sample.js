@@ -2,7 +2,7 @@
 (function (root) {
   'use strict';
   const TB = root.TB, MIN = TB.MIN, STEP = 5 * MIN;
-  const IDX = { DE40: { base: 24000, vol: 9, spread: 1.5 }, FR40: { base: 8100, vol: 3.4, spread: 1.2 }, EU50: { base: 5700, vol: 2.4, spread: 1.4 } };
+  const IDX = { DE40: { base: 24000, vol: 9, spread: 1.5 }, GOLD: { base: 4300, vol: 2.2, spread: 0.5 }, BTCUSD: { base: 88000, vol: 55, spread: 40 } };
   const TODAY = '2026-12-22', FIRST = '2025-10-01', START_BALANCE = 40000;
 
   function rng(seed) { let a = 2166136261; for (const c of seed) a = Math.imul(a ^ c.charCodeAt(0), 16777619); return () => { a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
@@ -50,11 +50,11 @@
     const add = (t, place, plan) => { t.id = 't' + id++; trades.push(t); if (place) marks[t.id] = { place, plan, ...(plan === 'plan' ? { setup: 'break' } : {}) }; return t; };
     for (let day = FIRST; day < TODAY; day = TB.addDays(day, 1)) {
       if (TB.weekday(day) > 4) continue;
-      const r = rng('d' + day), x = r(), idx = r() < 0.55 ? 'DE40' : r() < 0.55 ? 'FR40' : 'EU50';
+      const r = rng('d' + day), x = r(), idx = r() < 0.55 ? 'DE40' : r() < 0.55 ? 'GOLD' : 'BTCUSD';
       if (x > 0.56) { if (x > 0.82) skipped.push({ day, idx }); continue; }
       const bs = bars(day, idx), rg = rangeOf(day, bs), end = TB.asiaRange(day).end, k = bs.findIndex(b => b.ts >= end);
       const base = [400, 500, 600, 750, 800][Math.floor(r() * 5)];
-      if (r() < 0.07) { const e = add(run(day, idx, bs, k - 8, r() < 0.5 ? 'long' : 'short', (rg.hi - rg.lo) * 0.5, base, { target: 1.5, maxBars: 30 }), r() < 0.6 ? 'away' : 'desk', 'broken'); if (e.exitReason === 'stop') continue; }
+      if (r() < 0.07) { const e = add(run(day, idx, bs, k - 8, r() < 0.5 ? 'long' : 'short', (rg.hi - rg.lo) * 0.5, base, { target: 1.5, maxBars: 30 }), r() < 0.6 ? 'away' : 'desk', 'broken'); marks[e.id].setup = 'break'; if (e.exitReason === 'stop') continue; }
       let i = bs.findIndex((b, n) => n >= k && n < bs.length - 30 && (b.c > rg.hi || b.c < rg.lo));
       if (i < 0) continue;
       const dir = bs[i].c > rg.hi ? 'long' : 'short', dist = (rg.hi - rg.lo) * 0.75;
@@ -94,10 +94,10 @@
       const k = at(TB.asiaRange(TODAY).end), i = bs.findIndex((b, n) => n >= k && (b.c > rg.hi || b.c < rg.lo)), dir = bs[i].c > rg.hi ? 'long' : 'short', dist = (rg.hi - rg.lo) * 0.75;
       if (scene === 'normal') {
         out.push(make('h1', 'DE40', H, i, dir, dist, 600, { target: 2, maxBars: 36 }));
-        const f = bars(TODAY, 'EU50', 'H'), fk = f.findIndex(b => b.ts >= T(12, 0));
-        out.push(make('h2', 'EU50', 'H', fk, 'long', 40, 600, { maxBars: 9, target: 9 }));
-        const q = bars(TODAY, 'FR40', 'H'), qk = q.findIndex(b => b.ts >= T(13, 20)), cur = q.filter(b => b.ts + STEP <= now).pop();
-        const o = make('h3', 'FR40', 'H', qk, cur.c > q[qk].c ? 'long' : 'short', 45, 500, {});
+        const f = bars(TODAY, 'BTCUSD', 'H'), fk = f.findIndex(b => b.ts >= T(12, 0));
+        out.push(make('h2', 'BTCUSD', 'H', fk, 'long', 900, 600, { maxBars: 9, target: 9 }));
+        const q = bars(TODAY, 'GOLD', 'H'), qk = q.findIndex(b => b.ts >= T(13, 20)), cur = q.filter(b => b.ts + STEP <= now).pop();
+        const o = make('h3', 'GOLD', 'H', qk, cur.c > q[qk].c ? 'long' : 'short', 29, 500, {});
         o.openNet = Math.round((o.dir === 'long' ? 1 : -1) * (cur.c - o.entry) * o.size - o.spreadCost);
         Object.assign(o, { exitTs: null, exit: null, net: null, mfe: null, mae: null, exitReason: null });
         out.push(o);
@@ -106,7 +106,7 @@
         out.push(make('h4', 'DE40', H, i, s, Math.abs(bs[j].c - bs[i].c) * 0.8, 800, { maxBars: 40, target: 9 }));
       }
     }
-    return { trades: out, now, salts: scene === 'us' ? { DE40: 'N38', FR40: 'N110', EU50: 'N516' } : { DE40: H, FR40: 'H', EU50: 'H' }, syncedTs: scene === 'stale' ? TB.zoned(TB.addDays(TODAY, -1), 21, 40, TB.DUBAI) : now - MIN };
+    return { trades: out, now, salts: scene === 'us' ? { DE40: 'N38', GOLD: 'N9', BTCUSD: 'N1' } : { DE40: H, GOLD: 'H', BTCUSD: 'H' }, syncedTs: scene === 'stale' ? TB.zoned(TB.addDays(TODAY, -1), 21, 40, TB.DUBAI) : now - MIN };
   }
 
   TB.sample = { build, today, bars, rangeOf, SCENES, TODAY, START_BALANCE, IDX, STEP };

@@ -32,7 +32,7 @@
 
   // ── Daten ──
   // Solange kein Konto verbunden ist, zeigt das Tagebuch erfundene Beispieldaten. K ist der Stand des echten Kontos.
-  const base = S.build(), IDXS = TB.konto.INDICES, SNAP = 'tagebuch333.stand';
+  const base = S.build(), IDXS = TB.konto.MARKETS, SNAP = 'tagebuch333.stand';
   let data = null, K = null, today = S.TODAY, acct = (host && window.TB_HOST.konto) || {};
   const REAL = 'tagebuch333.echt', pending = () => !K && (host ? !!acct.login : hosted && !!Y.phone.pairing() && localStorage.getItem(REAL) === '1');
   let flaw = ''; // Warum gerade keine Kontodaten übernommen wurden
@@ -61,7 +61,7 @@
     const key = [idx, from, to].join(); if (!asked.has(key)) { asked.add(key); tell({ type: 'bars', epic: idx, from, to }); }
     return null;
   }
-  /** Marktlage eines Index, gerechnet aus den Kerzen bis zum Zeitpunkt ts. */
+  /** Marktlage eines Markts, gerechnet aus den Kerzen bis zum Zeitpunkt ts. */
   const lageCache = {};
   function lage(idx, ts, salt) {
     if (K) {
@@ -184,8 +184,8 @@
   const short = day => dfmt(day, { day: 'numeric', month: 'short' }), full = day => dfmt(day, { weekday: 'long', day: 'numeric', month: 'long' });
   const phone = () => innerWidth <= 820;
   const dur = m => m == null ? none : m < 60 ? `${Math.round(m)} Min.` : `${Math.floor(m / 60)} Std. ${Math.round(m % 60)} Min.`;
-  const px = v => v == null ? none : v.toLocaleString('de-DE', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
-  const name = t => `${t.idx} ${t.dir === 'long' ? 'Long' : 'Short'}`;
+  const px = v => v == null ? none : v.toLocaleString('de-DE', { minimumFractionDigits: 1, maximumFractionDigits: 2 });
+  const name = t => `${esc(TB.market(t.idx))} ${t.dir === 'long' ? 'Long' : 'Short'}`;
   const pl = (n, a, b) => `${n} ${n === 1 ? a : b}`;
   const seg = (id, items, cur, wide) => `<div class="seg${wide ? ' wide' : ''}" role="group">${items.map(([k, l]) => `<button type="button" data-act="${id}" data-v="${k}" aria-pressed="${k === cur}">${l}</button>`).join('')}</div>`;
 
@@ -203,7 +203,9 @@
   // ── Marktlage ──
   const SETUPS = { break: 'Ausbruch', zone: 'Rücklauf' };
   const WAY = { long: 'aufwärts', short: 'abwärts' }, SESSION = { asia: 'Asien', london: 'London', us: 'New York' };
-  const stars = z => `<span aria-label="${pl(z.stars, 'Stern', 'Sterne')}">${'★'.repeat(z.stars)}</span>`, p0 = v => nf(v, 0);
+  const stars = z => `<span aria-label="${pl(z.stars, 'Stern', 'Sterne')}">${'★'.repeat(z.stars)}</span>`, p0 = (v, idx) => nf(v, idx === 'GOLD' ? 1 : 0);
+  /** Kommen seit über einer Stunde keine Kurse mehr, ist der Markt zu, etwa Gold am Wochenende. */
+  const shut = m => !!K && !!m && Math.min(data.now, data.synced) - m.now > 90 * TB.MIN;
   function sessionLine(now) {
     const s = TB.session(now), day = TB.parts(now, TB.AMS).day, at = h => TB.zoned(day, h, 0, TB.AMS);
     if (TB.tradable(now)) return [SESSION[s], `noch ${dur((at(TB.TIMES[s][1]) - now) / TB.MIN)}`];
@@ -211,18 +213,18 @@
     return [s ? 'Asia-Range läuft' : 'Pause', next ? `${SESSION[next]} ab ${hm(at(TB.TIMES[next][0]))} Uhr` : 'heute kein Zeitfenster mehr'];
   }
   function trendLine(m) { const a = m.h1.trend, b = m.h4.trend; return !a || !b ? ['Noch unklar', 'zu wenige Kurse'] : a === b ? [a === 'long' ? 'Aufwärts' : 'Abwärts', 'auf 1 und 4 Stunden'] : ['Uneinig', `1 Std. ${WAY[a]}, 4 Std. ${WAY[b]}`]; }
-  const zoneText = z => z ? `${p0(z.lo)} bis ${p0(z.hi)}, ${z.away ? `${p0(z.away)} Punkte entfernt` : 'Kurs ist drin'}` : 'keine starke Zone in Sicht';
+  const zoneText = (z, idx) => z ? `${p0(z.lo, idx)} bis ${p0(z.hi, idx)}, ${z.away ? `${p0(z.away, idx)} Punkte entfernt` : 'Kurs ist drin'}` : 'keine starke Zone in Sicht';
   function vLage() {
-    const m = lageNow(ui.lage), pickIdx = `<div class="bar-top" style="margin-bottom:6px"><h2>Wo steht der Markt?</h2>${seg('lage', IDXS.map(i => [i, i]), ui.lage)}</div>`;
-    if (!m) return `<section class="card">${pickIdx}<p class="note">Für ${ui.lage} liegen noch keine Kurse vor.</p></section>`;
-    const a = m.asia, old = data.now - data.synced > data.rules.staleMin * TB.MIN, tr = trendLine(m), se = sessionLine(data.now), line = (l, sub, v) => `<div><span>${l}<br><span class="soft small">${sub}</span></span><b class="num">${v}</b></div>`;
+    const m = lageNow(ui.lage), pickIdx = `<div class="bar-top" style="margin-bottom:6px"><h2>Wo steht der Markt?</h2>${seg('lage', IDXS.map(i => [i, TB.market(i)]), ui.lage)}</div>`;
+    if (!m) return `<section class="card">${pickIdx}<p class="note">Für ${TB.market(ui.lage)} liegen noch keine Kurse vor.</p></section>`;
+    const a = m.asia, old = data.now - data.synced > data.rules.staleMin * TB.MIN, tr = trendLine(m), se = shut(m) ? ['Markt zu', `letzter Kurs ${short(TB.dayOf(m.now))} ${hm(m.now)} Uhr`] : sessionLine(data.now), P = v => p0(v, ui.lage), line = (l, sub, v) => `<div><span>${l}<br><span class="soft small">${sub}</span></span><b class="num">${v}</b></div>`;
     const up = TB.lage.nearest(m, 'short'), dn = TB.lage.nearest(m, 'long'), out = a && a.out, past = TB.parts(data.now, TB.AMS).h >= 6;
     const asia = !a ? 'fehlt' : !past ? 'läuft noch' : out ? `Schluss ${out === 'long' ? 'darüber' : 'darunter'}` : 'kein Ausbruch';
     return `<section class="card">${pickIdx}${old ? `<p class="note">Kurse vom letzten Stand, ${hm(data.synced)} Uhr.</p>` : ''}<div class="rows">
       ${line('Trend', tr[1], tr[0])}${line('Handelszeit', se[1], se[0])}
-      ${line('Asia-Range', a ? `${p0(a.lo)} bis ${p0(a.hi)}${past ? `, Hoch ${a.hiTaken ? 'geholt' : 'offen'}, Tief ${a.loTaken ? 'geholt' : 'offen'}` : ''}` : 'noch keine Kurse', asia)}
-      ${line('Verkaufszone darüber', zoneText(up), up ? stars(up) : '–')}${line('Kaufzone darunter', zoneText(dn), dn ? stars(dn) : '–')}
-      ${line('Vortag', 'Tief und Hoch', m.prev ? `${p0(m.prev.lo)} bis ${p0(m.prev.hi)}` : 'fehlt')}</div></section>`;
+      ${line('Asia-Range', a ? `${P(a.lo)} bis ${P(a.hi)}${past ? `, Hoch ${a.hiTaken ? 'geholt' : 'offen'}, Tief ${a.loTaken ? 'geholt' : 'offen'}` : ''}` : 'noch keine Kurse', asia)}
+      ${line('Verkaufszone darüber', zoneText(up, ui.lage), up ? stars(up) : '–')}${line('Kaufzone darunter', zoneText(dn, ui.lage), dn ? stars(dn) : '–')}
+      ${line('Vortag', 'Tief und Hoch', m.prev ? `${P(m.prev.lo)} bis ${P(m.prev.hi)}` : 'fehlt')}</div></section>`;
   }
 
   /** Das Konto ist verbunden, seine Daten sind aber noch nicht hier. Dann nie erfundene Zahlen zeigen. */
@@ -247,7 +249,7 @@
       </div><div class="col">
         ${rate.map(t => `<section class="card"><h2 style="margin-bottom:2px">Wie lief dieser Trade?</h2><div class="bar-top"><a class="soft" href="#trade-${t.id}">${name(t)}, ${hm(t.entryTs)} Uhr</a><b class="num">${usds(t.net)}</b></div>${rating(t)}</section>`).join('')}
         ${open.length ? `<section class="card"><h2>Offen</h2><div class="rows">${open.map(t => `<a href="#trade-${t.id}"><span><b>${name(t)}</b><br><span class="soft small">seit ${hm(t.entryTs)} Uhr, Risiko ${usd(t.risk)}</span></span><b class="num">${usds(t.openNet)}</b></a>`).join('')}</div></section>` : ''}
-        ${data.opened.length ? `<section class="card"><h2>Von dir bestätigt</h2><div class="rows">${data.opened.map(c => `<div><span><b>${esc(c.idx)} ${c.dir === 'long' ? 'Long' : 'Short'}</b><br><span class="soft small">Risiko ${usd(c.risk)}, wartet auf den PC</span></span><button class="link" data-act="undo" data-v="${esc(c.id)}">Entfernen</button></div>`).join('')}</div></section>` : ''}
+        ${data.opened.length ? `<section class="card"><h2>Von dir bestätigt</h2><div class="rows">${data.opened.map(c => `<div><span><b>${esc(TB.market(c.idx))} ${c.dir === 'long' ? 'Long' : 'Short'}</b><br><span class="soft small">Risiko ${usd(c.risk)}, wartet auf den PC</span></span><button class="link" data-act="undo" data-v="${esc(c.id)}">Entfernen</button></div>`).join('')}</div></section>` : ''}
         ${others.length ? `<section class="card"><h2>Erledigt</h2><div class="rows">${others.map(row).join('')}</div></section>` : ''}
         ${vLage()}
       </div></div>
@@ -371,7 +373,7 @@
   const DIMS = {
     hour: ['Uhrzeit', t => TB.parts(t.entryTs, TB.DUBAI).h, k => `${k}–${+k + 1} Uhr`],
     weekday: ['Wochentag', t => TB.weekday(TB.dayOf(t.entryTs)), k => ['Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag', 'Sonntag'][k]],
-    idx: ['Index', t => t.idx, k => k], dir: ['Richtung', t => t.dir, k => (k === 'long' ? 'Long' : 'Short')],
+    idx: ['Markt', t => t.idx, k => esc(TB.market(k))], dir: ['Richtung', t => t.dir, k => (k === 'long' ? 'Long' : 'Short')],
     place: ['Ort', t => (data.marks[t.id] || {}).place || 'x', k => ({ desk: 'Am Desk', away: 'Unterwegs', x: 'Unbewertet' }[k])],
     setup: ['Muster', t => (data.marks[t.id] || {}).setup || 'x', k => SETUPS[k] || 'Nicht zugeordnet'],
     rule: ['Regeln', t => (good(t) ? 'a' : 'b'), k => (k === 'a' ? 'Eingehalten' : 'Gebrochen')],
@@ -450,14 +452,14 @@
     const why = res.verdict === 'no' ? res.no.map(k => WHY[k]()).join(' ') : res.verdict === 'unchecked' ? !res.stale ? 'Bei einem heutigen Trade fehlt der Stop oder das Ergebnis. Prüfe dein Limit selbst, bevor du handelst.' : `Der letzte Stand vom PC ist von ${TB.dayOf(data.synced) === today ? 'heute' : K ? short(TB.dayOf(data.synced)) : 'gestern'}, ${hm(data.synced)} Uhr. Zähl deine heutigen Trades selbst nach, bevor du handelst.` : res.verdict === 'ok' ? `Trade ${st.count + 1} von ${data.rules.maxTrades}, Risiko ${usd(ck.risk)}.` : 'Beantworte erst alle Punkte.';
     const q = (st, t, sub, right) => `<div class="q">${mark(st)}<div class="t">${t}<span class="soft">${sub}</span></div>${right || ''}</div>`, two = (k, a, b) => `<div class="yes">${pick(k, a[0], a[1])}${pick(k, b[0], b[1])}</div>`, yn = k => two(k, [true, 'Ja'], [false, 'Nein']);
     el.innerHTML = `<div class="in" role="dialog" aria-modal="true" aria-labelledby="ckh"><div class="head"><h1 id="ckh">Check vor dem Trade</h1><button class="x" data-act="close" aria-label="Schließen">${IC.x}</button></div>
-      <div class="sel">${seg('ckidx', IDXS.map(i => [i, i]), ck.idx, true)}${seg('ckdir', [['long', 'Long'], ['short', 'Short']], ck.dir, true)}</div>
+      <div class="sel">${seg('ckidx', IDXS.map(i => [i, TB.market(i)]), ck.idx, true)}${seg('ckdir', [['long', 'Long'], ['short', 'Short']], ck.dir, true)}</div>
       ${seg('cksetup', Object.entries(SETUPS), ck.setup, true)}
-      ${zone ? q(res.no.includes('range') || res.no.includes('session') ? 'no' : 'ok', 'Handelszeit', sessionLine(data.now).join(', ')) : q(stat('range'), 'Range abgeschlossen', `${hm(rg.start)} bis ${hm(rg.end)} Uhr in Dubai`)}
+      ${zone ? q(res.no.includes('range') || res.no.includes('session') ? 'no' : 'ok', 'Handelszeit', shut(m) ? 'Dieser Markt ist gerade zu' : sessionLine(data.now).join(', ')) : q(stat('range'), 'Range abgeschlossen', `${hm(rg.start)} bis ${hm(rg.end)} Uhr in Dubai`)}
       ${q(lim, 'Tageslimit frei', st.stopReason ? LIMIT[st.stopReason] : `${st.count} von ${data.rules.maxTrades} Trades, noch ${usd(st.budget)} riskierbar`)}
       ${zone ? `${q(stat('trend'), `Trend ${WAY[ck.dir]}?`, L(() => `${old}${trendLine(m).join(', ')}`), yn('trend'))}
-      ${q(stat('zone'), 'Rücklauf in eine Zone?', L(() => `${old}${zoneText(TB.lage.nearest(m, ck.dir))}. Auch der Rand der Asia-Range zählt.`), yn('zone'))}
+      ${q(stat('zone'), 'Rücklauf in eine Zone?', L(() => `${old}${zoneText(TB.lage.nearest(m, ck.dir), ck.idx)}. Auch der Rand der Asia-Range zählt.`), yn('zone'))}
       ${q(stat('confirm'), 'Wende bestätigt?', L(() => `Schlusskurs auf 5 Minuten. ${old}${m.turn ? `Letzte Wende ${WAY[m.turn.dir]}, ${TB.dayOf(m.turn.ts) === today ? 'heute' : short(TB.dayOf(m.turn.ts))} ${hm(m.turn.ts)} Uhr` : 'Noch keine Wende'}`), yn('confirm'))}
-      ${q(stat('stop'), 'Stop hinter der Zone?', sp ? `Mindestens ${p0(sp / TB.lage.RULE.maxCost)} Punkte weg, Ziel doppelt so weit` : 'Ziel doppelt so weit', yn('stop'))}` : `${q(stat('breakout'), 'Ausbruch da?', `Kurs ${ck.dir === 'long' ? 'über dem Hoch' : 'unter dem Tief'} der Range`, yn('breakout'))}
+      ${q(stat('stop'), 'Stop hinter der Zone?', sp ? `Mindestens ${p0(sp / TB.lage.RULE.maxCost, ck.idx)} Punkte weg, Ziel doppelt so weit` : 'Ziel doppelt so weit', yn('stop'))}` : `${q(stat('breakout'), 'Ausbruch da?', `Kurs ${ck.dir === 'long' ? 'über dem Hoch' : 'unter dem Tief'} der Range`, yn('breakout'))}
       ${q(stat('stop'), 'Stop festgelegt?', 'Vor dem Einstieg', yn('stop'))}`}
       ${q(res.no.includes('away') ? 'no' : stat('place'), 'Wo bist du?', 'Nur am Desk handeln', two('place', ['desk', 'Desk'], ['away', 'Unterwegs']))}
       <div class="q" style="border:0">${mark(rk)}<div class="t" style="grid-column:2/4">Wie viel riskierst du?</div><div class="wide">${[500, 1000, 1500, 2000].map(v => pick('risk', v, nf(v, 0))).join('')}<input type="number" inputmode="numeric" min="1" id="ckrisk" aria-label="Eigener Betrag in Dollar" placeholder="Betrag" value="${[500, 1000, 1500, 2000].includes(ck.risk) ? '' : ck.risk || ''}"></div></div>
