@@ -12,7 +12,6 @@
     stopimmer: { text: 'Jeder Trade hat einen Stop.', chance: () => true, broken: t => TB.stopWay(t) === 'none' },
     anzahl: { text: 'Nach dem letzten erlaubten Trade ist der Handelstag beendet.', chance: () => true, broken: (t, c) => has(t, c, 'tooMany') },
     schluss: { text: 'Ist eine Tagesgrenze bei Stops oder Verlust erreicht, handle ich an dem Tag nicht mehr.', chance: () => true, broken: (t, c) => has(t, c, 'afterStop', 'afterLoss') },
-    desk: { text: 'Ich handle nur am Desk.', chance: (t, c) => !!(c.marks[t.id] || {}).place, broken: (t, c) => has(t, c, 'away') },
   };
   const weekOf = ts => TB.monday(TB.dayOf(ts)), of = (trades, w) => trades.filter(t => weekOf(t.entryTs) === w);
 

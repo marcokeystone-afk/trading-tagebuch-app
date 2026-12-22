@@ -77,10 +77,9 @@
     afterStop: 'Weiter trotz Stop-Grenze',
     afterLoss: 'Weiter nach dem Verlustlimit',
     risk: 'Zu viel Risiko',
-    away: 'Unterwegs gehandelt',
     manual: 'Von dir als Regelbruch markiert',
   };
-  /** Liefert je Trade-ID die Liste der Brüche. marks: { id: { place, plan } }. Einstiegsart und Handelszeit sind seit dem 22.12.2026 keine Regeln mehr, sondern Beschreibung. */
+  /** Liefert je Trade-ID die Liste der Brüche. marks: { id: { place, plan } }. Einstiegsart, Handelszeit und der Ort sind seit dem 22.12.2026 keine Regeln mehr, sondern Beschreibung. */
   function findBreaks(trades, rules, marks) {
     const out = {}, byDay = {};
     for (const t of trades) (byDay[dayOf(t.entryTs)] ||= []).push(t);
@@ -93,7 +92,6 @@
         if (closed.filter(x => x.exitReason === 'stop').length >= rules.maxStops) b.push('afterStop');
         if (-list.filter(x => x !== t).flatMap(legs).reduce((s, x) => s + (x.exitTs != null && x.exitTs <= t.entryTs ? x.net || 0 : 0), 0) >= rules.maxLoss) b.push('afterLoss');
         if (t.risk != null && t.risk > rules.maxRisk + 0.5) b.push('risk');
-        if (m.place === 'away') b.push('away');
         if (m.plan === 'broken') b.push('manual');
         out[t.id] = b;
       });
@@ -258,7 +256,7 @@
     if (!(input.risk > 0)) open.push('risk');
     else if (input.risk > rules.maxRisk) no.push('risk');
     else if (!state.stopReason && input.risk > state.budget) no.push('budget');
-    if (input.place === 'away') no.push('away'); else if (input.place == null) open.push('place');
+    if (input.place == null) open.push('place');
     const stale = now - syncedTs > rules.staleMin * MIN;
     const verdict = no.length ? 'no' : open.length ? 'open' : stale || state.unknown ? 'unchecked' : 'ok';
     return { verdict, no, open, hints, todo, stale };
@@ -289,7 +287,7 @@
     return [head.join(';'), ...rows].join('\r\n') + '\r\n';
   }
 
-  const VERSION = '0.17.0'; // Gleich in Directory.Build.props und sw.js, ein Test prüft das
+  const VERSION = '0.17.1'; // Gleich in Directory.Build.props und sw.js, ein Test prüft das
   root.TB = root.TB || {};
   Object.assign(root.TB, { VERSION, market, DUBAI, AMS, MIN, DAY, DEFAULT_RULES, BREAKS, ENTRIES, ASK, early, asks, TIMED, FRESH, steps, stopWay, partial, STOPS, TREND, PLACE, SEEN, SPOT, trendOf, placeOf, seenOf, spotOf, TIMES, HOURS, hours, session, tradable, parts, dayOf, zoned, asiaRange, addDays, weekday, monday, isOpen, rOf, findBreaks, stats, t95, drawdown, roi, confidence, groupBy, periodFrom, dayState, check, csv, sum, mean });
   if (typeof module !== 'undefined') module.exports = root.TB;

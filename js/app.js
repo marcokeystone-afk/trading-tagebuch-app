@@ -376,7 +376,7 @@
   const CHAT = 'tagebuch333.ki.gespraech'; let talk = load(CHAT, []), chat = { state: '', draft: '', error: '', ear: !!(host && window.TB_HOST.ohr), load: 0 }, rec = null;
   function sendAsk(q, loud) {
     q = q.trim(); if (!q || ki.busy || !ki.login) return;
-    const rule = TB.bericht.ruleFor(reportsNow(), TB.bericht.weekOf(data.now)), list = TB.frage.facts(data.trades, data.now, { rules: data.rules, breaks: data.breaks, noteOf, rule: rule && TB.bericht.RULES[rule].text });
+    const rule = TB.bericht.ruleFor(reportsNow(), TB.bericht.weekOf(data.now)), list = TB.frage.facts(data.trades, data.now, { rules: data.rules, breaks: data.breaks, noteOf, marks: data.marks, rule: rule && TB.bericht.RULES[rule].text });
     Object.assign(chat, { state: 'think', draft: '', error: '', q, list, loud }); ki.busy = true; hush();
     const facts = TB.frage.ask(q, talk, list); if (host) { tell({ type: 'kiFrage', art: 'frage', facts }); return; }
     if (loud && natural()) TB.stimme.unlock(); else if (loud && synth) { const u = new SpeechSynthesisUtterance(' '); u.volume = 0; synth.speak(u); } // Das iPhone spricht später nur, wenn schon das Antippen etwas gesprochen hat
@@ -667,7 +667,7 @@
   };
   function row(t) {
     const b = data.breaks[t.id], m = data.marks[t.id] || {};
-    const sub = b.length ? b.filter(x => x !== 'manual' || b.length === 1).slice(0, 2).map(x => `<span class="tag">${TB.BREAKS[x]}</span>`).join('') : `<span class="soft small">${m.place && m.plan ? 'Am Desk, nach Plan' : 'Noch nicht bewertet'}</span>`, pics = picsOf(t.id).length;
+    const sub = b.length ? b.filter(x => x !== 'manual' || b.length === 1).slice(0, 2).map(x => `<span class="tag">${TB.BREAKS[x]}</span>`).join('') : `<span class="soft small">${m.place && m.plan ? `${m.place === 'away' ? 'Unterwegs' : 'Am Desk'}, nach Plan` : 'Noch nicht bewertet'}</span>`, pics = picsOf(t.id).length;
     return `<a href="#trade-${t.id}"><span><b>${name(t)}</b> <span class="soft">${hm(t.entryTs)}, ${lots(t)}${t.legs ? ` (${lotsOf(t)})` : ''}</span><br>${sub}${pics ? `<span class="soft small">${b.length ? ' ' : ', '}${pl(pics, 'Bild', 'Bilder')}</span>` : ''}</span><span class="r"><b class="num">${usds(TB.isOpen(t) ? t.openNet : t.net)}</b><br><span class="soft small num">${TB.isOpen(t) ? 'offen' : t.risk ? rr(TB.rOf(t)) : t.stop != null ? 'Risiko fehlt' : 'Stop fehlt'}</span></span></a>`;
   }
 
@@ -693,8 +693,8 @@
     </div>`;
   }
   function discipline(list) {
-    const a = list.filter(good), b = list.filter(t => !good(t)), away = b.filter(t => data.breaks[t.id].includes('away')).length;
-    return `<section class="card panel"><h2>Was Disziplin bringt</h2><div><div class="n num">${usds(net0(a))}</div><div class="soft">${pl(a.length, 'Trade', 'Trades')} nach deinen Regeln</div></div><div><div class="n num">${usds(net0(b))}</div><div class="soft">${pl(b.length, 'Trade', 'Trades')} gegen deine Regeln, davon ${away} unterwegs</div></div></section>`;
+    const a = list.filter(good), b = list.filter(t => !good(t));
+    return `<section class="card panel"><h2>Was Disziplin bringt</h2><div><div class="n num">${usds(net0(a))}</div><div class="soft">${pl(a.length, 'Trade', 'Trades')} nach deinen Regeln</div></div><div><div class="n num">${usds(net0(b))}</div><div class="soft">${pl(b.length, 'Trade', 'Trades')} gegen deine Regeln</div></div></section>`;
   }
   function calendar() {
     const m = ui.month, days = TB.groupBy(closed(), t => TB.dayOf(t.exitTs)), first = m + '-01', all = Object.keys(days).some(x => TB.weekday(x) > 4); // Wochenende nur zeigen, wenn dort je gehandelt wurde
@@ -925,7 +925,7 @@
       <p class="soft small" style="margin-top:12px">Durchschnitt pro Trade in R nach Spread, höchstens ein Trade pro Tag und Einstiegsart, Ziel doppelt so weit wie der Stop. Nur was bis ${split} Gewinn brachte, wurde danach geprüft: ${r.tests} von ${r.rows.length}. Zone, Fehlausbruch und Rücktest zählen nur in der Handelszeit des Markts, offene Trades enden spätestens um ${hm(TB.zoned(today, TB.lage.RULE.closeHour, 0, TB.AMS))} Uhr in Dubai. Dein Tageslimit und Verzögerungen bei der Ausführung sind nicht eingerechnet. Gerechnet am ${short(TB.dayOf(r.at))}</p>${state}`);
   }
   const NEXT = {
-    afterStop: 'Ist meine Grenze an Stop-Losses erreicht, schließe ich die Handelsplattform bis zum nächsten Tag.', away: 'Ich handle nur am Desk. Unterwegs öffne ich die Handelsplattform nicht.',
+    afterStop: 'Ist meine Grenze an Stop-Losses erreicht, schließe ich die Handelsplattform bis zum nächsten Tag.',
     tooMany: 'Nach dem letzten erlaubten Trade ist der Handelstag beendet.', afterLoss: 'Ist das Verlustlimit erreicht, ist der Tag vorbei.', risk: 'Ich lege das Risiko vor dem Einstieg fest und bleibe unter meinem Limit.', manual: 'Vor jedem Trade mache ich den Check und halte mich an das Ergebnis.',
   };
   function week(parts) {
@@ -1007,7 +1007,7 @@
     range: () => `Die Asia-Range läuft noch bis ${hm(TB.asiaRange(today).end)} Uhr.`, breakout: () => 'Der Ausbruch ist noch nicht da.', stop: () => 'Der Stop steht noch nicht.', session: () => `Außerhalb der Handelszeit, ${sessionLine(data.now, ck.idx)[1]}.`,
     sweep: () => 'Es gab keinen Fehlausbruch.', retest: () => 'Das Level hat noch nicht gehalten.', shoulder: () => 'Die rechte Schulter steht noch nicht.', neck: () => 'Die Nackenlinie ist noch nicht gebrochen.',
     trend: () => 'Der Trend passt nicht zu deiner Richtung.', zone: () => 'Der Kurs ist nicht in einer Zone.', confirm: () => 'Die Bestätigung fehlt noch.', risk: () => `Mehr als ${usd(data.rules.maxRisk)} Risiko.`,
-    budget: () => `Heute sind nur noch ${usd(data.state.budget)} Risiko frei.`, away: () => 'Du bist nicht am Desk.', 'limit-stop': () => `Du hattest heute schon ${pl(data.state.stops, 'Stop-Loss', 'Stop-Losses')}.`, 'limit-loss': () => 'Dein Verlustlimit ist erreicht.', 'limit-count': () => `Du hattest heute schon ${data.state.count} Trades.`,
+    budget: () => `Heute sind nur noch ${usd(data.state.budget)} Risiko frei.`, 'limit-stop': () => `Du hattest heute schon ${pl(data.state.stops, 'Stop-Loss', 'Stop-Losses')}.`, 'limit-loss': () => 'Dein Verlustlimit ist erreicht.', 'limit-count': () => `Du hattest heute schon ${data.state.count} Trades.`,
   };
   function sheet() {
     const el = $('#sheet'), top = el.scrollTop, st = data.state, rg = TB.asiaRange(today), res = TB.check(ck, { now: data.now, day: today, rules: data.rules, state: st, syncedTs: data.synced });
@@ -1040,7 +1040,7 @@
       ${timed ? q(stat('session'), 'Handelszeit', shut(m) ? 'Dieser Markt ist gerade zu' : sessionLine(data.now, ck.idx).join(', ')) : kind !== 'break' ? '' : q(stat('range'), 'Range abgeschlossen', `${hm(rg.start)} bis ${hm(rg.end)} Uhr in Dubai`)}
       ${q(lim, 'Tageslimit frei', st.stopReason ? LIMIT[st.stopReason] : `${st.count} von ${data.rules.maxTrades} Trades, noch ${usd(st.budget)} riskierbar`)}
       ${kind === 'pattern' ? Q.form() : ''}${TB.asks(kind, ck.form).map(k => Q[k]()).join('')}
-      ${q(res.no.includes('away') ? 'no' : stat('place'), 'Wo bist du?', 'Nur am Desk handeln', two('place', ['desk', 'Desk'], ['away', 'Unterwegs']))}
+      ${q(stat('place'), 'Wo bist du?', 'Wird nur vermerkt', two('place', ['desk', 'Desk'], ['away', 'Unterwegs']))}
       <div class="q" style="border:0">${mark(rk)}<div class="t" style="grid-column:2/4">Wie viel riskierst du?</div><div class="wide">${[500, 1000, 1500, 2000].map(v => pick('risk', v, nf(v, 0))).join('')}<input type="number" inputmode="numeric" min="1" id="ckrisk" aria-label="Eigener Betrag in Dollar" placeholder="Betrag" value="${[500, 1000, 1500, 2000].includes(ck.risk) ? '' : ck.risk || ''}"></div></div>
       <div class="foot ${V[0]}"><div role="status"><div class="v">${V[1]}</div><div class="w">${why}</div>${seenToo}</div><div class="pair"><button class="btn ${res.verdict === 'ok' ? 'second' : ''}" data-act="done" data-v="skipped">Ausgelassen</button><button class="btn ${res.verdict === 'ok' ? '' : 'second'}" data-act="done" data-v="opened" ${ck.risk > 0 ? '' : 'disabled'}>${res.verdict === 'ok' ? 'Trade eröffnet' : 'Trotzdem eröffnet'}</button></div></div></div>`;
     el.hidden = false; el.scrollTop = top; $('#app').inert = true; ck.verdict = res.verdict; ck.why = res.no; ck.hints = res.hints;
