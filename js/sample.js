@@ -47,7 +47,7 @@
   function build() {
     const trades = [], marks = {}, skipped = [];
     let id = 1;
-    const add = (t, place, plan) => { t.id = 't' + id++; trades.push(t); if (place) marks[t.id] = { place, plan, ...(plan === 'plan' ? { setup: 'break' } : {}) }; return t; };
+    const add = (t, place, plan) => { t.id = 't' + id++; trades.push(t); if (place) marks[t.id] = { place, plan, setup: plan === 'plan' || t.entryTs < TB.asiaRange(TB.dayOf(t.entryTs)).end ? 'break' : 'none' }; return t; };
     for (let day = FIRST; day < TODAY; day = TB.addDays(day, 1)) {
       if (TB.weekday(day) > 4) continue;
       const r = rng('d' + day), x = r(), idx = r() < 0.55 ? 'DE40' : r() < 0.55 ? 'GOLD' : 'BTCUSD';

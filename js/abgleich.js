@@ -4,12 +4,13 @@
   const FORMAT = 'tagebuch333.sealed', enc = new TextEncoder();
 
   // ── Eingaben als einzelne Einträge mit Zeitpunkt: { Pfad: [Zeit, Wert] }, Wert null bedeutet gelöscht ──
-  const PATH = /^(mark\/[\w-]{1,60}\/(place|plan|setup)|note\/[\w-]{1,60}\/(text|tags)|check\/[\w-]{1,60}|rule\/(maxTrades|maxLoss|maxStops|maxRisk|reentryMin|staleMin))$/;
+  const PATH = /^(mark\/[\w-]{1,60}\/(place|plan|setup|form)|note\/[\w-]{1,60}\/(text|tags)|check\/[\w-]{1,60}|bild\/[0-9a-f]{16}|rule\/(maxTrades|maxLoss|maxStops|maxRisk|reentryMin|staleMin))$/;
   function flatten(user) {
     const out = {};
     for (const id in user.marks) for (const k in user.marks[id]) out[`mark/${id}/${k}`] = user.marks[id][k];
     for (const id in user.notes) for (const k in user.notes[id]) out[`note/${id}/${k}`] = user.notes[id][k];
     for (const c of user.checks) out['check/' + c.id] = c;
+    for (const id in user.pics) out['bild/' + id] = user.pics[id];
     for (const k in user.rules) out['rule/' + k] = user.rules[k];
     return out;
   }
@@ -36,13 +37,14 @@
   }
   /** Baut aus den Einträgen wieder die Eingaben. Was nicht passt, wird ausgelassen. */
   function expand(entries, scene) {
-    const user = { marks: {}, notes: {}, checks: [], rules: {}, scene };
+    const user = { marks: {}, notes: {}, checks: [], rules: {}, pics: {}, scene };
     for (const p of Object.keys(entries)) {
       const v = entries[p][1], [kind, id, k] = p.split('/');
       if (v === null || !PATH.test(p) || id === '__proto__') continue;
       if (kind === 'mark' && typeof v === 'string') (user.marks[id] ||= {})[k] = v;
       if (kind === 'note' && (k === 'text' ? typeof v === 'string' : Array.isArray(v))) (user.notes[id] ||= { text: '', tags: [] })[k] = k === 'text' ? v : v.map(String);
       if (kind === 'check' && typeof v === 'object' && v.id === id) user.checks.push(v);
+      if (kind === 'bild' && typeof v === 'object' && /^[\w-]{1,60}$/.test(v.trade) && Number.isFinite(v.ts)) user.pics[id] = { trade: v.trade, ts: v.ts };
       if (kind === 'rule' && Number.isInteger(v) && v >= 1) user.rules[id] = v;
     }
     user.checks.sort((a, b) => a.ts - b.ts || (a.id < b.id ? -1 : 1));
@@ -132,17 +134,24 @@
     return r;
   }
   const item = name => '/root:/' + [FOLDER, get(PAIR).id, name].map(encodeURIComponent).join('/');
+  /** Liest eine Datei aus dem gekoppelten Ordner, oder null, wenn es sie nicht gibt. */
+  async function fetchFile(name) {
+    const meta = await graph('GET', item(name)); if (!meta) return null;
+    const link = (await meta.json())['@microsoft.graph.downloadUrl'], file = link ? await load(link, { cache: 'no-store' }) : await graph('GET', item(name) + ':/content');
+    if (!file || !file.ok) throw new Error('Die Datei vom PC ließ sich nicht laden.');
+    return file.text();
+  }
+  const putPic = async (id, data) => { await graph('PUT', item(`bild-${id}.json`) + ':/content', await seal(data, unurl64(get(PAIR).key), 'bild:' + id)); };
+  const getPic = async id => { const f = await fetchFile(`bild-${id}.json`); return f && open(f, unurl64(get(PAIR).key), 'bild:' + id); };
   /** Legt den eigenen Stand ab und liefert den des PCs, oder null, wenn der PC noch nichts abgelegt hat. */
   async function exchange(mine) {
-    const p = get(PAIR), raw = unurl64(p.key), meta = await graph('GET', item('pc.json'));
-    if (!meta) throw Object.assign(new Error('Vom PC liegt noch nichts in OneDrive. Ist es dasselbe Microsoft-Konto, und ist das Tagebuch auf dem PC geöffnet?'), { code: 'empty' });
-    const link = (await meta.json())['@microsoft.graph.downloadUrl'], file = link ? await load(link, { cache: 'no-store' }) : await graph('GET', item('pc.json') + ':/content');
-    if (!file || !file.ok) throw new Error('Der Stand vom PC ließ sich nicht laden.');
-    const theirs = JSON.parse(await open(await file.text(), raw, 'pc'));
+    const p = get(PAIR), raw = unurl64(p.key), file = await fetchFile('pc.json');
+    if (file === null) throw Object.assign(new Error('Vom PC liegt noch nichts in OneDrive. Ist es dasselbe Microsoft-Konto, und ist das Tagebuch auf dem PC geöffnet?'), { code: 'empty' });
+    const theirs = JSON.parse(await open(file, raw, 'pc'));
     await graph('PUT', item('phone.json') + ':/content', await seal(mine(theirs), raw, 'phone'));
     return theirs;
   }
-  const phone = { pairing: () => get(PAIR), signedIn: () => !!get(AUTH), signIn, returned, exchange, renew, pair: p => { set(PAIR, p); set(AUTH, null); }, unpair: () => { set(PAIR, null); set(AUTH, null); set(KONTO, null); }, code: () => url64(enc.encode(JSON.stringify({ v: 1, ...get(PAIR) }))) };
+  const phone = { pairing: () => get(PAIR), signedIn: () => !!get(AUTH), signIn, returned, exchange, putPic, getPic, renew, pair: p => { set(PAIR, p); set(AUTH, null); }, unpair: () => { set(PAIR, null); set(AUTH, null); set(KONTO, null); }, code: () => url64(enc.encode(JSON.stringify({ v: 1, ...get(PAIR) }))) };
 
   root.TB = root.TB || {};
   root.TB.sync = { track, merge, expand, flatten, seal, open, parsePairing, unurl64, phone };

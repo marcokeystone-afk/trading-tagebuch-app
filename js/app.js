@@ -10,7 +10,7 @@
   const host = window.TB_HOST && window.chrome && window.chrome.webview, tell = m => host && host.postMessage(m);
   const load = (k, d) => { if (host) return window.TB_HOST.state[k] ?? d; try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
   const store = (k, v) => { if (host) { tell({ type: 'save', key: k, value: v }); return; } try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* Speicher gesperrt: gilt dann nur bis zum Schließen */ } };
-  const blank = () => ({ marks: {}, notes: {}, checks: [], rules: {}, scene: 'normal' });
+  const blank = () => ({ marks: {}, notes: {}, checks: [], rules: {}, pics: {}, scene: 'normal' });
   let user = Object.assign(blank(), load(KEY, {})), look = load(LOOK, 'auto');
   const Y = TB.sync, hosted = !host && /(^localhost$|github\.io$)/.test(location.hostname);
   let entries = Y.track(load(ENTRIES, {}), user, Date.now()), link = { busy: false, error: '', last: null, qr: '', done: '', ...(host ? window.TB_HOST.sync : {}) };
@@ -49,7 +49,7 @@
     const now = Date.now(), day = TB.dayOf(now), rules = { ...TB.DEFAULT_RULES, ...user.rules }, trades = [...K.trades].sort((a, b) => a.entryTs - b.entryTs);
     if (day !== today) { today = day; resetPeriods(); }
     const all = user.checks.filter(c => c.scene === 'real'), opened = all.filter(c => c.result === 'opened'), hit = TB.konto.match(opened, trades), marks = {};
-    for (const c of opened) if (hit[c.id]) marks[hit[c.id].id] = { place: c.place, setup: c.setup };                       // Was beim Check gesagt wurde, muss nicht noch einmal eingegeben werden
+    for (const c of opened) if (hit[c.id]) marks[hit[c.id].id] = { place: c.place, setup: c.setup, form: c.form };                       // Was beim Check gesagt wurde, muss nicht noch einmal eingegeben werden
     for (const id in user.marks) marks[id] = { ...marks[id], ...user.marks[id] };
     const checks = all.filter(c => TB.dayOf(c.ts) === today), waiting = opened.filter(c => !hit[c.id] && TB.dayOf(c.ts) === today);
     data = { trades, marks, rules, now, synced: K.synced, breaks: TB.findBreaks(trades, rules, marks), checks, opened: waiting, state: TB.dayState(trades, today, rules, waiting) };
@@ -66,7 +66,7 @@
   function lage(idx, ts, salt) {
     if (K) {
       const from = K.lageFrom(ts), l = K.candles(idx, from, ts, false) || candles(idx, from, ts + TB.DAY, false), b = l && l.filter(x => x.ts + TB.konto.STEP <= ts), key = b && b.length && [idx, b.length, b[b.length - 1].ts].join();
-      return !key ? null : (lageCache[key] ||= TB.lage.read(b));
+      return !key ? K.savedLage(idx, ts) : (lageCache[key] ||= TB.lage.read(b));
     }
     const day = TB.dayOf(ts), key = [idx, ts, salt].join();
     if (lageCache[key]) return lageCache[key];
@@ -75,6 +75,8 @@
     if (TB.weekday(day) < 5) bars.push(...S.bars(day, idx, salt).filter(b => b.ts + S.STEP <= ts));
     return (lageCache[key] = TB.lage.read(bars));
   }
+  /** Nur was der Kurschart eines Trades von der Marktlage zeigt, klein genug für den Abgleich. */
+  const slimLage = t => { const m = K.candles(t.idx, K.lageFrom(t.entryTs), t.entryTs, false) && lage(t.idx, t.entryTs); return m && m.last ? { last: { c: m.last.c }, prev: m.prev, h1: { zones: ['long', 'short'].map(d => TB.lage.nearest(m, d)).filter(Boolean) } } : null; };
   const lageNow = idx => { const ts = Math.min(data.now, data.synced); return lage(idx, ts, !K && TB.dayOf(ts) === today ? data.salts[idx] : ''); };
   const closed = () => data.trades.filter(t => !TB.isOpen(t)), byId = id => data.trades.find(t => t.id === id), good = t => !data.breaks[t.id].length;
   const since = p => TB.periodFrom(p, data.now), inPeriod = p => { const s = since(p); return closed().filter(t => t.exitTs > s); };
@@ -83,7 +85,7 @@
   const spreadOf = idx => (K ? K.spread[idx] : S.IDX[idx].spread);
 
   // ── Abgleich zwischen PC und iPhone ──
-  const ready = () => (host ? link.account && link.paired : hosted && Y.phone.pairing() && Y.phone.signedIn()), mine = () => JSON.stringify({ v: 1, sent: Date.now(), entries, app: TB.VERSION, ...(host ? { login: !!acct.login || !!K } : {}), ...(host && K ? { konto: K.pack(Date.now()) } : {}) });
+  const ready = () => (host ? link.account && link.paired : hosted && Y.phone.pairing() && Y.phone.signedIn()), mine = () => JSON.stringify({ v: 1, sent: Date.now(), entries, app: TB.VERSION, ...(host ? { login: !!acct.login || !!K } : {}), ...(host && K ? { konto: K.pack(Date.now(), slimLage) } : {}) });
   function take(theirs) {
     const all = Y.merge(entries, theirs.entries), changed = JSON.stringify(Y.flatten(Y.expand(all, ''))) !== JSON.stringify(Y.flatten(Y.expand(entries, '')));
     entries = all; store(ENTRIES, entries);
@@ -103,19 +105,55 @@
     if (link.busy) { again2 = true; return; }
     link.busy = true;
     if (host) return tell({ type: 'sync', text: mine() });
-    try { await Y.phone.exchange(t => { take(t); return mine(); }); link.error = ''; } catch (e) { link.error = navigator.onLine === false || e instanceof TypeError ? 'Gerade kein Internet. Der Abgleich läuft weiter, sobald es wieder da ist.' : e.message; }
+    try { await sendPics(); await Y.phone.exchange(t => { take(t); return mine(); }); link.error = ''; } catch (e) { link.error = navigator.onLine === false || e instanceof TypeError ? 'Gerade kein Internet. Der Abgleich läuft weiter, sobald es wieder da ist.' : e.message; }
     finished();
   }
+  // ── Bilder zu Trades ──
+  const PEND = 'tagebuch333.bilder', shown = new Map(), pend = f => { try { localStorage.setItem(PEND, JSON.stringify(f(JSON.parse(localStorage.getItem(PEND)) || []))); } catch { /* Speicher gesperrt */ } };
+  const waiting = () => { try { return JSON.parse(localStorage.getItem(PEND)) || []; } catch { return []; } };
+  let picError = ''; const cleared = new Set();
+  const gonePics = () => Object.keys(entries).filter(p => p.startsWith('bild/') && entries[p][1] === null).map(p => p.slice(5));
+  /** Legt neue Bilder vom iPhone ab, bevor der Stand hinausgeht. Klappt eins nicht, kommt es beim nächsten Mal dran. */
+  async function sendPics() {
+    const gone = gonePics();
+    for (const id of gone) if (!cleared.has(id)) { cleared.add(id); shown.delete(id); await TB.bilder.box.del(id).catch(() => {}); }
+    for (const id of waiting()) try { const d = gone.includes(id) ? null : await TB.bilder.box.get(id); if (d) await Y.phone.putPic(id, d); pend(l => l.filter(x => x !== id)); } catch { return; }
+  }
+  /** Hängt Bilder an einen Trade. */
+  async function addPics(files, trade) {
+    picError = '';
+    for (const f of files) try {
+      const d = await TB.bilder.prepare(f), id = TB.bilder.newId();
+      if (host) tell({ type: 'picsave', id, data: d }); else { await TB.bilder.box.put(id, d); if (hosted) pend(l => [...l, id]); }
+      shown.set(id, d); user.pics[id] = { trade, ts: Date.now() }; save();
+    } catch (e) { picError = e.message; }
+    redraw();
+  }
+  const asked2 = new Set();
+  /** Holt ein Bild von diesem Gerät, am iPhone sonst aus OneDrive. */
+  async function wantPic(id) {
+    if (asked2.has(id)) return; asked2.add(id);
+    if (host) return tell({ type: 'pic', id });
+    let d = await TB.bilder.box.get(id).catch(() => null);
+    if (!d && ready()) { d = await Y.phone.getPic(id).catch(() => null); if (d) await TB.bilder.box.put(id, d).catch(() => {}); }
+    if (d) gotPic(id, d); else setTimeout(() => asked2.delete(id), 20000);
+  }
+  function gotPic(id, d) { shown.set(id, d); const b = $(`.shots [data-v="${id}"]`); if (b) b.innerHTML = picImg(id); }
+  const picImg = id => shown.has(id) ? `<img src="data:image/jpeg;base64,${shown.get(id)}" alt="">` : '<span class="soft small">wird geladen</span>';
+  const picsOf = trade => Object.entries(user.pics).filter(([, p]) => p.trade === trade).sort((a, b) => a[1].ts - b[1].ts);
+  const vPics = id => `<section class="card shotcard"><h2>Bilder</h2><div class="shots">${picsOf(id).map(([k, p]) => `<button type="button" data-act="pic" data-v="${k}" aria-label="Bild vom ${when(p.ts)} öffnen">${picImg(k)}</button>`).join('')}<label class="btn second">Bild anhängen<input type="file" id="picfile" data-id="${id}" accept="image/*" multiple></label></div>${picError ? `<p class="note">${esc(picError)}</p>` : host ? '<p class="soft small">Einen kopierten Screenshot fügst du mit Strg+V ein.</p>' : ''}</section>`;
   function finished() { link.busy = false; redraw(); if (again2) { again2 = false; soon(); } }
   if (host) host.addEventListener('message', e => {
     const m = e.data;
     if (m.konto) acct = { ...acct, ...m.konto };
     if (m.step === 'kerzen') { K && K.addBars(JSON.parse(m.kerzen)); return redraw(); }
     if (m.step === 'konto') return tookKonto(m);
+    if (m.step === 'bild') { if (m.data) return gotPic(m.id, m.data); if (!m.error) { setTimeout(() => asked2.delete(m.id), 5000); return; } shown.delete(m.id); delete user.pics[m.id]; save(); picError = m.error; return redraw(); }
+    if (m.step === 'bilder') { if (m.error) link.error = m.error; if (m.result) { asked2.clear(); redraw(); } return; }
     if (m.step === 'zugang') { acct.wait = false; acct.formError = m.error || ''; return draw(); }
     Object.assign(link, m.sync); link.error = m.error || '';
     if (m.step === 'koppeln' && m.result) link.qr = m.result;
-    if (m.step === 'abgleich' && !m.error) { const wasLast = link.last; if (m.result) take(JSON.parse(m.result)); if (m.result && !wasLast) link.qr = ''; }
+    if (m.step === 'abgleich' && !m.error) { const wasLast = link.last; if (m.result) take(JSON.parse(m.result)); if (m.result && !wasLast) link.qr = ''; tell({ type: 'pics', keep: Object.keys(user.pics), gone: gonePics() }); }
     if (m.step === 'entkoppeln' || m.step === 'trennen') { link.qr = ''; link.last = null; }
     finished();
   });
@@ -195,13 +233,12 @@
   const ic = d => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
   const IC = { heute: ic('<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>'), uebersicht: ic('<path d="M3.5 16.5l5-5.5 4 3.5 7.5-8.5"/><path d="M15.5 6H20v4.5"/>'), trades: ic('<path d="M8 4v3M8 15v4M16 5v4M16 17v3"/><rect x="5.5" y="7" width="5" height="8" rx="1.5"/><rect x="13.5" y="9" width="5" height="8" rx="1.5"/>'), auswertung: ic('<path d="M5 19v-6M12 19V5M19 19v-9"/>'), mehr: ic('<path d="M4 8h9M19 8h1M4 16h1M11 16h9"/><circle cx="16" cy="8" r="2.6"/><circle cx="8" cy="16" r="2.6"/>'), check: ic('<path d="M5 12.5l4.5 4.5L19 7.5"/>'), x: ic('<path d="M6 6l12 12M18 6L6 18"/>') };
   const months = () => ({ month: today.slice(0, 7), week: TB.addDays(TB.monday(today), -7) });
-  const ui = { period: 'd30', filter: 'all', part: 'zahlen', dim: 'hour', ap: 'all', lage: 'DE40', levels: true, ...months(), shown: 40 };
+  const ui = { period: 'd30', filter: 'all', part: 'zahlen', dim: 'setup', ap: 'all', lage: 'DE40', levels: true, ...months(), shown: 40 };
   function resetPeriods() { Object.assign(ui, months(), { day: null }); }
   const route = () => { const h = decodeURIComponent(location.hash.slice(1)) || 'heute'; if (h.startsWith('koppeln=')) return ['mehr']; return h.startsWith('trade-') ? ['trade', h.slice(6)] : [NAV.some(n => n[0] === h) ? h : 'heute']; };
   const stand = () => { const d = TB.dayOf(data.synced); return `Stand ${host && K ? 'vom Konto' : 'vom PC'}: ${d === today ? 'heute' : short(d)}, ${hm(data.synced)} Uhr`; };
 
   // ── Marktlage ──
-  const SETUPS = { break: 'Ausbruch', zone: 'Rücklauf' };
   const WAY = { long: 'aufwärts', short: 'abwärts' }, SESSION = { asia: 'Asien', london: 'London', us: 'New York' };
   const stars = z => `<span aria-label="${pl(z.stars, 'Stern', 'Sterne')}">${'★'.repeat(z.stars)}</span>`, p0 = (v, idx) => nf(v, idx === 'GOLD' ? 1 : 0);
   /** Kommen seit über einer Stunde keine Kurse mehr, ist der Markt zu, etwa Gold am Wochenende. */
@@ -256,7 +293,13 @@
     </div>`;
   }
   const rating = t => { const m = data.marks[t.id] || {}, b = (k, v, l) => `<button type="button" class="pick" data-act="mark" data-id="${t.id}" data-k="${k}" data-v="${v}" aria-pressed="${m[k] === v}">${l}</button>`; return `<div class="pair">${b('place', 'desk', 'Am Desk')}${b('place', 'away', 'Unterwegs')}${b('plan', 'plan', 'Nach Plan')}${b('plan', 'broken', 'Regel gebrochen')}</div>`; };
-  const setupPick = t => `<div class="pair">${Object.entries(SETUPS).map(([k, l]) => `<button type="button" class="pick" data-act="mark" data-id="${t.id}" data-k="setup" data-v="${k}" aria-pressed="${(data.marks[t.id] || {}).setup === k}">${l}</button>`).join('')}</div>`;
+  const FORMS_OF = { long: ['bottom', 'inverse', 'inverseEarly'], short: ['top', 'shoulders', 'shouldersEarly'] };
+  const kinds = (items, attr, cur) => `<div class="kinds">${items.map(([k, l]) => `<button type="button" class="pick" ${attr} data-v="${k}" aria-pressed="${cur === k}">${l}</button>`).join('')}</div>`;
+  const formsOf = dir => FORMS_OF[dir].map(k => [k, TB.lage.FORMS[k].replace('Schulter-Kopf-Schulter', 'SKS')]);
+  const setupPick = t => {
+    const m = data.marks[t.id] || {}, at = k => `data-act="mark" data-id="${t.id}" data-k="${k}"`;
+    return kinds(Object.entries(TB.ENTRIES), at('setup'), m.setup) + (m.setup === 'pattern' ? `<p class="soft small" style="margin-top:12px">Welches Chartmuster?</p>${kinds(formsOf(t.dir), at('form'), m.form)}` : '');
+  };
   function row(t) {
     const b = data.breaks[t.id], m = data.marks[t.id] || {};
     const sub = b.length ? b.filter(x => x !== 'manual' || b.length === 1).slice(0, 2).map(x => `<span class="tag">${TB.BREAKS[x]}</span>`).join('') : `<span class="soft small">${m.place ? 'Am Desk, nach Plan' : 'Noch nicht bewertet'}</span>`;
@@ -316,9 +359,10 @@
     return `<div class="top trade"><div><a class="back" href="#trades">‹ Trades</a><div class="huge name">${name(t)}</div><div class="soft">${phone() ? dfmt(day, { weekday: 'short', day: 'numeric', month: 'short' }) : full(day)}, ${hm(t.entryTs)} ${op ? 'Uhr, noch offen' : `bis ${hm(t.exitTs)} Uhr`}</div></div><div class="huge num">${hero(op ? t.openNet : t.net, true)}</div></div>
     <div class="body"><section class="card"><div class="price" id="price"></div><div class="chips" style="margin-top:12px"><button type="button" class="pick" data-act="levels" aria-pressed="${ui.levels}">Zonen und Vortag</button></div></section>
       <dl class="kpis card">${cell('Ergebnis in R', op ? 'offen' : rr(TB.rOf(t)), t.risk || op ? '' : t.stop != null ? 'Das Risiko ließ sich nicht berechnen' : 'Capital.com nennt keinen Stop')}${cell('Risiko', usd(t.risk))}${cell('Zwischendurch im Plus', op ? 'offen' : usds(t.mfe))}${cell('Zwischendurch im Minus', op ? 'offen' : usd(neg(t.mae)))}${cell('Dauer', op ? 'offen' : dur((t.exitTs - t.entryTs) / TB.MIN))}</dl>
-      <div class="three"><section class="card"><h2>Bewertung</h2>${rating(t)}<p class="soft small" style="margin-top:12px">Welches Muster war es?</p>${setupPick(t)}<div style="margin-top:12px">${b.length ? b.map(x => `<span class="tag">${TB.BREAKS[x]}</span>`).join('') : '<span class="tag ok">Alle Regeln eingehalten</span>'}</div></section>
+      <div class="three"><section class="card"><h2>Bewertung</h2>${rating(t)}<p class="soft small" style="margin-top:12px">Welcher Einstieg war es?</p>${setupPick(t)}<div style="margin-top:12px">${b.length ? b.map(x => `<span class="tag">${TB.BREAKS[x]}</span>`).join('') : '<span class="tag ok">Alle Regeln eingehalten</span>'}</div></section>
       <section class="card"><h2>Kurse</h2><div class="rows"><div><span>Einstieg</span><b class="num">${px(t.entry)}</b></div><div><span>Stop</span><b class="num">${px(t.stop)}</b></div><div><span>Ausstieg</span><b class="num">${op ? 'offen' : px(t.exit)}</b></div><div><span>Spread, geschätzt</span><b class="num">${usd(neg(t.spreadCost))}</b></div></div></section>
       <section class="card"><h2>Notiz</h2><div class="chips" style="margin:12px 0">${TAGS.map(x => `<button type="button" class="pick" data-act="tag" data-id="${id}" data-v="${x}" aria-pressed="${n.tags.includes(x)}">${x}</button>`).join('')}</div><textarea id="note" data-id="${id}" aria-label="Notiz" placeholder="Was hast du gesehen, was hast du gefühlt?">${esc(n.text)}</textarea></section></div>
+      ${K ? vPics(id) : ''}
     </div>`;
   }
 
@@ -371,26 +415,34 @@
       </div></div>`;
   }
   const DIMS = {
+    setup: ['Einstieg', t => { const m = data.marks[t.id] || {}; return m.setup !== 'pattern' ? m.setup || 'x' : !m.form ? 'pattern' : TB.early(m.form) ? 'pattern-early' : 'pattern-neck'; }, k => ({ 'pattern-early': 'Schulter-Kopf-Schulter, früh', 'pattern-neck': 'Chartmuster nach Nackenlinie' }[k]) || TB.ENTRIES[k] || 'Nicht zugeordnet'],
     hour: ['Uhrzeit', t => TB.parts(t.entryTs, TB.DUBAI).h, k => `${k}–${+k + 1} Uhr`],
     weekday: ['Wochentag', t => TB.weekday(TB.dayOf(t.entryTs)), k => ['Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag', 'Sonntag'][k]],
     idx: ['Markt', t => t.idx, k => esc(TB.market(k))], dir: ['Richtung', t => t.dir, k => (k === 'long' ? 'Long' : 'Short')],
     place: ['Ort', t => (data.marks[t.id] || {}).place || 'x', k => ({ desk: 'Am Desk', away: 'Unterwegs', x: 'Unbewertet' }[k])],
-    setup: ['Muster', t => (data.marks[t.id] || {}).setup || 'x', k => SETUPS[k] || 'Nicht zugeordnet'],
     rule: ['Regeln', t => (good(t) ? 'a' : 'b'), k => (k === 'a' ? 'Eingehalten' : 'Gebrochen')],
   };
+  /** Ein Trade nach dem anderen, ein Tipp je Trade. */
+  function assign(list) {
+    const open = list.filter(t => !(data.marks[t.id] || {}).setup).sort((a, b) => b.entryTs - a.entryTs), t = open[0], last = ui.assigned && byId(ui.assigned), kind = last && (data.marks[last.id] || {}).setup;
+    const done = kind ? `<p class="soft small" style="margin-top:12px">Zuletzt: ${name(last)}, ${short(TB.dayOf(last.entryTs))}, ${TB.ENTRIES[kind]}. <a href="#trade-${last.id}">Ändern</a></p>${kind === 'pattern' ? kinds(formsOf(last.dir), `data-act="mark" data-id="${last.id}" data-k="form"`, (data.marks[last.id] || {}).form) : ''}` : '';
+    if (!t) return done && `<section class="card"><h2>Alle Trades sind zugeordnet</h2>${done}</section>`;
+    return `<section class="card" id="assign"><h2>Welcher Einstieg war es?</h2><p class="soft small">Noch ${pl(open.length, 'Trade', 'Trades')} ohne Einstiegsart in diesem Zeitraum.</p><div class="bar-top" style="margin-top:8px"><a href="#trade-${t.id}"><b>${name(t)}</b>, ${short(TB.dayOf(t.entryTs))} ${hm(t.entryTs)} Uhr</a><b class="num">${usds(t.net)}</b></div>${kinds(Object.entries(TB.ENTRIES), `data-act="assign" data-id="${t.id}"`, null)}${done}</section>`;
+  }
   function patterns(list, parts, per) {
     const [, key, lab] = DIMS[ui.dim], g = TB.groupBy(list, key), rows = Object.keys(g).sort((a, b) => a - b || (a < b ? -1 : 1)).map(k => ({ l: lab(k), n: g[k].length, v: net0(g[k]), r: TB.mean(g[k].map(TB.rOf).filter(x => x != null)) }));
     const lo = Math.min(0, ...rows.map(r => r.v)), hi = Math.max(0, ...rows.map(r => r.v)), w = hi - lo || 1, zero = -lo / w * 100;
     const enough = rows.filter(r => r.n >= 10).sort((a, b) => b.r - a.r), top = enough[0], low = enough[enough.length - 1];
     return `<div class="top"><div><h1>Wo du Geld verdienst</h1><div class="huge name">${top && top.r > 0 ? esc(top.l) : 'Noch offen'}</div><div class="soft">${top && top.r > 0 ? `${rr(top.r, 2)} pro Trade bei ${top.n} Trades` : 'Keine Gruppe hat genug Trades mit Gewinn'}</div></div>${parts}</div>
     <div class="body"><div class="bar-top">${per}<div class="chips">${Object.entries(DIMS).map(([k, d]) => `<button type="button" class="pick" data-act="dim" data-v="${k}" aria-pressed="${k === ui.dim}">${d[0]}</button>`).join('')}</div></div>
+      ${ui.dim === 'setup' ? assign(list) : ''}
       <section class="card"><div class="bars">${rows.map(r => `<div class="bar"><span>${esc(r.l)}<br><span class="soft small">${pl(r.n, 'Trade', 'Trades')}</span></span><div class="track" style="--zero:${zero}%"><i class="${r.v < 0 ? 'l' : ''}" style="left:${r.v < 0 ? zero + r.v / w * 100 : zero}%;width:${Math.abs(r.v) / w * 100}%"></i></div><span class="r"><b class="num">${usds(r.v)}</b><br><span class="soft small num">${rr(r.r, 2)}</span></span></div>`).join('') || '<p class="note">Keine Trades in diesem Zeitraum.</p>'}</div></section>
       <p class="soft small" style="padding:0 4px">Balken: Summe in Dollar. Darunter: Durchschnitt pro Trade in R. Uhrzeiten gelten für Dubai. ${low && top !== low && low.r < 0 ? `Am schwächsten: ${esc(low.l)} mit ${rr(low.r, 2)}.` : ''} Gruppen unter 10 Trades sagen noch nichts aus.</p></div>`;
   }
   const NEXT = {
     afterStop: 'Nach dem ersten Stop-Loss schließe ich die Handelsplattform bis zum nächsten Tag.', reentry: 'Nach einem Verlust warte ich mindestens 30 Minuten und mache den Check neu.', away: 'Ich handle nur am Desk. Unterwegs öffne ich die Handelsplattform nicht.',
-    offTime: 'Rücklauf-Trades nur, solange London oder New York läuft.',
-    early: 'Vor dem Ende der Asia-Range eröffne ich keinen Trade.', tooMany: 'Nach dem letzten erlaubten Trade ist der Handelstag beendet.', afterLoss: 'Ist das Verlustlimit erreicht, ist der Tag vorbei.', risk: 'Ich lege das Risiko vor dem Einstieg fest und bleibe unter meinem Limit.', manual: 'Vor jedem Trade mache ich den Check und halte mich an das Ergebnis.',
+    offTime: 'Zone, Fehlausbruch und Rücktest handle ich nur, solange London oder New York läuft.', noEntry: 'Passt kein Einstieg zu meinen fünf Arten, lasse ich den Trade aus.',
+    early: 'Einen Range-Ausbruch handle ich erst, wenn die Asia-Range fertig ist.', tooMany: 'Nach dem letzten erlaubten Trade ist der Handelstag beendet.', afterLoss: 'Ist das Verlustlimit erreicht, ist der Tag vorbei.', risk: 'Ich lege das Risiko vor dem Einstieg fest und bleibe unter meinem Limit.', manual: 'Vor jedem Trade mache ich den Check und halte mich an das Ergebnis.',
   };
   function week(parts) {
     const from = ui.week, to = TB.addDays(from, 6), l = closed().filter(t => { const d = TB.dayOf(t.entryTs); return d >= from && d <= to; }), a = l.filter(good), b = l.filter(t => !good(t)), cost = {};
@@ -436,31 +488,43 @@
 
   // ── Check vor dem Trade ──
   let ck = null, opener = null;
-  const unanswered = () => ({ breakout: null, trend: null, zone: null, confirm: null, stop: null });
+  const unanswered = () => ({ breakout: null, trend: null, zone: null, sweep: null, retest: null, neck: null, shoulder: null, confirm: null, stop: null, form: null });
   const WHY = {
-    range: () => `Die Asia-Range läuft noch bis ${hm(TB.asiaRange(today).end)} Uhr.`, breakout: () => 'Der Ausbruch ist noch nicht da.', stop: () => 'Ohne Stop kein Trade.', session: () => `Für einen Rücklauf ist gerade keine Handelszeit: ${sessionLine(data.now)[1]}.`,
+    range: () => `Die Asia-Range läuft noch bis ${hm(TB.asiaRange(today).end)} Uhr.`, breakout: () => 'Der Ausbruch ist noch nicht da.', stop: () => 'Ohne Stop kein Trade.', session: () => `Für diesen Einstieg ist gerade keine Handelszeit: ${sessionLine(data.now)[1]}.`, noEntry: () => 'Das ist keine deiner fünf Einstiegsarten.',
+    sweep: () => 'Es gab keinen Fehlausbruch.', retest: () => 'Das Level hat noch nicht gehalten.', shoulder: () => 'Die rechte Schulter steht noch nicht.', neck: () => 'Die Nackenlinie ist noch nicht gebrochen.',
     trend: () => 'Der Trend passt nicht zu deiner Richtung.', zone: () => 'Der Kurs ist nicht in einer Zone. Dazwischen wird nicht gehandelt.', confirm: () => 'Die Bestätigung fehlt noch.', risk: () => `Mehr als ${usd(data.rules.maxRisk)} Risiko.`,
     budget: () => `Heute sind nur noch ${usd(data.state.budget)} Risiko frei.`, away: () => 'Du bist nicht am Desk.', 'limit-stop': () => 'Du hattest heute schon einen Stop-Loss.', 'limit-loss': () => 'Dein Verlustlimit ist erreicht.', 'limit-count': () => `Du hattest heute schon ${data.state.count} Trades.`,
   };
   function sheet() {
     const el = $('#sheet'), top = el.scrollTop, st = data.state, rg = TB.asiaRange(today), res = TB.check(ck, { now: data.now, day: today, rules: data.rules, state: st, syncedTs: data.synced });
-    const zone = ck.setup === 'zone', m = zone ? lageNow(ck.idx) : null, L = f => (m ? f() : 'keine Kurse vorhanden'), sp = spreadOf(ck.idx), old = res.stale ? 'Alter Stand: ' : '';
+    const kind = ck.setup, early = kind === 'pattern' && TB.early(ck.form), long = ck.dir === 'long', timed = TB.TIMED.includes(kind), m = timed || kind === 'pattern' ? lageNow(ck.idx) : null, L = f => (m ? old + f() : 'keine Kurse vorhanden'), sp = spreadOf(ck.idx), old = res.stale ? 'Alter Stand: ' : '';
     const pick = (k, v, l) => `<button type="button" class="pick" data-act="ck" data-k="${k}" data-v="${v}" aria-pressed="${String(ck[k]) === String(v)}">${l}</button>`;
     const mark = s => `<span class="dot ${s}" role="img" aria-label="${{ ok: 'erfüllt', no: 'nicht erfüllt', open: 'offen', warn: 'ungeprüft' }[s]}">${{ ok: IC.check, no: IC.x, open: '', warn: '?' }[s]}</span>`, stat = k => res.no.includes(k) ? 'no' : res.open.includes(k) ? 'open' : 'ok';
     const lim = st.stopReason ? 'no' : res.stale || st.unknown ? 'warn' : 'ok', rk = res.no.some(x => x === 'risk' || x === 'budget') ? 'no' : stat('risk');
-    const V = { no: ['no', 'Nicht handeln'], open: ['', `Noch ${pl(res.open.length, 'Antwort', 'Antworten')} offen`], unchecked: ['', 'Limit nicht geprüft'], ok: ['ok', 'Passt zu deinen Regeln'] }[res.verdict];
-    const why = res.verdict === 'no' ? res.no.map(k => WHY[k]()).join(' ') : res.verdict === 'unchecked' ? !res.stale ? 'Bei einem heutigen Trade fehlt der Stop oder das Ergebnis. Prüfe dein Limit selbst, bevor du handelst.' : `Der letzte Stand vom PC ist von ${TB.dayOf(data.synced) === today ? 'heute' : K ? short(TB.dayOf(data.synced)) : 'gestern'}, ${hm(data.synced)} Uhr. Zähl deine heutigen Trades selbst nach, bevor du handelst.` : res.verdict === 'ok' ? `Trade ${st.count + 1} von ${data.rules.maxTrades}, Risiko ${usd(ck.risk)}.` : 'Beantworte erst alle Punkte.';
+    const V = { no: ['no', 'Nicht handeln'], open: ['', !kind ? 'Welcher Einstieg ist es?' : `Noch ${pl(res.open.length, 'Antwort', 'Antworten')} offen`], unchecked: ['', 'Limit nicht geprüft'], ok: ['ok', 'Passt zu deinen Regeln'] }[res.verdict];
+    const why = res.verdict === 'no' ? res.no.map(k => WHY[k]()).join(' ') : res.verdict === 'unchecked' ? !res.stale ? 'Bei einem heutigen Trade fehlt der Stop oder das Ergebnis. Prüfe dein Limit selbst, bevor du handelst.' : `Der letzte Stand vom PC ist von ${TB.dayOf(data.synced) === today ? 'heute' : K ? short(TB.dayOf(data.synced)) : 'gestern'}, ${hm(data.synced)} Uhr. Zähl deine heutigen Trades selbst nach, bevor du handelst.` : res.verdict === 'ok' ? `Trade ${st.count + 1} von ${data.rules.maxTrades}, Risiko ${usd(ck.risk)}.` : kind ? 'Beantworte erst alle Punkte.' : 'Wähle oben deine Einstiegsart.';
     const q = (st, t, sub, right) => `<div class="q">${mark(st)}<div class="t">${t}<span class="soft">${sub}</span></div>${right || ''}</div>`, two = (k, a, b) => `<div class="yes">${pick(k, a[0], a[1])}${pick(k, b[0], b[1])}</div>`, yn = k => two(k, [true, 'Ja'], [false, 'Nein']);
+    const when = ts => `${TB.dayOf(ts) === today ? 'heute' : short(TB.dayOf(ts))} ${hm(ts)} Uhr`, ask = (k, t, sub) => q(stat(k), t, sub, yn(k));
+    const seen = (e, none) => L(() => (e() && e().dir === ck.dir ? `Zuletzt ${e().name || TB.lage.FORMS[e().form]} bei ${p0(e().v ?? e().line, ck.idx)}, ${when(e().ts)}` : none));
+    const far = sp ? `Mindestens ${p0(sp / TB.lage.RULE.maxCost, ck.idx)} Punkte weg, Ziel doppelt so weit` : 'Ziel doppelt so weit';
+    const Q = {
+      breakout: () => ask('breakout', 'Ausbruch da?', `5-Minuten-Kerze schließt ${long ? 'über dem Hoch' : 'unter dem Tief'} der Range`),
+      trend: () => ask('trend', `Trend ${WAY[ck.dir]}?`, L(() => trendLine(m).join(', '))),
+      zone: () => ask('zone', 'Kurs in einer Zone?', L(() => zoneText(TB.lage.nearest(m, ck.dir), ck.idx))),
+      sweep: () => ask('sweep', `${long ? 'Tief' : 'Hoch'} kurz durchstochen?`, seen(() => m.sweep, 'Asia, London oder Vortag. Schlusskurs wieder davor')),
+      retest: () => ask('retest', 'Level gebrochen und gehalten?', seen(() => m.retest, 'Durchbruch mit Schlusskurs, dann zurück ans Level')),
+      form: () => `<div class="q"><span></span><div class="t" style="grid-column:2/4">Welches Muster?${kinds(formsOf(ck.dir), 'data-act="ck" data-k="form"', ck.form)}</div></div>`,
+      neck: () => ask('neck', 'Nackenlinie gebrochen?', seen(() => m.pattern, `5-Minuten-Kerze schließt ${long ? 'darüber' : 'darunter'}`)),
+      shoulder: () => ask('shoulder', 'Rechte Schulter steht?', seen(() => m.early, `Sie liegt ${long ? 'höher' : 'tiefer'} als der Kopf`)),
+      confirm: () => ask('confirm', early ? `Dreht ${WAY[ck.dir]}?` : kind === 'retest' ? `Dreht wieder ${WAY[ck.dir]}?` : 'Wende bestätigt?', early ? `5-Minuten-Kerze schließt ${long ? 'über' : 'unter'} allen Kursen seit der Schulter` : kind === 'retest' ? `5-Minuten-Kerze schließt ${long ? 'über dem letzten Hoch' : 'unter dem letzten Tief'}` : `Schlusskurs auf 5 Minuten. ${L(() => (m.turn ? `Letzte Wende ${WAY[m.turn.dir]}, ${when(m.turn.ts)}` : 'Noch keine Wende'))}`),
+      stop: () => ask('stop', { zone: 'Stop hinter der Zone?', sweep: 'Stop hinter der Spitze?', retest: 'Stop hinter dem Level?', pattern: `Stop ${long ? 'unter dem letzten Tief' : 'über dem letzten Hoch'}?` }[kind] || 'Stop festgelegt?', kind === 'break' ? 'Vor dem Einstieg' : far),
+    };
     el.innerHTML = `<div class="in" role="dialog" aria-modal="true" aria-labelledby="ckh"><div class="head"><h1 id="ckh">Check vor dem Trade</h1><button class="x" data-act="close" aria-label="Schließen">${IC.x}</button></div>
       <div class="sel">${seg('ckidx', IDXS.map(i => [i, TB.market(i)]), ck.idx, true)}${seg('ckdir', [['long', 'Long'], ['short', 'Short']], ck.dir, true)}</div>
-      ${seg('cksetup', Object.entries(SETUPS), ck.setup, true)}
-      ${zone ? q(res.no.includes('range') || res.no.includes('session') ? 'no' : 'ok', 'Handelszeit', shut(m) ? 'Dieser Markt ist gerade zu' : sessionLine(data.now).join(', ')) : q(stat('range'), 'Range abgeschlossen', `${hm(rg.start)} bis ${hm(rg.end)} Uhr in Dubai`)}
+      ${kinds(Object.entries(TB.ENTRIES), 'data-act="cksetup"', kind)}
+      ${timed ? q(stat('session'), 'Handelszeit', shut(m) ? 'Dieser Markt ist gerade zu' : sessionLine(data.now).join(', ')) : kind !== 'break' ? '' : q(stat('range'), 'Range abgeschlossen', `${hm(rg.start)} bis ${hm(rg.end)} Uhr in Dubai`)}
       ${q(lim, 'Tageslimit frei', st.stopReason ? LIMIT[st.stopReason] : `${st.count} von ${data.rules.maxTrades} Trades, noch ${usd(st.budget)} riskierbar`)}
-      ${zone ? `${q(stat('trend'), `Trend ${WAY[ck.dir]}?`, L(() => `${old}${trendLine(m).join(', ')}`), yn('trend'))}
-      ${q(stat('zone'), 'Rücklauf in eine Zone?', L(() => `${old}${zoneText(TB.lage.nearest(m, ck.dir), ck.idx)}. Auch der Rand der Asia-Range zählt.`), yn('zone'))}
-      ${q(stat('confirm'), 'Wende bestätigt?', L(() => `Schlusskurs auf 5 Minuten. ${old}${m.turn ? `Letzte Wende ${WAY[m.turn.dir]}, ${TB.dayOf(m.turn.ts) === today ? 'heute' : short(TB.dayOf(m.turn.ts))} ${hm(m.turn.ts)} Uhr` : 'Noch keine Wende'}`), yn('confirm'))}
-      ${q(stat('stop'), 'Stop hinter der Zone?', sp ? `Mindestens ${p0(sp / TB.lage.RULE.maxCost, ck.idx)} Punkte weg, Ziel doppelt so weit` : 'Ziel doppelt so weit', yn('stop'))}` : `${q(stat('breakout'), 'Ausbruch da?', `Kurs ${ck.dir === 'long' ? 'über dem Hoch' : 'unter dem Tief'} der Range`, yn('breakout'))}
-      ${q(stat('stop'), 'Stop festgelegt?', 'Vor dem Einstieg', yn('stop'))}`}
+      ${kind === 'pattern' ? Q.form() : ''}${TB.asks(kind, ck.form).map(k => Q[k]()).join('')}
       ${q(res.no.includes('away') ? 'no' : stat('place'), 'Wo bist du?', 'Nur am Desk handeln', two('place', ['desk', 'Desk'], ['away', 'Unterwegs']))}
       <div class="q" style="border:0">${mark(rk)}<div class="t" style="grid-column:2/4">Wie viel riskierst du?</div><div class="wide">${[500, 1000, 1500, 2000].map(v => pick('risk', v, nf(v, 0))).join('')}<input type="number" inputmode="numeric" min="1" id="ckrisk" aria-label="Eigener Betrag in Dollar" placeholder="Betrag" value="${[500, 1000, 1500, 2000].includes(ck.risk) ? '' : ck.risk || ''}"></div></div>
       <div class="foot ${V[0]}"><div role="status"><div class="v">${V[1]}</div><div class="w">${why}</div></div><div class="pair"><button class="btn ${res.verdict === 'ok' ? 'second' : ''}" data-act="done" data-v="skipped">Ausgelassen</button><button class="btn ${res.verdict === 'ok' ? '' : 'second'}" data-act="done" data-v="opened" ${ck.risk > 0 ? '' : 'disabled'}>${res.verdict === 'ok' ? 'Trade eröffnet' : 'Trotzdem eröffnet'}</button></div></div></div>`;
@@ -493,12 +557,13 @@
       C.equity($('#eq'), pts, v => nf(v, 0));
     }
     if ($('#hist')) C.histogram($('#hist'), TB.stats(inPeriod(ui.ap), 1e5).rs);
+    for (const b of document.querySelectorAll('.shots [data-act=pic]')) if (!shown.has(b.dataset.v)) wantPic(b.dataset.v);
     if ($('#price') && K) return priceReal(byId(id));
     if ($('#price')) { const t = byId(id), day = TB.dayOf(t.entryTs), all = S.bars(day, t.idx, t.salt), rg = S.rangeOf(day, all); C.price($('#price'), all.filter(b => b.ts < data.now && b.ts < (t.exitTs || data.now) + 90 * TB.MIN), { ...rg, end: TB.asiaRange(day).end }, t, ui.levels ? lage(t.idx, t.entryTs, t.salt) : null); }
   }
 
   function priceReal(t) {
-    const el = $('#price'), day = TB.dayOf(t.entryTs), asia = TB.asiaRange(day), from = Math.min(asia.start, t.entryTs - 3 * 60 * TB.MIN), to = Math.min(data.now, (t.exitTs || data.now) + 90 * TB.MIN);
+    const el = $('#price'), { asia, from, to } = K.window(t, data.now);
     // Der Bedarf für Trend und Zonen schließt den Tag des Trades mit ein, so genügt eine Anfrage an das Programm.
     const l = K.candles(t.idx, from, to, true) || (host ? candles(t.idx, K.lageFrom(t.entryTs), t.entryTs + 6 * TB.DAY, true) : null), b = l && l.filter(x => x.ts >= from && x.ts < to);
     if (!b || !b.length) { el.classList.add('wait'); el.innerHTML = `<p class="soft">${!host ? 'Kurse zu älteren Trades zeigt das Tagebuch auf dem PC.' : l ? 'Für diesen Trade liegen keine Kurse vor.' : 'Kurse werden geladen …'}</p>`; return; }
@@ -511,7 +576,8 @@
     period: v => { ui.period = v; }, ap: v => { ui.ap = v; }, part: v => { ui.part = v; }, dim: v => { ui.dim = v; }, month: v => { ui.month = v; }, lage: v => { ui.lage = v; }, levels: () => { ui.levels = !ui.levels; }, week: v => { ui.week = v; },
     filter: v => { ui.filter = v; ui.shown = 40; }, more: () => { ui.shown += 60; }, allDays: () => { ui.day = null; },
     calday: v => { ui.day = v; location.hash = 'trades'; }, look: v => { look = v; store(LOOK, v); applyLook(); }, scene: v => { user.scene = v; save(); },
-    mark: (v, d) => { const cur = (data.marks[d.id] || {})[d.k]; (user.marks[d.id] ||= {})[d.k] = cur === v ? null : v; save(); },
+    mark: (v, d) => { const cur = (data.marks[d.id] || {})[d.k]; const m = user.marks[d.id] ||= {}; m[d.k] = cur === v ? null : v; if (d.k === 'setup' && (data.marks[d.id] || {}).form) m.form = null; save(); },
+    assign: (v, d) => { (user.marks[d.id] ||= {}).setup = v; ui.assigned = d.id; save(); },
     tag: (v, d) => { const n = user.notes[d.id] ||= { text: '', tags: [] }; n.tags = n.tags.includes(v) ? n.tags.filter(x => x !== v) : [...n.tags, v]; save(); },
     undo: v => { user.checks = user.checks.filter(c => c.id !== v); save(); },
     csv: () => tell({ type: 'csv', text: TB.csv(data.trades, data.breaks, data.marks, user.notes) }), backups: () => tell({ type: 'backups' }),
@@ -522,12 +588,13 @@
     copypair: () => { navigator.clipboard.writeText(Y.phone.code()).then(() => { link.done = 'Kopiert'; draw(); }, () => { link.error = 'Kopieren ging nicht. Bitte erlaube es in Safari.'; draw(); }); },
     capital: () => { const v = id => $(id).value, login = { apiKey: v('#capkey'), user: v('#capuser'), password: v('#cappass') }; acct.wait = true; acct.formError = ''; tell({ type: 'capital', login }); },
     capitaloff: () => { if (!ui.sureOff) { ui.sureOff = true; return; } ui.sureOff = false; tell({ type: 'capitalOff' }); }, capitalretry: () => { acct.error = ''; tell({ type: 'capitalRetry' }); }, report: () => tell({ type: 'report' }),
-    reset: () => { if (!ui.sure) { ui.sure = true; return; } ui.sure = false; user = blank(); save(); },
+    reset: () => { if (!ui.sure) { ui.sure = true; return; } ui.sure = false; user = { ...blank(), pics: user.pics }; save(); },
   };
   document.addEventListener('click', e => {
     const b = e.target.closest('[data-act]'); if (!b || b.disabled) return;
     const { act, v } = b.dataset;
-    if (act === 'check') { opener = b; ck = { setup: 'break', idx: 'DE40', dir: 'long', ...unanswered(), risk: null, place: null }; const sh = $('#sheet'); sh.classList.add('open'); setTimeout(() => sh.classList.remove('open'), 400); sheet(); sh.scrollTop = 0; $('#sheet [data-act=close]').focus(); return; }
+    if (act === 'pic') { if (shown.has(v)) TB.bilder.view(`data:image/jpeg;base64,${shown.get(v)}`, () => { delete user.pics[v]; shown.delete(v); if (!host) { TB.bilder.box.del(v).catch(() => {}); } else tell({ type: 'picgone', id: v }); save(); draw(); }); return; }
+    if (act === 'check') { opener = b; ck = { setup: null, idx: 'DE40', dir: 'long', ...unanswered(), risk: null, place: null }; const sh = $('#sheet'); sh.classList.add('open'); setTimeout(() => sh.classList.remove('open'), 400); sheet(); sh.scrollTop = 0; $('#sheet [data-act=close]').focus(); return; }
     if (act === 'close') return closeSheet();
     if (act === 'ckidx') { ck.idx = v; Object.assign(ck, unanswered()); return again(b); }
     if (act === 'cksetup') { ck.setup = v; Object.assign(ck, unanswered()); return again(b); }
@@ -543,11 +610,13 @@
   const refocus = b => { const n = $(sel(b)); if (n) n.focus({ preventScroll: true }); }, again = b => { sheet(); refocus(b); };
   document.addEventListener('change', e => {
     const t = e.target;
+    if (t.id === 'picfile') { const l = [...t.files], id = t.dataset.id; t.value = ''; t.blur(); addPics(l, id); return; }
     if (t.id === 'ckrisk' && ck) { ck.risk = +t.value > 0 ? +t.value : null; setTimeout(() => ck && sheet()); }
     if (t.dataset.rule) { const n = Math.floor(+t.value); if (n >= 1) { user.rules[t.dataset.rule] = n; save(); refresh(); } t.value = data.rules[t.dataset.rule]; }
   });
   document.addEventListener('input', e => { if (e.target.id === 'note') { (user.notes[e.target.dataset.id] ||= { text: '', tags: [] }).text = e.target.value; save(); } });
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && ck) closeSheet(); });
+  document.addEventListener('paste', e => { const r = route(), l = [...(e.clipboardData ? e.clipboardData.files : [])].filter(f => f.type.startsWith('image/')); if (K && !ck && r[0] === 'trade' && byId(r[1]) && l.length) { e.preventDefault(); addPics(l, r[1]); } });
   addEventListener('hashchange', () => { if (ck) closeSheet(); if (route()[0] !== 'trades' && route()[0] !== 'trade') ui.day = null; draw(true); });
   let w = innerWidth; addEventListener('resize', () => { if (innerWidth !== w) { w = innerWidth; if (!/TEXTAREA|INPUT/.test(document.activeElement.tagName)) draw(); } });
 

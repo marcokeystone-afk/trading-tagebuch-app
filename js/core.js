@@ -44,6 +44,14 @@
   const weekday = day => (new Date(`${day}T00:00:00Z`).getUTCDay() + 6) % 7; // 0 = Montag
   const monday = day => addDays(day, -weekday(day));
 
+  // ── Einstiegsarten, von Marco am 22.12.2026 bestätigt. Bewusst wenige: Sonst lässt sich im Nachhinein jeder Trade begründen. ──
+  const ENTRIES = { break: 'Range-Ausbruch', zone: 'Zone', sweep: 'Fehlausbruch', retest: 'Rücktest', pattern: 'Chartmuster', none: 'Keine davon' };
+  /** Was der Check je Einstiegsart fragt. */
+  const ASK = { break: ['breakout', 'stop'], zone: ['trend', 'zone', 'confirm', 'stop'], sweep: ['sweep', 'confirm', 'stop'], retest: ['retest', 'confirm', 'stop'], pattern: ['neck', 'stop'], none: [] };
+  const early = form => /Early$/.test(form || ''); // Schulter-Kopf-Schulter schon an der rechten Schulter, von Marco am 22.12.2026 erlaubt
+  const asks = (setup, form) => (setup === 'pattern' && early(form) ? ['shoulder', 'confirm', 'stop'] : ASK[setup] || []);
+  const TIMED = ['zone', 'sweep', 'retest']; // nur zu den Handelszeiten von London und New York
+
   // ── Einzelner Trade ──
   const isOpen = t => t.exitTs == null;
   /** Ergebnis im Verhältnis zum geplanten Risiko. Ohne Stop gibt es kein R. */
@@ -58,7 +66,8 @@
     reentry: 'Sofort neu eingestiegen',
     risk: 'Zu viel Risiko',
     away: 'Unterwegs gehandelt',
-    offTime: 'Rücklauf außerhalb der Handelszeit',
+    offTime: 'Außerhalb der Handelszeit',
+    noEntry: 'Keine deiner Einstiegsarten',
     manual: 'Von dir als Regelbruch markiert',
   };
   /** Liefert je Trade-ID die Liste der Brüche. marks: { id: { place, plan, setup } } */
@@ -77,7 +86,8 @@
         if (closed.some(x => x.net != null && x.net < 0 && t.entryTs - x.exitTs <= rules.reentryMin * MIN)) b.push('reentry');
         if (t.risk != null && t.risk > rules.maxRisk + 0.5) b.push('risk');
         if (m.place === 'away') b.push('away');
-        if (m.setup === 'zone' && !tradable(t.entryTs)) b.push('offTime');
+        if (TIMED.includes(m.setup) && !tradable(t.entryTs)) b.push('offTime');
+        if (m.setup === 'none') b.push('noEntry');
         if (m.plan === 'broken') b.push('manual');
         out[t.id] = b;
       });
@@ -195,14 +205,14 @@
       budget: Math.max(0, rules.maxLoss + Math.min(0, net) - openRisk) };
   }
 
-  /** Empfehlung nach den eigenen Regeln. input.setup: 'break' (Ausbruch) oder 'zone' (Rücklauf in Trendrichtung). Antworten mit null sind noch offen. */
-  const ASK = { break: ['breakout', 'stop'], zone: ['trend', 'zone', 'confirm', 'stop'] };
+  /** Empfehlung nach den eigenen Regeln. input.setup: Schlüssel aus ENTRIES oder null. Antworten mit null sind noch offen. */
   function check(input, ctx) {
-    const { now, day, rules, state, syncedTs } = ctx, no = [], open = [];
-    if (now < asiaRange(day).end) no.push('range');
+    const { now, day, rules, state, syncedTs } = ctx, no = [], open = [], kind = input.setup;
+    if (kind === 'none') no.push('noEntry'); else if (!ASK[kind]) open.push('setup');
+    if (kind === 'break' && now < asiaRange(day).end) no.push('range');
+    if (TIMED.includes(kind) && !tradable(now)) no.push('session');
     if (state.stopReason) no.push('limit-' + state.stopReason);
-    if (input.setup === 'zone' && !no.includes('range') && !tradable(now)) no.push('session');
-    for (const k of ASK[input.setup] || ASK.break) if (input[k] === false) no.push(k); else if (input[k] == null) open.push(k);
+    for (const k of asks(kind, input.form)) if (input[k] === false) no.push(k); else if (input[k] == null) open.push(k);
     if (!(input.risk > 0)) open.push('risk');
     else if (input.risk > rules.maxRisk) no.push('risk');
     else if (!state.stopReason && input.risk > state.budget) no.push('budget');
@@ -218,17 +228,17 @@
     const num = (v, d = 2) => (v == null ? '' : v.toFixed(d).replace('.', ',')), two = n => String(n).padStart(2, '0'), kurs = v => num(v, v == null || Math.abs(v * 10 - Math.round(v * 10)) < 1e-6 ? 1 : 2);
     const time = ts => { if (ts == null) return ''; const p = parts(ts, DUBAI); return `${p.day} ${two(p.h)}:${two(p.m)}`; };
     const text = v => { const s = String(v ?? ''); return `"${(/^[=+\-@\t\r]/.test(s) ? "'" + s : s).replace(/"/g, '""')}"`; };
-    const head = ['Markt', 'Richtung', 'Einstieg (Dubai)', 'Ausstieg (Dubai)', 'Einstiegskurs', 'Stop', 'Ausstiegskurs', 'Ergebnis USD', 'Risiko USD', 'Ergebnis in R', 'Ort', 'Regelbrüche', 'Schlagwörter', 'Notiz'];
+    const head = ['Markt', 'Richtung', 'Einstieg (Dubai)', 'Ausstieg (Dubai)', 'Einstiegskurs', 'Stop', 'Ausstiegskurs', 'Ergebnis USD', 'Risiko USD', 'Ergebnis in R', 'Ort', 'Einstiegsart', 'Regelbrüche', 'Schlagwörter', 'Notiz'];
     const rows = [...trades].sort((a, b) => a.entryTs - b.entryTs).map(t => {
       const m = (marks || {})[t.id] || {}, n = (notes || {})[t.id] || {};
       return [text(market(t.idx)), t.dir === 'long' ? 'Long' : 'Short', time(t.entryTs), time(t.exitTs), kurs(t.entry), kurs(t.stop), kurs(t.exit), num(t.net), num(t.risk), num(rOf(t)),
-        { desk: 'Am Desk', away: 'Unterwegs' }[m.place] || '', text((breaks[t.id] || []).map(b => BREAKS[b]).join(', ')), text((n.tags || []).join(', ')), text(n.text)].join(';');
+        { desk: 'Am Desk', away: 'Unterwegs' }[m.place] || '', ENTRIES[m.setup] || '', text((breaks[t.id] || []).map(b => BREAKS[b]).join(', ')), text((n.tags || []).join(', ')), text(n.text)].join(';');
     });
     return [head.join(';'), ...rows].join('\r\n') + '\r\n';
   }
 
-  const VERSION = '0.5.0'; // Gleich in Directory.Build.props und sw.js, ein Test prüft das
+  const VERSION = '0.7.0'; // Gleich in Directory.Build.props und sw.js, ein Test prüft das
   root.TB = root.TB || {};
-  Object.assign(root.TB, { VERSION, market, DUBAI, AMS, MIN, DAY, DEFAULT_RULES, BREAKS, TIMES, session, tradable, parts, dayOf, zoned, asiaRange, addDays, weekday, monday, isOpen, rOf, findBreaks, stats, drawdown, roi, confidence, groupBy, periodFrom, dayState, check, csv, sum, mean });
+  Object.assign(root.TB, { VERSION, market, DUBAI, AMS, MIN, DAY, DEFAULT_RULES, BREAKS, ENTRIES, ASK, early, asks, TIMED, TIMES, session, tradable, parts, dayOf, zoned, asiaRange, addDays, weekday, monday, isOpen, rOf, findBreaks, stats, drawdown, roi, confidence, groupBy, periodFrom, dayState, check, csv, sum, mean });
   if (typeof module !== 'undefined') module.exports = root.TB;
 })(typeof window !== 'undefined' ? window : globalThis);

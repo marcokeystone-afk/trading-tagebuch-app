@@ -28,12 +28,13 @@
 
   function create() {
     const me = { trades: [], flows: [], notes: [], spread: {}, account: {}, synced: 0, fine: 0, control: null, MARKETS, STEP };
-    let bars = {}, extra = [];
+    let bars = {}, extra = [], charts = [];
     /** Übernimmt einen Stand. Ohne Kurse bleiben die bisherigen stehen. */
     me.take = s => {
       me.rawFlows = s.flows || [];
       Object.assign(me, { trades: s.trades, notes: s.notes || [], spread: s.spread || {}, account: s.account || {}, synced: s.synced, control: s.control || null, flows: (s.flows || []).map(f => ({ ts: f.ts, day: TB.dayOf(f.ts), amount: f.amount })) });
       if (s.bars) { bars = Object.fromEntries(Object.entries(s.bars).map(([k, l]) => [k, unpack(l)])); me.fine = s.fine || 0; }
+      if (s.charts) charts = s.charts.map(c => ({ ...c, bars: unpack(c.bars) }));
       const net = TB.sum(s.trades.map(t => t.net || 0)) + TB.sum(me.flows.map(f => f.amount));
       me.start = me.account.cash == null ? null : me.account.cash - net;
     };
@@ -42,14 +43,23 @@
     me.candles = (idx, from, to, fine) => {
       const l = bars[idx];
       if (l && l.length && (fine ? from >= me.fine && l[0].ts <= from : l[0].ts <= from + 4 * TB.DAY)) return l.filter(b => b.ts >= from && b.ts < to);
-      const x = extra.find(e => e.epic === idx && e.from <= from && e.to >= to);
+      const x = [...extra, ...charts].find(e => e.epic === idx && e.from <= from && e.to >= to);
       return x ? x.bars.filter(b => b.ts >= from && b.ts < to) : null;
     };
     /** Was die Marktlage zum Zeitpunkt ts braucht. */
     me.lageFrom = ts => ts - LAGE_DAYS * TB.DAY;
-    me.pack = now => {
+    /** Zeitraum im Kurschart eines Trades. */
+    me.window = (t, now) => { const asia = TB.asiaRange(TB.dayOf(t.entryTs)); return { asia, from: Math.min(asia.start, t.entryTs - 3 * H1), to: Math.min(now, (t.exitTs || now) + 90 * TB.MIN) }; };
+    /** Zonen und Vortag eines Trades, wenn der PC sie mitgeschickt hat. */
+    me.savedLage = (idx, ts) => (charts.find(c => c.epic === idx && c.ts === ts) || {}).lage || null;
+    /** Kurscharts abgeschlossener Trades, für die das iPhone selbst keine feinen Kurse mehr hat. */
+    const chartsFor = (now, fine, lageOf) => me.trades.filter(t => t.exitTs != null).flatMap(t => {
+      const { from, to } = me.window(t, now), l = from < fine && me.candles(t.idx, from, to, true);
+      return l && l.length ? [{ epic: t.idx, ts: t.entryTs, from, to, bars: l.map(pack), lage: lageOf ? lageOf(t) : null }] : [];
+    });
+    me.pack = (now, lageOf) => {
       const fine = TB.zoned(TB.addDays(TB.dayOf(now), -4), 0, 0, TB.DUBAI);
-      return { v: 1, account: me.account, synced: me.synced, notes: me.notes, trades: me.trades, spread: me.spread, flows: me.rawFlows, control: me.control && { from: me.control.from }, fine,
+      return { v: 1, account: me.account, synced: me.synced, notes: me.notes, trades: me.trades, spread: me.spread, flows: me.rawFlows, control: me.control && { from: me.control.from }, fine, charts: chartsFor(now, fine, lageOf),
         bars: Object.fromEntries(Object.entries(bars).map(([k, l]) => [k, thin(l.filter(b => b.ts >= (MARKETS.includes(k) ? me.lageFrom(now) - 2 * TB.DAY : fine)), fine).map(pack)])) };
     };
     return me;

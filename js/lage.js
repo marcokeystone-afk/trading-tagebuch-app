@@ -8,6 +8,9 @@
     swing: 5, swingSmall: 3,      // Kerzen links und rechts eines Hochs oder Tiefs: 1 und 4 Stunden, 5 Minuten
     minStars: 2,                  // schwächere Zonen zählen nicht
     memory: 12,                   // so viele 5-Minuten-Kerzen darf die Berührung her sein, bis die Bestätigung kommt
+    returnIn: 48,                 // so viele 5-Minuten-Kerzen nach dem Durchbruch zählt ein Rücktest noch
+    even: 0.15,                   // so weit dürfen Böden, Hochs oder Schultern auseinanderliegen, gemessen an der Höhe des Musters
+    span: 100, wait: 60,          // Chartmuster: höchste Breite, und so lange gilt es ohne Schlusskurs über der Nackenlinie
     buffer: 0.1,                  // Abstand des Stops hinter der Zone, in durchschnittlichen Stundenspannen
     target: 2,                    // Ziel als Vielfaches des Stops
     maxCost: 0.1,                 // Spread höchstens dieser Anteil des Stops
@@ -20,7 +23,7 @@
 
   /** Verfolgt Hochs, Tiefs, Brüche und Zonen einer Zeiteinheit, Kerze für Kerze. */
   function tracker(len) {
-    const bars = [], ranges = [], me = { trend: null, atr: null, zones: [], event: null, push };
+    const bars = [], ranges = [], me = { trend: null, atr: null, zones: [], event: null, highs: [], lows: [], bars, push };
     let high = null, low = null;
     const pivot = (i, k, s) => { for (let j = i - len; j <= i + len; j++) if (j !== i && (s * bars[j][k] > s * bars[i][k] || (j < i && bars[j][k] === bars[i][k]))) return false; return true; };
     function push(b) {
@@ -38,8 +41,8 @@
       }
       const p = i - len;
       if (p >= len) {
-        if (pivot(p, 'h', 1)) high = { v: bars[p].h, i: p };
-        if (pivot(p, 'l', -1)) low = { v: bars[p].l, i: p };
+        if (pivot(p, 'h', 1)) { high = { v: bars[p].h, i: p }; me.highs = [...me.highs.slice(-11), high]; }
+        if (pivot(p, 'l', -1)) { low = { v: bars[p].l, i: p }; me.lows = [...me.lows.slice(-11), low]; }
       }
       // Bruch zählt nur mit Schlusskurs
       if (high && b.c > high.v) { broke('long', high); high = null; } else if (low && b.c < low.v) { broke('short', low); low = null; }
@@ -63,14 +66,56 @@
     return me;
   }
 
+  const FORMS = { bottom: 'Doppelboden', top: 'Doppelhoch', shoulders: 'Schulter-Kopf-Schulter', inverse: 'Umgekehrte Schulter-Kopf-Schulter', shouldersEarly: 'Schulter-Kopf-Schulter, früh', inverseEarly: 'Umgekehrte Schulter-Kopf-Schulter, früh' };
+  /** Findet Chartmuster in einer Zeiteinheit. Ein Muster gilt mit dem Schlusskurs jenseits der Nackenlinie (neck).
+      Nur bei Schulter-Kopf-Schulter gilt auch der frühe Einstieg (early): Die rechte Schulter steht, und eine Kerze schließt jenseits aller Kurse seit der Schulter. */
+  function patterns(t) {
+    let forming = [], known = {};
+    // Alles wird für steigende Muster gerechnet; fallende werden dafür gespiegelt (s = -1)
+    function search(s, dir) {
+      const pts = s > 0 ? t.lows : t.highs, last = pts[pts.length - 1], low = b => (s > 0 ? b.l : -b.h), high = b => (s > 0 ? b.h : -b.l);
+      if (!last || known[dir] === last.i || !t.atr) return;
+      known[dir] = last.i;
+      const between = (a, b) => t.bars.slice(a + 1, b), peak = (a, b) => { let k = a + 1; for (let j = a + 1; j < b; j++) if (high(t.bars[j]) > high(t.bars[k])) k = j; return { i: k, v: high(t.bars[k]) }; };
+      const val = p => s * p.v, add = (form, line, floor, height, from) => { if (height >= 2 * t.atr) forming.push({ form, dir, rank: form === 'inverse' || form === 'shoulders' ? 1 : 0, line, floor: s * floor, s, from, at: last.i, born: t.bars.length - 1 }); };
+      const old = pts.slice(0, -1).filter(p => last.i - p.i <= RULE.span).reverse();
+      for (const p of old) {
+        const base = Math.min(val(p), val(last)), n = peak(p.i, last.i), h = n.v - base;
+        if (Math.abs(val(p) - val(last)) > RULE.even * h || between(p.i, last.i).some(b => low(b) < base)) continue;
+        add(s > 0 ? 'bottom' : 'top', () => s * n.v, base, h, p.i); break;
+      }
+      search: for (const head of old) for (const left of old) {
+        if (left.i >= head.i) continue;
+        const n1 = peak(left.i, head.i), n2 = peak(head.i, last.i), h = (n1.v + n2.v) / 2 - val(head);
+        if (Math.min(val(left), val(last)) - val(head) < RULE.even * h || Math.abs(val(left) - val(last)) > 2 * RULE.even * h) continue;
+        if (between(left.i, last.i).some(b => low(b) < val(head))) continue;
+        const slope = (n2.v - n1.v) / (n2.i - n1.i);
+        add(s > 0 ? 'inverse' : 'shoulders', i => s * (n1.v + slope * (i - n1.i)), val(last), h, left.i); break search;
+      }
+    }
+    return () => {
+      const i = t.bars.length - 1, b = t.bars[i];
+      search(1, 'long'); search(-1, 'short');
+      forming = forming.filter(f => i - f.born <= RULE.wait && f.s * b.c > f.s * f.floor);
+      const hit = forming.filter(f => f.s * b.c > f.s * f.line(i)), fresh = hit.filter(f => f.born < i).sort((x, y) => y.rank - x.rank)[0]; // SKS vor Doppelboden und Doppelhoch
+      forming = forming.filter(f => !hit.includes(f));
+      const since = f => t.bars.slice(f.at, i).every(x => (f.s > 0 ? b.c > x.h : b.c < x.l)), soon = forming.find(f => f.rank && !f.early && since(f));
+      if (soon) soon.early = true;
+      const out = (f, form) => f && { form, dir: f.dir, line: f.line(i), floor: f.floor, from: t.bars[f.from].ts };
+      return { neck: out(fresh, fresh && fresh.form), early: out(soon, soon && soon.form + 'Early') };
+    };
+  }
+
   /** Läuft über 5-Minuten-Kerzen und kennt nach jeder Kerze die ganze Lage. bars: [{ ts, o, h, l, c, v? }] */
   function market() {
-    const m = { h1: tracker(RULE.swing), h4: tracker(RULE.swing), m5: tracker(RULE.swingSmall), turn: null, asia: null, prev: null, day: null, now: null, push };
-    const acc = { h1: null, h4: null }, SIZE = { h1: H1, h4: H4 };
-    let today = null;
+    // sweep, retest, pattern, early: jeweils das letzte Ereignis; now === m.now heißt, es geschah mit der letzten Kerze
+    const m = { h1: tracker(RULE.swing), h4: tracker(RULE.swing), m5: tracker(RULE.swingSmall), turn: null, sweep: null, retest: null, pattern: null, early: null, asia: null, london: null, prev: null, day: null, now: null, push };
+    const acc = { h1: null, h4: null }, SIZE = { h1: H1, h4: H4 }, find = patterns(m.m5);
+    let today = null, levels = [], broken = [], n = 0;
     function flush(k, ts) { const a = acc[k]; if (a && ts >= a.ts + SIZE[k]) { m[k].push(a); acc[k] = null; } }
+    const watch = (name, r) => { levels = levels.filter(l => l.name !== name); if (r) levels.push({ name, side: 'hi', v: r.hi }, { name, side: 'lo', v: r.lo }); };
     function push(b) {
-      const p = clock(b.ts);
+      const p = clock(b.ts), zonesBefore = m.h1.zones; n++;
       for (const k of ['h1', 'h4']) {
         flush(k, b.ts);
         const a = acc[k];
@@ -78,13 +123,31 @@
         else { a.h = Math.max(a.h, b.h); a.l = Math.min(a.l, b.l); a.c = b.c; a.v += b.v || 0; }
         flush(k, b.ts + STEP);
       }
-      if (p.day !== m.day) { if (today && today.n >= 36) m.prev = today; today = { hi: b.h, lo: b.l, n: 1 }; m.day = p.day; m.asia = null; }
+      if (p.day !== m.day) { if (today && today.n >= 36) m.prev = today; today = { hi: b.h, lo: b.l, n: 1 }; m.day = p.day; m.asia = m.london = null; levels = []; watch('Vortag', m.prev); }
       else { today.n++; today.hi = Math.max(today.hi, b.h); today.lo = Math.min(today.lo, b.l); }
-      const a = m.asia;
-      if (p.h >= TIMES.asia[0] && p.h < TIMES.asia[1]) { if (!a) m.asia = { hi: b.h, lo: b.l, hiTaken: false, loTaken: false, out: null }; else { a.hi = Math.max(a.hi, b.h); a.lo = Math.min(a.lo, b.l); } }
-      else if (a) { if (b.h > a.hi) a.hiTaken = true; if (b.l < a.lo) a.loTaken = true; if (b.c > a.hi) a.out = 'long'; else if (b.c < a.lo) a.out = 'short'; }
+      for (const k of ['asia', 'london']) {
+        const a = m[k], inside = p.h >= TIMES[k][0] && p.h < TIMES[k][1];
+        if (inside) { if (!a) m[k] = { hi: b.h, lo: b.l, hiTaken: false, loTaken: false, out: null }; else { a.hi = Math.max(a.hi, b.h); a.lo = Math.min(a.lo, b.l); } continue; }
+        if (!a) continue;
+        if (!a.done) { a.done = true; watch(k === 'asia' ? 'Asia' : 'London', a); }
+        if (b.h > a.hi) a.hiTaken = true; if (b.l < a.lo) a.loTaken = true;
+        if (b.c > a.hi) a.out = 'long'; else if (b.c < a.lo) a.out = 'short';
+      }
       m.m5.push(b); m.last = b; m.now = b.ts + STEP;
+      // Rücktest: Der Kurs kommt an ein durchbrochenes Level zurück und schließt auf der richtigen Seite
+      broken = broken.filter(l => n - l.at <= RULE.returnIn && (l.dir === 'long' ? b.c >= l.v : b.c <= l.v));
+      for (const l of broken) if (l.dir === 'long' ? b.l <= l.v : b.h >= l.v) m.retest = { dir: l.dir, name: l.name, v: l.v, ext: l.dir === 'long' ? b.l : b.h, ts: m.now };
+      // Fehlausbruch: Docht hinter dem Level, Schlusskurs wieder davor. Mit Schlusskurs dahinter ist es ein Durchbruch.
+      levels = levels.filter(l => {
+        const hi = l.side === 'hi';
+        if (hi ? b.h <= l.v : b.l >= l.v) return true;
+        if (hi ? b.c > l.v : b.c < l.v) broken.push({ dir: hi ? 'long' : 'short', name: `${l.name}-${hi ? 'Hoch' : 'Tief'}`, v: l.v, at: n });
+        else m.sweep = { dir: hi ? 'short' : 'long', name: `${l.name}-${hi ? 'Hoch' : 'Tief'}`, v: l.v, ext: hi ? b.h : b.l, ts: m.now };
+        return false;
+      });
+      for (const z of zonesBefore) if (z.stars >= RULE.minStars && !m.h1.zones.includes(z) && (z.dir === 'long' ? b.c < z.lo : b.c > z.hi)) broken.push({ dir: z.dir === 'long' ? 'short' : 'long', name: 'Zone', v: z.dir === 'long' ? z.lo : z.hi, at: n });
       if (m.m5.event && m.m5.event.turn) m.turn = { dir: m.m5.event.dir, ts: m.now };
+      const f = find(); if (f.neck) m.pattern = { ...f.neck, ts: m.now }; if (f.early) m.early = { ...f.early, ts: m.now };
       return m;
     }
     return m;
@@ -99,19 +162,10 @@
     return m.h1.zones.filter(z => z.dir === dir && z.stars >= RULE.minStars).map(z => ({ ...z, away: d(z) })).sort((a, b) => a.away - b.away || b.stars - a.stars)[0] || null;
   }
 
-  /** Orte, an denen der Rücklauf mit der letzten Kerze angekommen ist. */
-  function touched(m, dir, before) {
-    const b = m.last, a = m.asia, long = dir === 'long', out = [];
-    for (const z of m.h1.zones) if (z.dir === dir && z.stars >= RULE.minStars && (long ? b.l <= z.hi && b.c >= z.lo : b.h >= z.lo && b.c <= z.hi)) out.push({ kind: 'zone', edge: long ? z.lo : z.hi });
-    if (a && clock(b.ts).h >= TIMES.asia[1]) {
-      const near = long ? a.hi : a.lo, far = long ? a.lo : a.hi;
-      if (before === dir && (long ? b.l <= near : b.h >= near)) out.push({ kind: 'retest', edge: near });      // Ausbruch, dann zurück an den Rand
-      if (long ? b.l < far && b.c > far : b.h > far && b.c < far) out.push({ kind: 'sweep', edge: far });        // Fehlausbruch gegen den Trend
-    }
-    return out;
-  }
+  /** Zonen in Trendrichtung, die die letzte Kerze berührt hat. */
+  const inZone = (m, dir) => m.h1.zones.filter(z => z.dir === dir && z.stars >= RULE.minStars && (dir === 'long' ? m.last.l <= z.hi && m.last.c >= z.lo : m.last.h >= z.lo && m.last.c <= z.hi));
 
-  /** Lässt die festen Regeln über alte Kurse laufen. setup: 'zone' (Rücklauf) oder 'break' (Ausbruch aus der Asia-Range). Höchstens ein Trade pro Tag. */
+  /** Lässt die festen Regeln über alte Kurse laufen. setup: eine der Einstiegsarten aus TB.ENTRIES oder 'early' (Schulter-Kopf-Schulter an der rechten Schulter). Höchstens ein Trade pro Tag. */
   function backtest(bars, setup, spread) {
     const m = market(), trades = []; let pos = null, doneDay = null, seen = [];
     const close = (exit, reason, ts) => { const s = pos.dir === 'long' ? 1 : -1; trades.push({ ...pos, exit, exitTs: ts, exitReason: reason, r: (s * (exit - pos.entry) - spread) / pos.dist }); pos = null; };
@@ -129,24 +183,28 @@
         continue;
       }
       if (doneDay === p.day || !m.asia || p.h < TIMES.asia[1]) continue;
-      let dir, stop, kind;
+      let dir, stop;
+      const pad = m.h1.atr && RULE.buffer * m.h1.atr;
       if (setup === 'break') {
         if (m.asia.out === before || before) continue;
-        dir = m.asia.out; kind = 'break'; stop = dir === 'long' ? m.asia.lo : m.asia.hi;
+        dir = m.asia.out; stop = dir === 'long' ? m.asia.lo : m.asia.hi;
+      } else if (setup === 'pattern' || setup === 'early') {
+        const f = m[setup]; if (!f || f.ts !== m.now || !pad) continue;
+        dir = f.dir; stop = dir === 'long' ? f.floor - pad : f.floor + pad;
       } else {
-        dir = trend(m);
-        if (!dir) { seen = []; continue; }
-        seen = seen.filter(x => x.dir === dir && x.left-- > 0);
-        for (const t of touched(m, dir, before)) seen.push({ ...t, dir, left: RULE.memory, ext: dir === 'long' ? b.l : b.h });
-        for (const x of seen) x.ext = dir === 'long' ? Math.min(x.ext, b.l) : Math.max(x.ext, b.h);
-        const e = m.m5.event;
-        if (!seen.length || !e || !e.turn || e.dir !== dir || !tradable(m.now - 1) || !m.h1.atr) continue;
-        const x = seen[seen.length - 1], pad = RULE.buffer * m.h1.atr;
-        kind = x.kind; stop = dir === 'long' ? Math.min(x.edge, x.ext) - pad : Math.max(x.edge, x.ext) + pad;
+        const way = trend(m);
+        seen = seen.filter(x => x.left-- > 0 && (setup !== 'zone' || x.dir === way));
+        if (setup === 'zone' && way) for (const z of inZone(m, way)) seen.push({ dir: way, left: RULE.memory, ext: way === 'long' ? Math.min(z.lo, b.l) : Math.max(z.hi, b.h) });
+        const e = setup !== 'zone' && m[setup]; if (e && e.ts === m.now) seen.push({ dir: e.dir, left: RULE.memory, ext: e.ext });
+        for (const x of seen) x.ext = x.dir === 'long' ? Math.min(x.ext, b.l) : Math.max(x.ext, b.h);
+        // Nach einem Rücktest läuft der Trend schon, dort genügt der nächste Bruch in Ausbruchsrichtung
+        const t = m.m5.event, x = t && (t.turn || setup === 'retest') && seen.filter(y => y.dir === t.dir).pop();
+        if (!x || !pad || !tradable(m.now - 1)) continue;
+        dir = x.dir; stop = dir === 'long' ? x.ext - pad : x.ext + pad;
       }
       const entry = b.c, dist = Math.abs(entry - stop), s = dir === 'long' ? 1 : -1;
       if (s * (entry - stop) <= 0 || spread > RULE.maxCost * dist) continue;
-      pos = { setup, kind, dir, entry, stop, dist, target: entry + s * RULE.target * dist, entryTs: m.now }; doneDay = p.day;
+      pos = { setup, ...(setup === 'pattern' || setup === 'early' ? { form: m[setup].form } : {}), dir, entry, stop, dist, target: entry + s * RULE.target * dist, entryTs: m.now }; doneDay = p.day;
     }
     return trades;
   }
@@ -156,6 +214,6 @@
     return { all: part(trades), first: part(trades.filter(t => t.entryTs < splitTs)), second: part(trades.filter(t => t.entryTs >= splitTs)) };
   }
 
-  TB.lage = { RULE, tracker, market, read, trend, nearest, touched, backtest, verdict };
+  TB.lage = { RULE, tracker, market, read, FORMS, trend, nearest, backtest, verdict };
   if (typeof module !== 'undefined') module.exports = TB.lage;
 })(typeof window !== 'undefined' ? window : globalThis);
