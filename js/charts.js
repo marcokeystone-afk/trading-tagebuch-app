@@ -12,7 +12,7 @@
     const W = el.clientWidth, H = Math.max(142, Math.min(250, W * 0.27)), R = 50, B = 26, T = 12;
     let lo = Math.min(...pts.map(p => p.y)), hi = Math.max(...pts.map(p => p.y));
     if (hi - lo < 1) { lo -= 100; hi += 100; }
-    const st = niceStep(hi - lo, 3); lo = Math.floor(lo / st) * st; hi = Math.ceil(hi / st) * st;
+    const st = niceStep(hi - lo, 3); lo = Math.floor(lo / st + 0.02) * st; hi = Math.ceil(hi / st - 0.02) * st; // Ein paar Cent unter null öffnen keinen eigenen Abschnitt
     const x = i => pts.length < 2 ? 0 : i / (pts.length - 1) * (W - R - 8), y = v => T + (hi - v) / (hi - lo) * (H - T - B);
     let g = '<defs><linearGradient id="fade" x1="0" y1="0" x2="0" y2="1"><stop stop-color="var(--gain)" stop-opacity=".22"/><stop offset="1" stop-color="var(--gain)" stop-opacity="0"/></linearGradient></defs>';
     for (let v = lo; v <= hi + 1e-6; v += st) g += `<path d="M0 ${y(v)}H${W - R}" stroke="var(--line)"/><text x="${W - R + 8}" y="${y(v) + 4}">${fmt(v)}</text>`;

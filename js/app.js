@@ -313,7 +313,7 @@
     const list = inPeriod(ui.period), s = TB.stats(list, balanceBefore(ui.period), flowsIn(ui.period)), bal = K ? K.account.cash ?? null : S.START_BALANCE + TB.sum(closed().map(t => t.net));
     const sorted = list.filter(t => t.net != null).sort((a, b) => b.net - a.net), best = sorted.filter(t => t.net > 0).slice(0, 3), worst = sorted.filter(t => t.net < 0).reverse().slice(0, 3);
     const li = t => `<a href="#trade-${t.id}"><span>${name(t)}, ${short(TB.dayOf(t.entryTs))}</span><b class="num">${usds(t.net)}</b></a>`;
-    return `<div class="top"><div><h1>Kontostand</h1><div class="huge num">${hero(bal)}</div><div class="line">${pill(s.net)}<span class="soft">${PNAME[ui.period]}, ${pl(s.n, 'Trade', 'Trades')}</span></div></div>${seg('period', PERIODS(), ui.period)}</div>
+    return `<div class="top"><div><h1>Kontostand</h1><div class="huge num">${hero(bal)}</div><div class="line">${pill(s.net)}<span class="soft">${PNAME[ui.period]}, ${pl(s.n, 'Trade', 'Trades')}</span></div>${K && Math.round(s.financing || 0) ? `<div class="soft small">Ohne Finanzierung und Dividenden ${usds(s.net + s.financing)}, wie in den Analysen von Capital.com</div>` : ''}</div>${seg('period', PERIODS(), ui.period)}</div>
     <div class="body"><section class="card">${list.length && balanceBefore(ui.period) != null ? `<svg id="eq" class="g" role="img" aria-label="Verlauf des Kontostands"></svg>` : '<p class="note">In diesem Zeitraum gibt es noch keine Trades.</p>'}</section>
       <dl class="kpis card">
         <div><dt>Rendite (ROI)</dt><dd class="num">${pcs(s.roi)}</dd></div>
@@ -466,8 +466,9 @@
     const part = f => { const l = all.filter(b => f(b[0])), t = l.filter(b => !b[1]); return { n: `${closed().filter(x => f(x.exitTs)).length} (${t.length})`, sum: TB.sum(t.map(b => b[2])), full: TB.sum(l.map(b => b[2])) }; }, line = (l, p) => `<tr><th>${l}</th><td>${p.n}</td><td>${d(p.sum)}</td><td>${d(p.full)}</td></tr>`;
     for (const b of all) months[TB.dayOf(b[0]).slice(0, 7)] = 1;
     const roll = [['24 Stunden', 'd1'], ['7 Tage', 'd7'], ['30 Tage', 'd30'], ['90 Tage', 'd90'], ['Year to Date', 'ytd'], ['Alle', 'all']].map(([l, k]) => line(l, part(ts => ts > since(k))));
+    const now = TB.dayOf(data.now), days = Array.from({ length: 10 }, (_, i) => TB.addDays(now, -i)).map(day => { const from = TB.zoned(day, 0, 0, TB.DUBAI); return line(`ab ${short(day)}`, part(ts => ts >= from)); });
     const table = r => `<table class="num"><thead><tr><th>Zeitraum</th><th>Trades (Abschlüsse)</th><th>Ergebnis</th><th>mit Kosten</th></tr></thead><tbody>${r.join('')}</tbody></table>`;
-    return `<details class="metric control"><summary><span>Kontrolle mit Capital.com</span><b class="num">${bad ? 'Rest offen' : 'vollständig'}</b></summary><p>Dieselben Zeiträume wie bei Capital.com. „Mit Kosten“ enthält zusätzlich Finanzierung und Dividenden. In Klammern steht die Zahl der Abschlüsse, dort zählen Teilschließungen einzeln.</p>${table(roll)}${c.lost ? `<p>Ohne Trade im Tagebuch: ${pl(c.lost, 'Abschluss', 'Abschlüsse')}, ${d(c.lostSum)}</p>` : ''}${Math.abs(c.costLost) >= 0.01 ? `<p>Kosten ohne eindeutigen Trade: ${d(c.costLost)}</p>` : ''}<p>Nach Kalendermonat, Dubai-Zeit:</p>${table(Object.keys(months).sort().reverse().map(m => line(dfmt(m + '-01', { month: 'short', year: 'numeric' }), part(ts => TB.dayOf(ts).slice(0, 7) === m))))}</details>`;
+    return `<details class="metric control"><summary><span>Kontrolle mit Capital.com</span><b class="num">${bad ? 'Rest offen' : 'vollständig'}</b></summary><p>Dieselben Zeiträume wie bei Capital.com. „Mit Kosten“ enthält zusätzlich Finanzierung und Dividenden. In Klammern steht die Zahl der Abschlüsse, dort zählen Teilschließungen einzeln.</p>${table(roll)}${c.lost ? `<p>Ohne Trade im Tagebuch: ${pl(c.lost, 'Abschluss', 'Abschlüsse')}, ${d(c.lostSum)}</p>` : ''}${Math.abs(c.costLost) >= 0.01 ? `<p>Kosten ohne eindeutigen Trade: ${d(c.costLost)}</p>` : ''}<p>Alles ab dem Beginn eines Tages bis jetzt. So siehst du, wo ein Zeitraum bei Capital.com wirklich anfängt:</p>${table(days)}<p>Nach Kalendermonat, Dubai-Zeit:</p>${table(Object.keys(months).sort().reverse().map(m => line(dfmt(m + '-01', { month: 'short', year: 'numeric' }), part(ts => TB.dayOf(ts).slice(0, 7) === m))))}</details>`;
   }
   /** Zugang zum Konto, nur im Windows-Programm. Die Eingaben gehen direkt an das Programm und werden hier nirgends gespeichert. */
   function vKonto() {
@@ -554,7 +555,7 @@
       const p = ui.period, fine = p === 'd1' || p === 'd7', items = [...inPeriod(p).map(t => ({ ts: t.exitTs, v: t.net || 0 })), ...flowsIn(p).map(f => ({ ts: f.ts, v: f.amount }))].sort((a, b) => a.ts - b.ts);
       const label = ts => (p === 'd1' ? `${hm(ts)} Uhr` : short(TB.dayOf(ts))); let b = balanceBefore(p), last = null; const pts = [{ y: b, label: label(p === 'all' ? items[0].ts : since(p)) }];
       for (const x of items) { b += x.v; const d = TB.dayOf(x.ts); if (fine || d !== last) pts.push({ y: b, label: label(x.ts) }); else pts[pts.length - 1].y = b; last = d; }
-      C.equity($('#eq'), pts, v => nf(v, 0));
+      C.equity($('#eq'), pts, v => (Math.round(v) < 0 ? '−' : '') + nf(v, 0));
     }
     if ($('#hist')) C.histogram($('#hist'), TB.stats(inPeriod(ui.ap), 1e5).rs);
     for (const b of document.querySelectorAll('.shots [data-act=pic]')) if (!shown.has(b.dataset.v)) wantPic(b.dataset.v);
