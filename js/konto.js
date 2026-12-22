@@ -27,12 +27,12 @@
   }
 
   function create() {
-    const me = { trades: [], view: null, flows: [], notes: [], spread: {}, account: {}, synced: 0, fine: 0, control: null, history: {}, test: null, MARKETS, STEP };
+    const me = { trades: [], view: null, flows: [], rest: [], notes: [], spread: {}, account: {}, synced: 0, fine: 0, control: null, history: {}, test: null, MARKETS, STEP };
     let bars = {}, extra = [], charts = [];
     /** Übernimmt einen Stand. Ohne Kurse bleiben die bisherigen stehen. */
     me.take = s => {
       me.rawFlows = s.flows || [];
-      Object.assign(me, { trades: s.trades, notes: s.notes || [], spread: s.spread || {}, account: s.account || {}, synced: s.synced, control: s.control || null, history: s.history || {}, test: s.test || null, flows: (s.flows || []).map(f => ({ ts: f.ts, day: TB.dayOf(f.ts), amount: f.amount })) });
+      Object.assign(me, { trades: s.trades, notes: s.notes || [], spread: s.spread || {}, account: s.account || {}, synced: s.synced, control: s.control || null, rest: ((s.control && s.control.rest) || []).map(([ts, cost, amount]) => ({ ts, cost: !!cost, amount })), history: s.history || {}, test: s.test || null, flows: (s.flows || []).map(f => ({ ts: f.ts, day: TB.dayOf(f.ts), amount: f.amount })) });
       if (s.bars) { bars = Object.fromEntries(Object.entries(s.bars).map(([k, l]) => [k, unpack(l)])); me.fine = s.fine || 0; }
       if (s.charts) charts = s.charts.map(c => ({ ...c, bars: unpack(c.bars) }));
       me.show(s.trades);
@@ -40,7 +40,7 @@
     /** Die Trades, wie sie gezeigt werden: mehrere Positionen können einer sein. Der Anfangsstand rechnet nur mit abgeschlossenen. */
     me.show = trades => {
       me.view = trades;
-      const net = TB.sum(trades.map(t => t.net || 0)) + TB.sum(me.flows.map(f => f.amount));
+      const net = TB.sum(trades.map(t => t.net || 0)) + TB.sum(me.flows.map(f => f.amount)) + TB.sum(me.rest.map(x => x.amount));
       me.start = me.account.cash == null ? null : me.account.cash - net;
     };
     me.addBars = k => { extra = [...extra.filter(x => x.epic !== k.epic).slice(-6), { ...k, bars: unpack(k.bars) }]; };
@@ -64,7 +64,7 @@
     });
     me.pack = (now, lageOf) => {
       const fine = TB.zoned(TB.addDays(TB.dayOf(now), -4), 0, 0, TB.DUBAI);
-      return { v: 1, account: me.account, synced: me.synced, notes: me.notes, trades: me.trades, spread: me.spread, flows: me.rawFlows, control: me.control && { from: me.control.from }, fine, charts: chartsFor(now, fine, lageOf),
+      return { v: 1, account: me.account, synced: me.synced, notes: me.notes, trades: me.trades, spread: me.spread, flows: me.rawFlows, control: me.control && { from: me.control.from, rest: me.control.rest }, fine, charts: chartsFor(now, fine, lageOf),
         bars: Object.fromEntries(Object.entries(bars).map(([k, l]) => [k, thin(l.filter(b => b.ts >= (MARKETS.includes(k) ? me.lageFrom(now) - 2 * TB.DAY : fine)), fine).map(pack)])) };
     };
     return me;

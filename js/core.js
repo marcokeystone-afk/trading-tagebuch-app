@@ -143,7 +143,7 @@
   }
 
   /** Alle Kennzahlen für abgeschlossene Trades. Was nicht berechenbar ist, bleibt null und wird als fehlend gezeigt. */
-  function stats(all, startBalance, flows) {
+  function stats(all, startBalance, flows, rest) {
     const trades = all.filter(t => !isOpen(t) && t.net != null).sort((a, b) => a.exitTs - b.exitTs);
     const wins = trades.filter(t => t.net > 0), losses = trades.filter(t => t.net < 0);
     const rs = trades.map(rOf).filter(r => r != null);
@@ -151,7 +151,9 @@
     const avgWin = mean(wins.map(t => t.net)), avgLoss = losses.length ? gl / losses.length : null;
     let streak = 0, worst = 0;
     for (const t of trades) { streak = t.net < 0 ? streak + 1 : 0; worst = Math.max(worst, streak); }
-    const dd = drawdown(trades, startBalance ?? 0, flows);
+    // Buchungen ohne Trade gehören zum Ergebnis des Kontos, aber nicht zu Trefferquote, R und Durchschnitten
+    const loose = rest || [], money = loose.length ? [...trades, ...loose.map(x => ({ exitTs: x.ts, net: x.amount }))].sort((a, b) => a.exitTs - b.exitTs) : trades;
+    const dd = drawdown(money, startBalance ?? 0, flows);
     const avgR = mean(rs);
     let ci = null;
     if (rs.length > 1) {
@@ -164,7 +166,7 @@
     const known = k => { const l = trades.filter(t => t[k] != null); return l.length ? sum(l.map(t => t[k])) : null; }, financing = known('financing'), spread = known('spreadCost');
     return {
       n: trades.length, wins: wins.length, losses: losses.length,
-      net: sum(trades.map(t => t.net)), roi: trades.length && startBalance != null ? roi(trades, startBalance, flows) : null,
+      net: sum(money.map(t => t.net)), loose: sum(loose.map(x => x.amount)), looseTrades: loose.filter(x => !x.cost).length, roi: trades.length && startBalance != null ? roi(money, startBalance, flows) : null,
       winRate: trades.length ? wins.length / trades.length : null,
       avgWin, avgLoss, payoff: avgWin != null && avgLoss ? avgWin / avgLoss : null,
       breakEven: avgWin != null && avgLoss != null ? avgLoss / (avgWin + avgLoss) : null,
@@ -246,7 +248,7 @@
     return [head.join(';'), ...rows].join('\r\n') + '\r\n';
   }
 
-  const VERSION = '0.9.0'; // Gleich in Directory.Build.props und sw.js, ein Test prüft das
+  const VERSION = '0.9.1'; // Gleich in Directory.Build.props und sw.js, ein Test prüft das
   root.TB = root.TB || {};
   Object.assign(root.TB, { VERSION, market, DUBAI, AMS, MIN, DAY, DEFAULT_RULES, BREAKS, ENTRIES, ASK, early, asks, TIMED, TIMES, HOURS, hours, session, tradable, parts, dayOf, zoned, asiaRange, addDays, weekday, monday, isOpen, rOf, findBreaks, stats, drawdown, roi, confidence, groupBy, periodFrom, dayState, check, csv, sum, mean });
   if (typeof module !== 'undefined') module.exports = root.TB;

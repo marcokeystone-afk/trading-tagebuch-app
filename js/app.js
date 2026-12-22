@@ -84,8 +84,8 @@
   const lageNow = idx => { const ts = Math.min(data.now, data.synced); return lage(idx, ts, !K && TB.dayOf(ts) === today ? data.salts[idx] : ''); };
   const closed = () => data.trades.filter(t => !TB.isOpen(t)), byId = id => data.trades.find(t => t.id === id) || data.trades.find(t => t.legs && t.legs.some(l => l.id === id)), good = t => !data.breaks[t.id].length;
   const since = p => TB.periodFrom(p, data.now), inPeriod = p => { const s = since(p); return closed().filter(t => t.exitTs > s); };
-  const flowsIn = p => { const s = since(p); return K ? K.flows.filter(f => f.ts > s) : []; }, net0 = l => TB.sum(l.map(t => t.net || 0));
-  const balanceBefore = p => { const s = since(p), b = K ? K.start : S.START_BALANCE; return b == null ? null : b + net0(closed().filter(t => t.exitTs <= s)) + (K ? TB.sum(K.flows.filter(f => f.ts <= s).map(f => f.amount)) : 0); };
+  const flowsIn = p => { const s = since(p); return K ? K.flows.filter(f => f.ts > s) : []; }, restIn = p => { const s = since(p); return K ? K.rest.filter(x => x.ts > s) : []; }, net0 = l => TB.sum(l.map(t => t.net || 0));
+  const balanceBefore = p => { const s = since(p), b = K ? K.start : S.START_BALANCE; return b == null ? null : b + net0(closed().filter(t => t.exitTs <= s)) + (K ? TB.sum([...K.flows, ...K.rest].filter(f => f.ts <= s).map(f => f.amount)) : 0); };
   const spreadOf = idx => (K ? K.spread[idx] : S.IDX[idx].spread);
 
   // ── Abgleich zwischen PC und iPhone ──
@@ -334,10 +334,11 @@
   const PERIODS = () => (phone() ? [['d1', '24 Std.'], ['d7', '7 T.'], ['d30', '30 T.'], ['d90', '90 T.'], ['ytd', 'YTD'], ['all', 'Alle']] : [['d1', '24 Stunden'], ['d7', '7 Tage'], ['d30', '30 Tage'], ['d90', '90 Tage'], ['ytd', 'Year to Date'], ['all', 'Alle']]);
   const PNAME = { d1: 'letzte 24 Stunden', d7: 'letzte 7 Tage', d30: 'letzte 30 Tage', d90: 'letzte 90 Tage', ytd: 'seit Jahresbeginn', all: 'insgesamt' };
   function vOverview() {
-    const list = inPeriod(ui.period), s = TB.stats(list, balanceBefore(ui.period), flowsIn(ui.period)), bal = K ? K.account.cash ?? null : S.START_BALANCE + TB.sum(closed().map(t => t.net));
+    const list = inPeriod(ui.period), s = TB.stats(list, balanceBefore(ui.period), flowsIn(ui.period), restIn(ui.period)), bal = K ? K.account.cash ?? null : S.START_BALANCE + TB.sum(closed().map(t => t.net));
+    const costs = (s.financing || 0) - TB.sum(restIn(ui.period).filter(x => x.cost).map(x => x.amount)); // Kosten zählen hier positiv
     const sorted = list.filter(t => t.net != null).sort((a, b) => b.net - a.net), best = sorted.filter(t => t.net > 0).slice(0, 3), worst = sorted.filter(t => t.net < 0).reverse().slice(0, 3);
     const li = t => `<a href="#trade-${t.id}"><span>${name(t)}, ${short(TB.dayOf(t.entryTs))}</span><b class="num">${usds(t.net)}</b></a>`;
-    return `<div class="top"><div><h1>Kontostand</h1><div class="huge num">${hero(bal)}</div><div class="line">${pill(s.net)}<span class="soft">${PNAME[ui.period]}, ${pl(s.n, 'Trade', 'Trades')}</span></div>${K && Math.round(s.financing || 0) ? `<div class="soft small">Ohne Finanzierung und Dividenden ${usds(s.net + s.financing)}, wie in den Analysen von Capital.com</div>` : ''}</div>${seg('period', PERIODS(), ui.period)}</div>
+    return `<div class="top"><div><h1>Kontostand</h1><div class="huge num">${hero(bal)}</div><div class="line">${pill(s.net)}<span class="soft">${PNAME[ui.period]}, ${pl(s.n, 'Trade', 'Trades')}</span></div>${Math.round(s.loose) ? `<div class="soft small">Darin ${usds(s.loose)} ohne zugeordneten Trade${s.looseTrades ? `, davon ${pl(s.looseTrades, 'Abschluss', 'Abschlüsse')}` : ''}</div>` : ''}${K && Math.round(costs) ? `<div class="soft small">Ohne Finanzierung und Dividenden ${usds(s.net + costs)}${ui.period === 'd7' ? '. Capital.com zählt bei 7 Tagen einen Tag mehr' : ', wie bei Capital.com'}</div>` : ''}</div>${seg('period', PERIODS(), ui.period)}</div>
     <div class="body"><section class="card">${list.length && balanceBefore(ui.period) != null ? `<svg id="eq" class="g" role="img" aria-label="Verlauf des Kontostands"></svg>` : '<p class="note">In diesem Zeitraum gibt es noch keine Trades.</p>'}</section>
       <dl class="kpis card">
         <div><dt>Rendite (ROI)</dt><dd class="num">${pcs(s.roi)}</dd></div>
@@ -403,7 +404,7 @@
   function vAnalysis() {
     const parts = seg('part', [['zahlen', 'Kennzahlen'], ['muster', 'Muster'], ['woche', 'Woche']], ui.part);
     if (ui.part === 'woche') return week(parts);
-    const list = inPeriod(ui.ap), s = TB.stats(list, balanceBefore(ui.ap), flowsIn(ui.ap)), per = seg('ap', PERIODS(), ui.ap);
+    const list = inPeriod(ui.ap), s = TB.stats(list, balanceBefore(ui.ap), flowsIn(ui.ap), restIn(ui.ap)), per = seg('ap', PERIODS(), ui.ap);
     return ui.part === 'zahlen' ? numbers(list, s, parts, per) : patterns(list, parts, per);
   }
   function numbers(list, s, parts, per) {
@@ -417,7 +418,7 @@
       <div class="three">
       ${sec('Ertrag', [
         m('Rendite (ROI)', pcs(s.roi), 'Zuwachs deines Kontos in Prozent. Ein- und Auszahlungen werden herausgerechnet, sonst würde eine Einzahlung wie Gewinn aussehen.'),
-        m('Ergebnis', usds(s.net), 'Summe aller abgeschlossenen Trades nach Spread und Finanzierung.'),
+        m('Ergebnis', usds(s.net), `Summe aller abgeschlossenen Trades nach Spread und Finanzierung.${Math.round(s.loose) ? ` Darin ${usds(s.loose)} aus Buchungen ohne zugeordneten Trade.` : ''}`),
         m('Ergebnis in R', rr(s.sumR), 'Summe aller Ergebnisse, gemessen am jeweiligen Risiko. Damit sind große und kleine Positionen vergleichbar.'),
         m('Pro Trade im Schnitt', usds(s.perTrade), 'Was ein durchschnittlicher Trade einbringt.'),
         m('Gewinnfaktor', n1(s.profitFactor), 'So viel Dollar gewinnst du für jeden verlorenen Dollar. Über 1 verdienst du, unter 1 verlierst du.')])}
@@ -514,13 +515,13 @@
   function control() {
     const c = K && K.control; if (!c) return '';
     const d = v => `<span class="${v < 0 ? 'neg' : v > 0 ? 'pos' : ''}">${sign(v, 2)}${nf(v, 2)} $</span>`;
-    const bad = c.lost || Math.abs(c.costLost) >= 0.01, all = c.bookings || [], months = {};
+    const bad = c.gap == null || Math.abs(c.gap) >= 1, all = c.bookings || [], months = {};
     const part = f => { const l = all.filter(b => f(b[0])), t = l.filter(b => !b[1]); return { n: `${closed().filter(x => f(x.exitTs)).length} (${t.length})`, sum: TB.sum(t.map(b => b[2])), full: TB.sum(l.map(b => b[2])) }; }, line = (l, p) => `<tr><th>${l}</th><td>${p.n}</td><td>${d(p.sum)}</td><td>${d(p.full)}</td></tr>`;
     for (const b of all) months[TB.dayOf(b[0]).slice(0, 7)] = 1;
     const roll = [['24 Stunden', 'd1'], ['7 Tage', 'd7'], ['30 Tage', 'd30'], ['90 Tage', 'd90'], ['Year to Date', 'ytd'], ['Alle', 'all']].map(([l, k]) => line(l, part(ts => ts > since(k))));
     const now = TB.dayOf(data.now), days = Array.from({ length: 10 }, (_, i) => TB.addDays(now, -i)).map(day => { const from = TB.zoned(day, 0, 0, TB.DUBAI); return line(`ab ${short(day)}`, part(ts => ts >= from)); });
     const table = r => `<table class="num"><thead><tr><th>Zeitraum</th><th>Trades (Abschlüsse)</th><th>Ergebnis</th><th>mit Kosten</th></tr></thead><tbody>${r.join('')}</tbody></table>`;
-    return `<details class="metric control"><summary><span>Kontrolle mit Capital.com</span><b class="num">${bad ? 'Rest offen' : 'vollständig'}</b></summary><p>Dieselben Zeiträume wie bei Capital.com. „Mit Kosten“ enthält zusätzlich Finanzierung und Dividenden. In Klammern steht die Zahl der Abschlüsse, dort zählen Teilschließungen einzeln.</p>${table(roll)}${c.lost ? `<p>Ohne Trade im Tagebuch: ${pl(c.lost, 'Abschluss', 'Abschlüsse')}, ${d(c.lostSum)}</p>` : ''}${Math.abs(c.costLost) >= 0.01 ? `<p>Kosten ohne eindeutigen Trade: ${d(c.costLost)}</p>` : ''}<p>Alles ab dem Beginn eines Tages bis jetzt. So siehst du, wo ein Zeitraum bei Capital.com wirklich anfängt:</p>${table(days)}<p>Nach Kalendermonat, Dubai-Zeit:</p>${table(Object.keys(months).sort().reverse().map(m => line(dfmt(m + '-01', { month: 'short', year: 'numeric' }), part(ts => TB.dayOf(ts).slice(0, 7) === m))))}</details>`;
+    return `<details class="metric control"><summary><span>Kontrolle mit Capital.com</span><b class="num">${bad ? 'Rest offen' : 'stimmt'}</b></summary><p>Dieselben Zeiträume wie bei Capital.com. „Mit Kosten“ enthält zusätzlich Finanzierung und Dividenden. In Klammern steht die Zahl der Abschlüsse, dort zählen Teilschließungen einzeln.</p>${table(roll)}${c.lost ? `<p>Ohne Trade im Tagebuch: ${pl(c.lost, 'Abschluss', 'Abschlüsse')}, ${d(c.lostSum)}. Der Betrag zählt in der Übersicht mit.</p>` : ''}${Math.abs(c.costLost) >= 0.01 ? `<p>Kosten ohne eindeutigen Trade: ${d(c.costLost)}. Auch sie zählen mit.</p>` : ''}${bad && c.gap != null ? `<p>Noch nicht erklärt: ${d(c.gap)}</p>` : ''}<p>Alles ab dem Beginn eines Tages bis jetzt. So siehst du, wo ein Zeitraum bei Capital.com wirklich anfängt:</p>${table(days)}<p>Nach Kalendermonat, Dubai-Zeit:</p>${table(Object.keys(months).sort().reverse().map(m => line(dfmt(m + '-01', { month: 'short', year: 'numeric' }), part(ts => TB.dayOf(ts).slice(0, 7) === m))))}</details>`;
   }
   /** Zugang zum Konto, nur im Windows-Programm. Die Eingaben gehen direkt an das Programm und werden hier nirgends gespeichert. */
   function vKonto() {
@@ -604,7 +605,7 @@
     if ($('#day')) C.dayChart($('#day'), today, data.now, data.trades.filter(t => TB.dayOf(t.entryTs) === today && t.net != null).map(t => ({ ts: t.entryTs, v: t.net, label: sign(t.net, 0) + nf(t.net, 0) })));
     if ($('#eq')) {
       // Kurze Zeiträume Trade für Trade, längere Tag für Tag
-      const p = ui.period, fine = p === 'd1' || p === 'd7', items = [...inPeriod(p).map(t => ({ ts: t.exitTs, v: t.net || 0 })), ...flowsIn(p).map(f => ({ ts: f.ts, v: f.amount }))].sort((a, b) => a.ts - b.ts);
+      const p = ui.period, fine = p === 'd1' || p === 'd7', items = [...inPeriod(p).map(t => ({ ts: t.exitTs, v: t.net || 0 })), ...[...flowsIn(p), ...restIn(p)].map(f => ({ ts: f.ts, v: f.amount }))].sort((a, b) => a.ts - b.ts);
       const label = ts => (p === 'd1' ? `${hm(ts)} Uhr` : short(TB.dayOf(ts))); let b = balanceBefore(p), last = null; const pts = [{ y: b, label: label(p === 'all' ? items[0].ts : since(p)) }];
       for (const x of items) { b += x.v; const d = TB.dayOf(x.ts); if (fine || d !== last) pts.push({ y: b, label: label(x.ts) }); else pts[pts.length - 1].y = b; last = d; }
       C.equity($('#eq'), pts, v => (Math.round(v) < 0 ? '−' : '') + nf(v, 0));
