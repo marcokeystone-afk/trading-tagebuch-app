@@ -48,11 +48,13 @@
     data = { salts: t.salts, trades, marks, rules, now: t.now, synced: t.syncedTs, breaks: TB.findBreaks(trades, rules, marks), checks, opened, state: TB.dayState(trades, today, rules, opened) };
   }
   function refreshReal() {
-    const now = Date.now(), day = TB.dayOf(now), rules = { ...TB.DEFAULT_RULES, ...user.rules }, trades = [...K.trades].sort((a, b) => a.entryTs - b.entryTs);
+    const now = Date.now(), day = TB.dayOf(now), rules = { ...TB.DEFAULT_RULES, ...user.rules }, trades = TB.group.build(K.trades, user.marks);
+    K.show(trades);
     if (day !== today) { today = day; resetPeriods(); }
-    const all = user.checks.filter(c => c.scene === 'real'), opened = all.filter(c => c.result === 'opened'), hit = TB.konto.match(opened, trades), marks = {};
-    for (const c of opened) if (hit[c.id]) marks[hit[c.id].id] = { place: c.place, setup: c.setup, form: c.form };                       // Was beim Check gesagt wurde, muss nicht noch einmal eingegeben werden
-    for (const id in user.marks) marks[id] = { ...marks[id], ...user.marks[id] };
+    const all = user.checks.filter(c => c.scene === 'real'), opened = all.filter(c => c.result === 'opened'), hit = TB.konto.match(opened, K.trades), said = {};
+    for (const c of opened) if (hit[c.id]) said[hit[c.id].id] = { place: c.place, setup: c.setup, form: c.form };                       // Was beim Check gesagt wurde, muss nicht noch einmal eingegeben werden
+    const marks = TB.group.marksOf(trades, said), own = TB.group.marksOf(trades, user.marks);
+    for (const id in own) marks[id] = { ...marks[id], ...own[id] };
     const checks = all.filter(c => TB.dayOf(c.ts) === today), waiting = opened.filter(c => !hit[c.id] && TB.dayOf(c.ts) === today);
     data = { trades, marks, rules, now, synced: K.synced, breaks: TB.findBreaks(trades, rules, marks), checks, opened: waiting, state: TB.dayState(trades, today, rules, waiting) };
   }
@@ -80,7 +82,7 @@
   /** Nur was der Kurschart eines Trades von der Marktlage zeigt, klein genug für den Abgleich. */
   const slimLage = t => { const m = K.candles(t.idx, K.lageFrom(t.entryTs), t.entryTs, false) && lage(t.idx, t.entryTs); return m && m.last ? { last: { c: m.last.c }, prev: m.prev, h1: { zones: ['long', 'short'].map(d => TB.lage.nearest(m, d)).filter(Boolean) } } : null; };
   const lageNow = idx => { const ts = Math.min(data.now, data.synced); return lage(idx, ts, !K && TB.dayOf(ts) === today ? data.salts[idx] : ''); };
-  const closed = () => data.trades.filter(t => !TB.isOpen(t)), byId = id => data.trades.find(t => t.id === id), good = t => !data.breaks[t.id].length;
+  const closed = () => data.trades.filter(t => !TB.isOpen(t)), byId = id => data.trades.find(t => t.id === id) || data.trades.find(t => t.legs && t.legs.some(l => l.id === id)), good = t => !data.breaks[t.id].length;
   const since = p => TB.periodFrom(p, data.now), inPeriod = p => { const s = since(p); return closed().filter(t => t.exitTs > s); };
   const flowsIn = p => { const s = since(p); return K ? K.flows.filter(f => f.ts > s) : []; }, net0 = l => TB.sum(l.map(t => t.net || 0));
   const balanceBefore = p => { const s = since(p), b = K ? K.start : S.START_BALANCE; return b == null ? null : b + net0(closed().filter(t => t.exitTs <= s)) + (K ? TB.sum(K.flows.filter(f => f.ts <= s).map(f => f.amount)) : 0); };
@@ -159,7 +161,7 @@
   }
   function gotPic(id, d) { shown.set(id, d); const b = $(`.shots [data-v="${id}"]`); if (b) b.innerHTML = picImg(id); }
   const picImg = id => shown.has(id) ? `<img src="data:image/jpeg;base64,${shown.get(id)}" alt="">` : '<span class="soft small">wird geladen</span>';
-  const picsOf = trade => Object.entries(user.pics).filter(([, p]) => p.trade === trade).sort((a, b) => a[1].ts - b[1].ts);
+  const picsOf = trade => Object.entries(user.pics).filter(([, p]) => { const t = byId(trade); return p.trade === trade || (t && TB.group.legsOf(t).some(l => l.id === p.trade)); }).sort((a, b) => a[1].ts - b[1].ts);
   const vPics = id => `<section class="card shotcard"><h2>Bilder</h2><div class="shots">${picsOf(id).map(([k, p]) => `<button type="button" data-act="pic" data-v="${k}" aria-label="Bild vom ${when(p.ts)} öffnen">${picImg(k)}</button>`).join('')}<label class="btn second">Bild anhängen<input type="file" id="picfile" data-id="${id}" accept="image/*" multiple></label></div>${picError ? `<p class="note">${esc(picError)}</p>` : host ? '<p class="soft small">Einen kopierten Screenshot fügst du mit Strg+V ein.</p>' : ''}</section>`;
   function finished() { link.busy = false; redraw(); if (again2) { again2 = false; soon(); } }
   if (host) host.addEventListener('message', e => {
@@ -184,7 +186,7 @@
   }
   /** Neuer Stand vom Konto. Einen offenen Kurschart nur neu zeichnen, wenn sich dieser Trade geändert hat. */
   function tookKonto(m) {
-    const was = data, had = !!K, r = route(), one = () => r[0] === 'trade' && JSON.stringify([byId(r[1]), data.marks[r[1]]]), before = one();
+    const was = data, had = !!K, r = route(), one = () => r[0] === 'trade' && JSON.stringify([byId(r[1]), data.marks[(byId(r[1]) || {}).id]]), before = one();
     if (m.snapshot) { takeSnapshot(JSON.parse(m.snapshot)); refresh(); soon(); }
     if (!had && K) { resetPeriods(); refresh(); return ck ? closeSheet() || draw() : draw(); }
     if (r[0] !== 'trade' || before !== one() || $('#price.wait')) redraw(); else stamp();
@@ -325,7 +327,7 @@
   function row(t) {
     const b = data.breaks[t.id], m = data.marks[t.id] || {};
     const sub = b.length ? b.filter(x => x !== 'manual' || b.length === 1).slice(0, 2).map(x => `<span class="tag">${TB.BREAKS[x]}</span>`).join('') : `<span class="soft small">${m.place ? 'Am Desk, nach Plan' : 'Noch nicht bewertet'}</span>`;
-    return `<a href="#trade-${t.id}"><span><b>${name(t)}</b> <span class="soft">${hm(t.entryTs)}</span><br>${sub}</span><span class="r"><b class="num">${usds(TB.isOpen(t) ? t.openNet : t.net)}</b><br><span class="soft small num">${TB.isOpen(t) ? 'offen' : t.risk ? rr(TB.rOf(t)) : t.stop != null ? 'Risiko fehlt' : 'Stop fehlt'}</span></span></a>`;
+    return `<a href="#trade-${t.id}"><span><b>${name(t)}</b> <span class="soft">${hm(t.entryTs)}${t.legs ? `, ${t.legs.length} Positionen` : ''}</span><br>${sub}</span><span class="r"><b class="num">${usds(TB.isOpen(t) ? t.openNet : t.net)}</b><br><span class="soft small num">${TB.isOpen(t) ? 'offen' : t.risk ? rr(TB.rOf(t)) : t.stop != null ? 'Risiko fehlt' : 'Stop fehlt'}</span></span></a>`;
   }
 
   // ── Übersicht ──
@@ -374,17 +376,26 @@
     <div class="body">${Object.entries(g).map(([d, ts]) => `<div><div class="day"><span>${dfmt(d, { weekday: 'short', day: 'numeric', month: 'long', year: 'numeric' })}</span><span class="num">${usds(TB.sum(ts.map(t => t.net ?? 0)))}</span></div><div class="card group"><div class="rows">${ts.map(row).join('')}</div></div></div>`).join('') || '<p class="note">Hier gibt es noch keine Trades.</p>'}${l.length > ui.shown ? '<button class="btn second" data-act="more">Ältere Trades zeigen</button>' : ''}</div>`;
   }
 
+  const gather = id => { const t = byId(id); if (t) TB.group.gather(t, user); };
+  /** Die einzelnen Positionen eines Trades und die Wahl, sie zusammenzufassen oder zu trennen. */
+  function vLegs(t) {
+    const legs = TB.group.legsOf(t), prev = TB.group.before(t, data.trades), many = legs.length > 1, size = v => v.toLocaleString('de-DE', { maximumFractionDigits: 3 }), parts = l => (l.exits || []).map(x => `<br>${hm(x.ts)} Uhr: ${size(x.size)} zu ${px(x.level)} geschlossen`).join('');
+    if (!many && !prev && !parts(t)) return '';
+    const leg = (l, i) => `<div><span><b>${hm(l.entryTs)} Uhr</b> zu ${px(l.entry)}<br><span class="soft small">Größe ${size(l.size)}, ${TB.isOpen(l) ? 'noch offen' : `Ausstieg ${hm(l.exitTs)} Uhr zu ${px(l.exit)}`}, Stop ${px(l.stop)}${parts(l)}</span></span><span class="r"><b class="num">${usds(TB.isOpen(l) ? l.openNet : l.net)}</b>${i ? `<br><button type="button" class="link" data-act="split" data-v="${esc(l.id)}">Abtrennen</button>` : ''}</span></div>`;
+    return `<section class="card"><h2>${many ? `Ein Trade aus ${legs.length} Positionen` : 'Position'}</h2><div class="rows">${legs.map(leg).join('')}</div>${prev ? `<div class="chips" style="margin-top:12px"><button type="button" class="btn second" data-act="join" data-id="${esc(t.id)}" data-v="${esc(prev.id)}">Mit dem Trade von ${hm(prev.entryTs)} Uhr zusammenfassen</button></div>` : ''}</section>`;
+  }
   const TAGS = ['Ausbruch sauber', 'Zu spät rein', 'Nachrichten', 'Ungeduld', 'Frust', 'Müde'];
   function vTrade(id) {
     const t = byId(id); if (!t) return `<div class="top"><h1>${K ? 'Diesen Trade gibt es hier nicht.' : 'Diesen Trade gibt es in der gewählten Beispielsituation nicht.'}</h1></div><div class="body"><a class="back" href="#trades">Zu den Trades</a></div>`;
-    const day = TB.dayOf(t.entryTs), b = data.breaks[id], n = user.notes[id] || { text: '', tags: [] }, op = TB.isOpen(t), cell = (l, v, s) => `<div><dt>${l}</dt><dd class="num">${v}</dd>${s ? `<div class="small">${s}</div>` : ''}</div>`;
+    id = t.id;
+    const day = TB.dayOf(t.entryTs), b = data.breaks[id], n = TB.group.noteOf(t, user.notes), op = TB.isOpen(t), cell = (l, v, s) => `<div><dt>${l}</dt><dd class="num">${v}</dd>${s ? `<div class="small">${s}</div>` : ''}</div>`;
     return `<div class="top trade"><div><a class="back" href="#trades">‹ Trades</a><div class="huge name">${name(t)}</div><div class="soft">${phone() ? dfmt(day, { weekday: 'short', day: 'numeric', month: 'short' }) : full(day)}, ${hm(t.entryTs)} ${op ? 'Uhr, noch offen' : `bis ${hm(t.exitTs)} Uhr`}</div></div><div class="huge num">${hero(op ? t.openNet : t.net, true)}</div></div>
     <div class="body"><section class="card"><div class="price" id="price"></div><div class="chips" style="margin-top:12px"><button type="button" class="pick" data-act="levels" aria-pressed="${ui.levels}">Zonen und Vortag</button></div></section>
-      <dl class="kpis card">${cell('Ergebnis in R', op ? 'offen' : rr(TB.rOf(t)), t.risk || op ? '' : t.stop != null ? 'Das Risiko ließ sich nicht berechnen' : 'Capital.com nennt keinen Stop')}${cell('Risiko', usd(t.risk))}${cell('Zwischendurch im Plus', op ? 'offen' : usds(t.mfe))}${cell('Zwischendurch im Minus', op ? 'offen' : usd(neg(t.mae)))}${cell('Dauer', op ? 'offen' : dur((t.exitTs - t.entryTs) / TB.MIN))}</dl>
+      <dl class="kpis card">${cell('Ergebnis in R', op ? 'offen' : rr(TB.rOf(t)), t.risk || op ? '' : t.stop != null ? 'Das Risiko ließ sich nicht berechnen' : 'Capital.com nennt keinen Stop')}${cell('Risiko', usd(t.risk))}${cell('Zwischendurch im Plus', op ? 'offen' : usds(t.mfe), t.legs && t.mfe != null ? 'höchstens, Positionen addiert' : '')}${cell('Zwischendurch im Minus', op ? 'offen' : usd(neg(t.mae)), t.legs && t.mae != null ? 'höchstens, Positionen addiert' : '')}${cell('Dauer', op ? 'offen' : dur((t.exitTs - t.entryTs) / TB.MIN))}</dl>
       <div class="three"><section class="card"><h2>Bewertung</h2>${rating(t)}<p class="soft small" style="margin-top:12px">Welcher Einstieg war es?</p>${setupPick(t)}<div style="margin-top:12px">${b.length ? b.map(x => `<span class="tag">${TB.BREAKS[x]}</span>`).join('') : '<span class="tag ok">Alle Regeln eingehalten</span>'}</div></section>
-      <section class="card"><h2>Kurse</h2><div class="rows"><div><span>Einstieg</span><b class="num">${px(t.entry)}</b></div><div><span>Stop</span><b class="num">${px(t.stop)}</b></div><div><span>Ausstieg</span><b class="num">${op ? 'offen' : px(t.exit)}</b></div><div><span>Spread, geschätzt</span><b class="num">${usd(neg(t.spreadCost))}</b></div></div></section>
+      <section class="card"><h2>Kurse</h2><div class="rows"><div><span>Einstieg${t.legs ? ' im Schnitt' : ''}</span><b class="num">${px(t.entry)}</b></div><div><span>Stop${t.legs ? ' im Schnitt' : ''}</span><b class="num">${px(t.stop)}</b></div><div><span>Ausstieg${t.legs ? ' im Schnitt' : ''}</span><b class="num">${op ? 'offen' : px(t.exit)}</b></div><div><span>Spread, geschätzt</span><b class="num">${usd(neg(t.spreadCost))}</b></div></div></section>
       <section class="card"><h2>Notiz</h2><div class="chips" style="margin:12px 0">${TAGS.map(x => `<button type="button" class="pick" data-act="tag" data-id="${id}" data-v="${x}" aria-pressed="${n.tags.includes(x)}">${x}</button>`).join('')}</div><textarea id="note" data-id="${id}" aria-label="Notiz" placeholder="Was hast du gesehen, was hast du gefühlt?">${esc(n.text)}</textarea></section></div>
-      ${K ? vPics(id) : ''}
+      ${K ? vLegs(t) + vPics(id) : ''}
     </div>`;
   }
 
@@ -422,7 +433,7 @@
         m('Risiko im Schnitt', usd(s.avgRisk), 'Durchschnittlicher Betrag zwischen Einstieg und Stop.'),
         m('Höchstes Risiko', usd(s.maxRisk), `Dein Limit liegt bei ${usd(data.rules.maxRisk)}.`)])}
       ${sec('Ausführung', [
-        m('Zwischendurch im Plus', rr(s.mfeR, 2), 'Wie weit ein Trade im Schnitt höchstens für dich lief.'),
+        m('Zwischendurch im Plus', rr(s.mfeR, 2), 'Wie weit ein Trade im Schnitt höchstens für dich lief. Bei mehreren Positionen sind deren Höchststände addiert, der echte Wert kann etwas kleiner sein.'),
         m('Zwischendurch im Minus', rr(s.maeR == null ? null : -s.maeR, 2), 'Wie weit ein Trade im Schnitt höchstens gegen dich lief. Nahe −1 heißt: oft kurz vor dem Stop.'),
         m('Mitgenommener Gewinn', pc(s.capture), 'Welchen Teil der möglichen Bewegung du bei Gewinntrades behalten hast.'),
         m('Dauer bei Gewinn', dur(s.durWin), 'Wie lange du Gewinner hältst.'),
@@ -516,7 +527,7 @@
     if (!host) return '';
     const p = t => `<p class="soft">${t}</p>`, bad = t => (t ? `<p class="neg" role="alert">${esc(t)}</p>` : ''), f = (id, l, type) => `<input type="${type}" id="${id}" aria-label="${l}" placeholder="${l}" autocomplete="off" spellcheck="false">`;
     if (!acct.login) return `<section class="card abgleich"><h2>Capital.com</h2>${p('Hier hinterlegst du den API-Schlüssel deines Kontos. Er liegt nur in der Windows-Anmeldeinformationsverwaltung auf diesem PC. Das Tagebuch liest nur: Aufträge sind im Programm gesperrt.')}${f('capkey', 'API-Schlüssel', 'password')}${f('capuser', 'E-Mail-Adresse bei Capital.com', 'text')}${f('cappass', 'Kennwort des API-Schlüssels', 'password')}<div class="chips"><button type="button" class="btn" data-act="capital" ${acct.wait ? 'disabled' : ''}>${acct.wait ? 'Prüft den Zugang …' : 'Verbinden'}</button></div>${bad(acct.formError)}</section>`;
-    const n = K ? K.trades.length : 0, off = K && K.account.currency && K.account.currency !== 'USD';
+    const n = K ? data.trades.length : 0, off = K && K.account.currency && K.account.currency !== 'USD';
     return `<section class="card abgleich"><h2>Capital.com</h2>${p(acct.progress ? `Lädt noch: ${esc(acct.progress)}` : K ? `Verbunden. ${pl(n, 'Trade', 'Trades')} ${K.control && K.control.from ? `seit ${dfmt(TB.dayOf(K.control.from), { day: 'numeric', month: 'long', year: 'numeric' })}` : ''}, ${stand()}.` : 'Verbunden. Die ersten Daten werden geladen …')}${off ? `<p class="note">Dieses Konto läuft in ${esc(K.account.currency)}. Beträge tragen trotzdem ein $, deine Limits passen dann nicht.</p>` : ''}${control()}${K && K.notes.length ? `<details class="metric"><summary><span>Was fehlt</span><b class="num">${K.notes.length}</b></summary><p>${K.notes.map(esc).join('<br>')}</p></details>` : ''}<div class="chips">${acct.error ? '<button type="button" class="btn" data-act="capitalretry">Noch einmal</button>' : ''}${K ? '<button type="button" class="btn second" data-act="report">Prüfbericht speichern</button>' : ''}<button type="button" class="btn second" data-act="capitaloff">${ui.sureOff ? 'Zugang wirklich löschen?' : 'Zugang löschen'}</button></div>${bad(acct.error)}</section>`;
   }
   function vMore() {
@@ -618,12 +629,15 @@
     period: v => { ui.period = v; }, ap: v => { ui.ap = v; }, part: v => { ui.part = v; }, dim: v => { ui.dim = v; }, month: v => { ui.month = v; }, lage: v => { ui.lage = v; }, levels: () => { ui.levels = !ui.levels; }, week: v => { ui.week = v; },
     filter: v => { ui.filter = v; ui.shown = 40; }, more: () => { ui.shown += 60; }, allDays: () => { ui.day = null; },
     calday: v => { ui.day = v; location.hash = 'trades'; }, look: v => { look = v; store(LOOK, v); applyLook(); }, scene: v => { user.scene = v; save(); },
-    mark: (v, d) => { const cur = (data.marks[d.id] || {})[d.k]; const m = user.marks[d.id] ||= {}; m[d.k] = cur === v ? null : v; if (d.k === 'setup' && (data.marks[d.id] || {}).form) m.form = null; save(); },
+    mark: (v, d) => { const cur = (data.marks[d.id] || {})[d.k]; gather(d.id); const m = user.marks[d.id] ||= {}; m[d.k] = cur === v ? null : v; if (d.k === 'setup' && (data.marks[d.id] || {}).form) m.form = null; save(); },
     regeltest: () => startTest(),
-    assign: (v, d) => { (user.marks[d.id] ||= {}).setup = v; ui.assigned = d.id; save(); },
-    tag: (v, d) => { const n = user.notes[d.id] ||= { text: '', tags: [] }; n.tags = n.tags.includes(v) ? n.tags.filter(x => x !== v) : [...n.tags, v]; save(); },
+    // Von Hand zusammenfassen gilt für jede Position des späteren Trades, trennen nur für die eine
+    join: (v, d) => { for (const l of TB.group.legsOf(byId(d.id))) (user.marks[l.id] ||= {}).join = v; save(); refresh(); location.replace('#trade-' + byId(v).id); },
+    split: v => { (user.marks[v] ||= {}).join = v; save(); },
+    assign: (v, d) => { gather(d.id); (user.marks[d.id] ||= {}).setup = v; ui.assigned = d.id; save(); },
+    tag: (v, d) => { gather(d.id); const n = user.notes[d.id] ||= { text: '', tags: [] }; n.tags = n.tags.includes(v) ? n.tags.filter(x => x !== v) : [...n.tags, v]; save(); },
     undo: v => { user.checks = user.checks.filter(c => c.id !== v); save(); },
-    csv: () => tell({ type: 'csv', text: TB.csv(data.trades, data.breaks, data.marks, user.notes) }), backups: () => tell({ type: 'backups' }),
+    csv: () => tell({ type: 'csv', text: TB.csv(data.trades, data.breaks, data.marks, Object.fromEntries(data.trades.map(t => [t.id, TB.group.noteOf(t, user.notes)]))) }), backups: () => tell({ type: 'backups' }),
     connect: () => { link.typed = $('#client').value; hostStep({ type: 'connect', client: link.typed }); }, disconnect: () => hostStep({ type: 'disconnect' }), pair: () => hostStep({ type: 'pair', text: mine() }), unpair: () => hostStep({ type: 'unpair' }),
     qrdone: () => { link.qr = ''; }, syncnow: () => { sync(); }, phonesign: () => { Y.phone.signIn(); }, phoneunpair: () => { Y.phone.unpair(); localStorage.removeItem(SNAP); localStorage.removeItem(REAL); K = null; today = S.TODAY; resetPeriods(); Object.assign(link, { last: null, error: '', done: '' }); },
     phonepair: () => { link.error = pairWith($('#paircode').value); },
@@ -657,9 +671,9 @@
     if (t.id === 'ckrisk' && ck) { ck.risk = +t.value > 0 ? +t.value : null; setTimeout(() => ck && sheet()); }
     if (t.dataset.rule) { const n = Math.floor(+t.value); if (n >= 1) { user.rules[t.dataset.rule] = n; save(); refresh(); } t.value = data.rules[t.dataset.rule]; }
   });
-  document.addEventListener('input', e => { if (e.target.id === 'note') { (user.notes[e.target.dataset.id] ||= { text: '', tags: [] }).text = e.target.value; save(); } });
+  document.addEventListener('input', e => { if (e.target.id === 'note') { gather(e.target.dataset.id); (user.notes[e.target.dataset.id] ||= { text: '', tags: [] }).text = e.target.value; save(); } });
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && ck) closeSheet(); });
-  document.addEventListener('paste', e => { const r = route(), l = [...(e.clipboardData ? e.clipboardData.files : [])].filter(f => f.type.startsWith('image/')); if (K && !ck && r[0] === 'trade' && byId(r[1]) && l.length) { e.preventDefault(); addPics(l, r[1]); } });
+  document.addEventListener('paste', e => { const r = route(), l = [...(e.clipboardData ? e.clipboardData.files : [])].filter(f => f.type.startsWith('image/')); if (K && !ck && r[0] === 'trade' && byId(r[1]) && l.length) { e.preventDefault(); addPics(l, byId(r[1]).id); } });
   addEventListener('hashchange', () => { if (ck) closeSheet(); if (route()[0] !== 'trades' && route()[0] !== 'trade') ui.day = null; draw(true); });
   let w = innerWidth; addEventListener('resize', () => { if (innerWidth !== w) { w = innerWidth; if (!/TEXTAREA|INPUT/.test(document.activeElement.tagName)) draw(); } });
 

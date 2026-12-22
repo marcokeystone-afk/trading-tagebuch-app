@@ -27,7 +27,7 @@
   }
 
   function create() {
-    const me = { trades: [], flows: [], notes: [], spread: {}, account: {}, synced: 0, fine: 0, control: null, history: {}, test: null, MARKETS, STEP };
+    const me = { trades: [], view: null, flows: [], notes: [], spread: {}, account: {}, synced: 0, fine: 0, control: null, history: {}, test: null, MARKETS, STEP };
     let bars = {}, extra = [], charts = [];
     /** Übernimmt einen Stand. Ohne Kurse bleiben die bisherigen stehen. */
     me.take = s => {
@@ -35,7 +35,12 @@
       Object.assign(me, { trades: s.trades, notes: s.notes || [], spread: s.spread || {}, account: s.account || {}, synced: s.synced, control: s.control || null, history: s.history || {}, test: s.test || null, flows: (s.flows || []).map(f => ({ ts: f.ts, day: TB.dayOf(f.ts), amount: f.amount })) });
       if (s.bars) { bars = Object.fromEntries(Object.entries(s.bars).map(([k, l]) => [k, unpack(l)])); me.fine = s.fine || 0; }
       if (s.charts) charts = s.charts.map(c => ({ ...c, bars: unpack(c.bars) }));
-      const net = TB.sum(s.trades.map(t => t.net || 0)) + TB.sum(me.flows.map(f => f.amount));
+      me.show(s.trades);
+    };
+    /** Die Trades, wie sie gezeigt werden: mehrere Positionen können einer sein. Der Anfangsstand rechnet nur mit abgeschlossenen. */
+    me.show = trades => {
+      me.view = trades;
+      const net = TB.sum(trades.map(t => t.net || 0)) + TB.sum(me.flows.map(f => f.amount));
       me.start = me.account.cash == null ? null : me.account.cash - net;
     };
     me.addBars = k => { extra = [...extra.filter(x => x.epic !== k.epic).slice(-6), { ...k, bars: unpack(k.bars) }]; };
@@ -53,7 +58,7 @@
     /** Zonen und Vortag eines Trades, wenn der PC sie mitgeschickt hat. */
     me.savedLage = (idx, ts) => (charts.find(c => c.epic === idx && c.ts === ts) || {}).lage || null;
     /** Kurscharts abgeschlossener Trades, für die das iPhone selbst keine feinen Kurse mehr hat. */
-    const chartsFor = (now, fine, lageOf) => me.trades.filter(t => t.exitTs != null).flatMap(t => {
+    const chartsFor = (now, fine, lageOf) => (me.view || me.trades).filter(t => t.exitTs != null).flatMap(t => {
       const { from, to } = me.window(t, now), l = from < fine && me.candles(t.idx, from, to, true);
       return l && l.length ? [{ epic: t.idx, ts: t.entryTs, from, to, bars: l.map(pack), lage: lageOf ? lageOf(t) : null }] : [];
     });

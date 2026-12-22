@@ -65,6 +65,9 @@
   /** Ergebnis im Verhältnis zum geplanten Risiko. Ohne Stop gibt es kein R. */
   const rOf = t => (t.risk > 0 && t.net != null ? t.net / t.risk : null);
 
+  /** Die einzelnen Positionen eines Trades, siehe gruppe.js. */
+  const legs = t => t.legs || [t];
+
   // ── Regelbrüche ──
   const BREAKS = {
     early: 'Vor Ende der Range',
@@ -89,7 +92,7 @@
         if (m.setup === 'break' && t.entryTs < rangeEnd) b.push('early'); // Nur als Ausbruch zugeordnete Trades warten auf die Range
         if (i >= rules.maxTrades) b.push('tooMany');
         if (closed.filter(x => x.exitReason === 'stop').length >= rules.maxStops) b.push('afterStop');
-        if (-closed.reduce((s, x) => s + (x.net || 0), 0) >= rules.maxLoss) b.push('afterLoss');
+        if (-list.filter(x => x !== t).flatMap(legs).reduce((s, x) => s + (x.exitTs != null && x.exitTs <= t.entryTs ? x.net || 0 : 0), 0) >= rules.maxLoss) b.push('afterLoss');
         if (t.risk != null && t.risk > rules.maxRisk + 0.5) b.push('risk');
         if (m.place === 'away') b.push('away');
         if (TIMED.includes(m.setup) && !tradable(t.entryTs, t.idx)) b.push('offTime');
@@ -199,14 +202,14 @@
   /** counted: am iPhone als „eröffnet“ bestätigte Trades, die der PC noch nicht kennt: [{ risk }] */
   function dayState(trades, day, rules, counted) {
     const list = trades.filter(t => dayOf(t.entryTs) === day), closed = list.filter(t => !isOpen(t)), open = list.filter(isOpen), extra = counted || [];
-    const net = sum(closed.map(t => t.net || 0)), stops = closed.filter(t => t.exitReason === 'stop').length;
-    const openRisk = sum(open.map(t => t.risk || 0)) + sum(extra.map(c => c.risk || 0));
+    const net = sum(list.flatMap(legs).map(t => (isOpen(t) ? 0 : t.net || 0))), stops = closed.filter(t => t.exitReason === 'stop').length;
+    const openRisk = sum(open.flatMap(legs).filter(isOpen).map(t => t.risk || 0)) + sum(extra.map(c => c.risk || 0));
     const count = list.length + extra.length;
     let stopReason = null;
     if (stops >= rules.maxStops) stopReason = 'stop';
     else if (-net >= rules.maxLoss) stopReason = 'loss';
     else if (count >= rules.maxTrades) stopReason = 'count';
-    const unknown = open.filter(t => t.risk == null).length + closed.filter(t => t.net == null).length; // Risiko oder Ergebnis fehlt: Das Limit lässt sich nicht sicher prüfen
+    const unknown = open.filter(t => legs(t).some(l => (isOpen(l) ? l.risk : l.net) == null)).length + closed.filter(t => t.net == null).length; // Risiko oder Ergebnis fehlt: Das Limit lässt sich nicht sicher prüfen
     return { count, net, stops, openRisk, unknown, left: stopReason ? 0 : rules.maxTrades - count, stopReason,
       budget: Math.max(0, rules.maxLoss + Math.min(0, net) - openRisk) };
   }
@@ -243,7 +246,7 @@
     return [head.join(';'), ...rows].join('\r\n') + '\r\n';
   }
 
-  const VERSION = '0.8.2'; // Gleich in Directory.Build.props und sw.js, ein Test prüft das
+  const VERSION = '0.9.0'; // Gleich in Directory.Build.props und sw.js, ein Test prüft das
   root.TB = root.TB || {};
   Object.assign(root.TB, { VERSION, market, DUBAI, AMS, MIN, DAY, DEFAULT_RULES, BREAKS, ENTRIES, ASK, early, asks, TIMED, TIMES, HOURS, hours, session, tradable, parts, dayOf, zoned, asiaRange, addDays, weekday, monday, isOpen, rOf, findBreaks, stats, drawdown, roi, confidence, groupBy, periodFrom, dayState, check, csv, sum, mean });
   if (typeof module !== 'undefined') module.exports = root.TB;

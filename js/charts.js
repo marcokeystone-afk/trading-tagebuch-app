@@ -87,8 +87,12 @@
     }
     s.createPriceLine({ price: t.entry, color: ink, lineWidth: 1, lineStyle: 2, title: small ? '' : 'Einstieg' });
     if (t.stop != null) s.createPriceLine({ price: t.stop, color: css('--loss'), lineWidth: 1, lineStyle: 2, title: small ? '' : 'Stop' });
-    const long = t.dir === 'long', at = ts => sec(ts - TB.sample.STEP), marks = [{ time: at(t.entryTs), position: long ? 'belowBar' : 'aboveBar', shape: long ? 'arrowUp' : 'arrowDown', color: ink, text: 'Einstieg' }];
-    if (t.exitTs != null) marks.push({ time: at(t.exitTs), position: long ? 'aboveBar' : 'belowBar', shape: 'circle', color: ink, text: 'Ausstieg' });
+    // Bei mehreren Positionen jeder Ein- und Ausstieg für sich, beschriftet nur der erste Einstieg und der letzte Ausstieg
+    const shift = t.salt === undefined ? 0 : TB.sample.STEP, long = t.dir === 'long', at = ts => Math.floor(sec(ts - shift) / 300) * 300, legs = t.legs || [t], marks = [];
+    const put = (list, look, name) => { const l = [...new Set(list.map(at))].sort((a, b) => a - b), k = name === 'Einstieg' ? 0 : l.length - 1; l.forEach((time, i) => marks.push({ time, color: ink, ...look, text: i !== k ? '' : list.length > 1 ? `${list.length} ${name}e` : name })); };
+    put(legs.map(l => l.entryTs), { position: long ? 'belowBar' : 'aboveBar', shape: long ? 'arrowUp' : 'arrowDown' }, 'Einstieg');
+    put(legs.flatMap(l => (l.exits ? l.exits.map(x => x.ts) : l.exitTs != null ? [l.exitTs] : [])), { position: long ? 'aboveBar' : 'belowBar', shape: 'circle' }, 'Ausstieg');
+    marks.sort((a, b) => a.time - b.time);
     L.createSeriesMarkers(s, marks);
     chart.timeScale().fitContent();
   }
