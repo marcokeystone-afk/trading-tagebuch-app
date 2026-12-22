@@ -127,7 +127,7 @@
   const spreadOf = idx => (K ? K.spread[idx] : S.IDX[idx].spread);
 
   // ── Abgleich zwischen PC und iPhone ──
-  const ready = () => (host ? link.account && link.paired : hosted && Y.phone.pairing() && Y.phone.signedIn()), mine = () => JSON.stringify({ v: 1, sent: Date.now(), entries, app: TB.VERSION, ...(host ? { login: !!acct.login || !!K } : {}), ...(host && K ? { konto: { ...K.pack(Date.now(), slimLage), test, facts: slimFacts(Date.now()) } } : {}) });
+  const ready = () => (host ? link.account && link.paired : hosted && Y.phone.pairing() && Y.phone.signedIn()), mine = () => JSON.stringify({ v: 1, sent: Date.now(), entries, app: TB.VERSION, ...(host ? { login: !!acct.login || !!K } : {}), ...(host && K ? { konto: { ...K.pack(Date.now(), slimLage), test, insight, facts: slimFacts(Date.now()) } } : {}) });
   function take(theirs) {
     const all = Y.merge(entries, theirs.entries), changed = JSON.stringify(Y.flatten(Y.expand(all, ''))) !== JSON.stringify(Y.flatten(Y.expand(entries, '')));
     entries = all; store(ENTRIES, entries);
@@ -271,6 +271,21 @@
     const line = w => `<span><b>${esc(w.title)}</b><br><span class="soft small">${esc(w.text)}</span></span><span class="soft small num">${hm(w.ts)}</span>`;
     return `<section class="card" id="warn"><h2>Warnungen heute</h2><div class="rows">${l.map(w => (w.trade ? `<a href="#trade-${esc(w.trade)}">${line(w)}</a>` : `<div>${line(w)}</div>`)).join('')}</div></section>`;
   }
+  // ── KI-Assistent: Das Programm rechnet, die KI liest nur die Zusammenfassung. Er läuft auf dem PC, das iPhone zeigt das Ergebnis ──
+  const KI = 'tagebuch333.ki.verhalten'; let ki = { ...((host && window.TB_HOST.ki) || {}) }, insight = host ? load(KI, null) : null, kiTried = false;
+  /** Trades vor dem 22.12.2026: Sie zählen nicht für Einstiegsarten, zeigen aber, wie gehandelt wurde. */
+  const oldFacts = () => TB.verhalten.read(data.trades.filter(t => t.entryTs < TB.FRESH));
+  function askKi() {
+    const f = oldFacts(); if (!host || !ki.login || ki.busy || f.n < 30) return;
+    kiTried = true; ki.busy = true; ki.error = ''; ki.asked = f; tell({ type: 'kiVerhalten', facts: f });
+  }
+  /** Fragt von selbst, einmal und erst, wenn der Verlauf vollständig geladen ist. Nach einem Fehler erst wieder beim nächsten Start oder von Hand. */
+  function autoKi() { if (host && K && !insight && !kiTried && !acct.busy && !acct.progress && !acct.error) askKi(); }
+  function gotInsight(m) {
+    const f = ki.asked; Object.assign(ki, m.ki, { error: m.error || '', asked: null });
+    if (m.result && f) { insight = { at: Date.now(), ...f, ...TB.verhalten.check(JSON.parse(m.result), f.facts) }; store(KI, insight); soon(); if (insight.findings.length) tell({ type: 'remind', title: 'Dein Assistent hat etwas gefunden', text: `${insight.findings[0].title}. Mehr unter Auswertung, Assistent.` }); }
+    redraw();
+  }
   function remindPics() {
     if (!host || !K) return;
     for (const x of slots(ts => Date.now() - ts < NEAR)) {
@@ -319,6 +334,9 @@
     if (m.step === 'klemme') return gotClip(m);
     if (m.step === 'bild') { const mine = fresh && fresh.id === m.id; if (m.data) { gotPic(m.id, m.data); if (mine && !fresh.ok) { fresh.ok = true; announce(); } return; } if (!m.error) { setTimeout(() => asked2.delete(m.id), 5000); return; } shown.delete(m.id); delete user.pics[m.id]; save(); picError = m.error; if (mine) { if (fresh.keys) failed(); fresh = null; } return redraw(); }
     if (m.step === 'bilder') { if (m.error) link.error = m.error; if (m.result) { asked2.clear(); redraw(); } return; }
+    if (m.step === 'ki') { Object.assign(ki, m.ki); return redraw(); }
+    if (m.step === 'kiverhalten') return gotInsight(m);
+    if (m.step === 'kizugang') { Object.assign(ki, m.ki, { wait: false, formError: m.error || '' }); if (!m.error) { kiTried = false; autoKi(); } return draw(); }
     if (m.step === 'zugang') { acct.wait = false; acct.formError = m.error || ''; return draw(); }
     Object.assign(link, m.sync); link.error = m.error || '';
     if (m.step === 'koppeln' && m.result) link.qr = m.result;
@@ -335,6 +353,7 @@
   function tookKonto(m) {
     const was = data, had = !!K, r = route(), one = () => r[0] === 'trade' && JSON.stringify([byId(r[1]), data.marks[(byId(r[1]) || {}).id]]), before = one();
     if (m.snapshot) { takeSnapshot(JSON.parse(m.snapshot)); refresh(); record(); placePics(); if (!remindWarn()) remindPics(); soon(); } // Eine Meldung nach der anderen, die Erinnerung ans Bild kommt sonst mit dem nächsten Stand
+    autoKi();
     if (!had && K) { resetPeriods(); refresh(); return ck ? closeSheet() || draw() : draw(); }
     if (r[0] !== 'trade' || before !== one() || $('#price.wait')) redraw(); else stamp();
     announce();
@@ -590,10 +609,27 @@
 
   // ── Auswertung ──
   function vAnalysis() {
-    const parts = seg('part', [['zahlen', 'Kennzahlen'], ['muster', 'Muster'], ['woche', 'Woche']], ui.part);
+    const parts = seg('part', [['zahlen', 'Kennzahlen'], ['muster', 'Muster'], ['woche', 'Woche'], ['ki', 'Assistent']], ui.part);
+    if (ui.part === 'ki') return vInsight(parts);
     if (ui.part === 'woche') return week(parts);
     const list = inPeriod(ui.ap), s = TB.stats(list, balanceBefore(ui.ap), flowsIn(ui.ap), restIn(ui.ap)), per = seg('ap', [['fresh', phone() ? 'Neu' : 'Neu ab 22. Dez.'], ...PERIODS()], ui.ap);
     return ui.part === 'zahlen' ? numbers(list, s, parts, per) : patterns(list, parts, per);
+  }
+  const LEVEL = { fakt: ['ok', 'gezählt'], klar: ['ok', 'deutlich'], moeglich: ['', 'kann Zufall sein'], offen: ['', 'offen'] };
+  function vInsight(parts) {
+    const r = host ? insight : K && K.insight, top = (h, x) => `<div class="top"><div><h1>Dein Assistent</h1><div class="huge name">${h}</div><div class="soft">${x}</div></div>${parts}</div>`, card = x => `<section class="card">${x}</section>`;
+    const state = `${ki.busy ? '<p class="note" role="status">Die KI liest gerade deine Zusammenfassung. Das dauert meist ein bis drei Minuten.</p>' : ''}${ki.error ? `<p class="neg" role="alert">${esc(ki.error)}</p>` : ''}`;
+    if (!K) return `${top('Noch nicht bereit', 'Er braucht dein echtes Konto.')}<div class="body">${card('<p class="soft">Mit den Beispieldaten arbeitet der Assistent nicht.</p>')}</div>`;
+    const again = l => (host && ki.login && !ki.busy ? `<div class="chips"><button type="button" class="btn${r ? ' second' : ''}" data-act="kirun">${l}</button></div>` : '');
+    if (!r) {
+      const f = oldFacts(), why = !host ? 'Er läuft auf dem PC. Das Ergebnis erscheint danach auch hier.' : !ki.login ? 'Hinterlege zuerst deinen Schlüssel von Anthropic in den Einstellungen.' : f.n < 30 ? 'Für eine Auswertung braucht er mindestens 30 abgeschlossene Trades vor dem 22. Dezember.' : 'Er beginnt von selbst, sobald dein Verlauf vollständig geladen ist.';
+      return `${top('Noch keine Auswertung', why)}<div class="body">${state || ki.login || !host ? state && card(state) : card('<a class="btn" href="#mehr">Zu den Einstellungen</a>')}${ki.error ? again('Noch einmal versuchen') : ''}</div>`;
+    }
+    const by = Object.fromEntries(r.facts.map(f => [f.id, f])), fact = f => `<div><span>${esc(f.label)}<br><span class="soft small">${esc(f.text)}</span></span><span class="tag ${LEVEL[f.level][0]}">${LEVEL[f.level][1]}</span></div>`;
+    return `${top(r.findings.length ? pl(r.findings.length, 'Auffälligkeit', 'Auffälligkeiten') : 'Nichts Auffälliges', `${pl(r.n, 'Trade', 'Trades')} vom ${short(r.from)} bis ${short(r.to)}, gelesen am ${short(TB.dayOf(r.at))}`)}<div class="body">${state && card(state)}
+      ${r.findings.map(x => `<section class="card finding"><h2>${esc(x.title)}</h2><p>${esc(x.text)}</p><p class="note"><b>Zum Ausprobieren:</b> ${esc(x.tip)}</p><div class="rows proof">${x.facts.map(i => fact(by[i])).join('')}</div></section>`).join('')}
+      <p class="soft small" style="padding:0 4px">Die Zahlen hat das Programm gerechnet. Text und Vorschläge stammen von der KI und sind eine Einschätzung. Ein Unterschied zeigt nicht, woran er liegt.${r.dropped ? ` ${r.dropped === 1 ? 'Eine Aussage wurde' : `${r.dropped} Aussagen wurden`} weggelassen, weil sie nicht zu den Zahlen passt${r.dropped === 1 ? 'e' : 'en'}.` : ''}</p>
+      <details class="card metric"><summary><span>Alles, was die KI bekommen hat</span><b class="num">${r.facts.length}</b></summary><div class="rows proof">${r.facts.map(fact).join('')}</div></details>${again('Neu auswerten')}</div>`;
   }
   function numbers(list, s, parts, per) {
     const conf = TB.confidence(s), span = s.ci ? `zwischen ${rr(s.ci[0], 2)} und ${rr(s.ci[1], 2)}` : '';
@@ -722,6 +758,13 @@
     const n = K ? data.trades.length : 0, off = K && K.account.currency && K.account.currency !== 'USD';
     return `<section class="card abgleich"><h2>Capital.com</h2>${p(acct.progress ? `Lädt noch: ${esc(acct.progress)}` : K ? `Verbunden. ${pl(n, 'Trade', 'Trades')} ${K.control && K.control.from ? `seit ${dfmt(TB.dayOf(K.control.from), { day: 'numeric', month: 'long', year: 'numeric' })}` : ''}, ${stand()}.` : 'Verbunden. Die ersten Daten werden geladen …')}${off ? `<p class="note">Dieses Konto läuft in ${esc(K.account.currency)}. Beträge tragen trotzdem ein $, deine Limits passen dann nicht.</p>` : ''}${control()}${K && K.notes.length ? `<details class="metric"><summary><span>Was fehlt</span><b class="num">${K.notes.length}</b></summary><p>${K.notes.map(esc).join('<br>')}</p></details>` : ''}<div class="chips">${acct.error ? '<button type="button" class="btn" data-act="capitalretry">Noch einmal</button>' : ''}${K ? '<button type="button" class="btn second" data-act="report">Prüfbericht speichern</button><button type="button" class="btn second" data-act="prices">Kurse zum Vergleich speichern</button>' : ''}<button type="button" class="btn second" data-act="capitaloff">${ui.sureOff ? 'Zugang wirklich löschen?' : 'Zugang löschen'}</button></div>${bad(acct.error)}</section>`;
   }
+  /** Zugang zur KI, nur im Windows-Programm. Der Schlüssel geht direkt an das Programm und wird hier nirgends gespeichert. */
+  function vKi() {
+    if (!host || ki.limit == null) return '';
+    const p = t => `<p class="soft">${t}</p>`, bad = t => (t ? `<p class="neg" role="alert">${esc(t)}</p>` : ''), cash = `Diesen Monat verbraucht: ${n1(ki.spent)} $ von ${nf(ki.limit, 0)} $.`;
+    if (!ki.login) return `<section class="card abgleich" id="ki"><h2>KI-Assistent</h2>${p('Hier hinterlegst du deinen Schlüssel von Anthropic. Er liegt nur in der Windows-Anmeldeinformationsverwaltung auf diesem PC. Die KI bekommt eine Zusammenfassung deiner Trades in Zahlen, nie deine Zugänge oder deinen Kontostand. Handeln kann sie nicht.')}<input type="password" id="kikey" aria-label="Schlüssel von Anthropic" placeholder="Schlüssel von Anthropic" autocomplete="off" spellcheck="false"><div class="chips"><button type="button" class="btn" data-act="ki" ${ki.wait ? 'disabled' : ''}>${ki.wait ? 'Prüft den Schlüssel …' : 'Verbinden'}</button></div>${p(`Bei ${nf(ki.limit, 0)} $ im Monat ist Schluss, das prüft das Programm vor jeder Anfrage.`)}${bad(ki.formError)}</section>`;
+    return `<section class="card abgleich" id="ki"><h2>KI-Assistent</h2>${p(`Verbunden. ${cash}`)}${p('Gezählt wird, was dieses Tagebuch verbraucht. Den genauen Betrag zeigt dir Anthropic.')}<div class="chips"><button type="button" class="btn second" data-act="kioff">${ui.sureKi ? 'Schlüssel wirklich löschen?' : 'Schlüssel löschen'}</button></div>${bad(ki.error)}</section>`;
+  }
   /** Start mit Windows. Nur im Windows-Programm, das den Schalter kennt. */
   function vBack() {
     if (!host || window.TB_HOST.autostart == null) return '';
@@ -731,7 +774,7 @@
     const r = data.rules, f = (k, l, h) => `<label class="f"><span>${l}<br><span class="soft small">${h}</span></span><input type="number" inputmode="numeric" min="1" id="r-${k}" data-rule="${k}" value="${r[k]}"></label>`;
     return `<div class="top"><div class="huge name" style="margin:0">Einstellungen</div></div><div class="body"><div class="two"><div class="col">
       <section class="card"><h2>Ansicht</h2>${seg('look', [['light', 'Hell'], ['dark', 'Dunkel'], ['auto', 'Automatisch']], look, true)}<p class="soft small" style="margin-top:10px">PC und iPhone merken sich ihre Wahl getrennt.</p></section>
-      ${vBack()}${vKonto()}${K || pending() ? '' : `<section class="card"><h2>Beispielsituation</h2><div class="chips">${Object.entries(S.SCENES).map(([k, v]) => `<button type="button" class="pick" data-act="scene" data-v="${k}" aria-pressed="${k === user.scene}">${v.label}</button>`).join('')}</div><p class="soft small" style="margin-top:10px">Zum Ausprobieren: So reagieren „Heute“ und der Check in jeder Lage. Alle Kurse und Trades sind erfunden.</p></section>`}${vLink()}</div>
+      ${vBack()}${vKonto()}${vKi()}${K || pending() ? '' : `<section class="card"><h2>Beispielsituation</h2><div class="chips">${Object.entries(S.SCENES).map(([k, v]) => `<button type="button" class="pick" data-act="scene" data-v="${k}" aria-pressed="${k === user.scene}">${v.label}</button>`).join('')}</div><p class="soft small" style="margin-top:10px">Zum Ausprobieren: So reagieren „Heute“ und der Check in jeder Lage. Alle Kurse und Trades sind erfunden.</p></section>`}${vLink()}</div>
       <section class="card"><h2>Deine Regeln</h2><div class="rows">${f('maxTrades', 'Trades pro Tag', 'höchstens')}${f('maxLoss', 'Tagesverlust in $', 'danach ist Schluss')}${f('maxStops', 'Stop-Losses pro Tag', 'danach ist Schluss')}${f('maxRisk', 'Risiko pro Trade in $', 'höchstens')}</div></section></div>
       <div class="chips">${host ? '<button class="btn second" data-act="csv">Trades als CSV speichern</button><button class="btn second" data-act="backups">Sicherungen öffnen</button>' : ''}<button class="btn second" data-act="reset">${ui.sure ? (ready() ? 'Wirklich auf PC und iPhone zurücksetzen?' : 'Wirklich alles zurücksetzen?') : 'Meine Eingaben zurücksetzen'}</button></div><p class="soft small" style="padding:0 4px">Version ${TB.VERSION}</p></div>`;
   }
@@ -846,6 +889,7 @@
     phonepair: () => { link.error = pairWith($('#paircode').value); },
     scan: () => { link.error = ''; setTimeout(() => TB.scan(t => { const bad = pairWith(t); if (!bad) { refresh(); draw(); } return bad; })); },
     copypair: () => { navigator.clipboard.writeText(Y.phone.code()).then(() => { link.done = 'Kopiert'; draw(); }, () => { link.error = 'Kopieren ging nicht. Bitte erlaube es in Safari.'; draw(); }); },
+    ki: () => { ki.wait = true; ki.formError = ''; tell({ type: 'ki', key: $('#kikey').value }); }, kirun: () => askKi(), kioff: () => { if (!ui.sureKi) { ui.sureKi = true; return; } ui.sureKi = false; ki.error = ''; tell({ type: 'kiOff' }); },
     capital: () => { const v = id => $(id).value, login = { apiKey: v('#capkey'), user: v('#capuser'), password: v('#cappass') }; acct.wait = true; acct.formError = ''; tell({ type: 'capital', login }); },
     capitaloff: () => { if (!ui.sureOff) { ui.sureOff = true; return; } ui.sureOff = false; tell({ type: 'capitalOff' }); }, capitalretry: () => { acct.error = ''; tell({ type: 'capitalRetry' }); }, report: () => tell({ type: 'report' }), prices: () => tell({ type: 'prices' }),
     reset: () => { if (!ui.sure) { ui.sure = true; return; } ui.sure = false; user = { ...blank(), pics: user.pics }; save(); },
@@ -862,7 +906,7 @@
     if (act === 'ck') { const k = b.dataset.k; ck[k] = k === 'risk' ? +v : v === 'true' ? true : v === 'false' ? false : v; return again(b); }
     if (act === 'done') { user.checks.push({ ...ck, id: 'c' + Date.now() + Math.random().toString(36).slice(2, 6), scene: K ? 'real' : user.scene, result: v, ts: data.now }); save(); closeSheet(); refresh(); draw(); return; }
     if (act !== 'reset') ui.sure = false;
-    if (act !== 'capitaloff') ui.sureOff = false;
+    if (act !== 'capitaloff') ui.sureOff = false; if (act !== 'kioff') ui.sureKi = false;
     ACT[act](v, b.dataset); refresh();
     if (act !== 'calday' || route()[0] === 'trades') { draw(); refocus(b); }
   });
