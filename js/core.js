@@ -1,0 +1,222 @@
+// Rechenkern des Trading-Tagebuchs. Reine Funktionen ohne Oberfläche, damit PC, iPhone und Tests dieselben Zahlen liefern.
+(function (root) {
+  'use strict';
+  const DUBAI = 'Asia/Dubai', AMS = 'Europe/Amsterdam', MIN = 60000, DAY = 86400000;
+
+  const DEFAULT_RULES = {
+    maxTrades: 5,        // höchste Zahl an Trades pro Tag
+    maxLoss: 2000,       // Tagesverlust in USD, ab dem Schluss ist
+    maxStops: 1,         // Zahl der Stop-Losses, nach der Schluss ist
+    maxRisk: 2000,       // höchstes Risiko pro Trade in USD
+    reentryMin: 30,      // Neueinstieg innerhalb dieser Minuten nach einem Verlust gilt als „sofort“
+    staleMin: 15,        // älterer Stand vom PC: Limit gilt als nicht geprüft
+  };
+
+  // ── Zeit ──
+  const fmts = {};
+  function parts(ts, tz) {
+    const f = fmts[tz] || (fmts[tz] = new Intl.DateTimeFormat('en-GB', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }));
+    const o = {};
+    for (const p of f.formatToParts(ts)) o[p.type] = p.value;
+    return { day: `${o.year}-${o.month}-${o.day}`, h: +o.hour, m: +o.minute };
+  }
+  const dayOf = ts => parts(ts, DUBAI).day;
+  /** Ortszeit in einer Zeitzone als Zeitpunkt, Sommer- und Winterzeit inklusive. */
+  function zoned(day, h, m, tz) {
+    const want = Date.parse(`${day}T00:00:00Z`) + (h * 60 + m) * MIN;
+    let ts = want;
+    for (let i = 0; i < 3; i++) {
+      const p = parts(ts, tz);
+      const diff = want - (Date.parse(`${p.day}T00:00:00Z`) + (p.h * 60 + p.m) * MIN);
+      if (!diff) break;
+      ts += diff;
+    }
+    return ts;
+  }
+  /** Asia-Range eines Tages: 02:00 bis 06:00 Uhr Amsterdam. */
+  const asiaRange = day => ({ start: zoned(day, 2, 0, AMS), end: zoned(day, 6, 0, AMS) });
+  const addDays = (day, n) => new Date(Date.parse(`${day}T00:00:00Z`) + n * DAY).toISOString().slice(0, 10);
+  const weekday = day => (new Date(`${day}T00:00:00Z`).getUTCDay() + 6) % 7; // 0 = Montag
+  const monday = day => addDays(day, -weekday(day));
+
+  // ── Einzelner Trade ──
+  const isOpen = t => t.exitTs == null;
+  /** Ergebnis im Verhältnis zum geplanten Risiko. Ohne Stop gibt es kein R. */
+  const rOf = t => (t.risk > 0 && t.net != null ? t.net / t.risk : null);
+
+  // ── Regelbrüche ──
+  const BREAKS = {
+    early: 'Vor Ende der Range',
+    tooMany: 'Zu viele Trades am Tag',
+    afterStop: 'Weiter nach Stop-Loss',
+    afterLoss: 'Weiter nach dem Verlustlimit',
+    reentry: 'Sofort neu eingestiegen',
+    risk: 'Zu viel Risiko',
+    away: 'Unterwegs gehandelt',
+    manual: 'Von dir als Regelbruch markiert',
+  };
+  /** Liefert je Trade-ID die Liste der Brüche. marks: { id: { place, plan } } */
+  function findBreaks(trades, rules, marks) {
+    const out = {}, byDay = {};
+    for (const t of trades) (byDay[dayOf(t.entryTs)] ||= []).push(t);
+    for (const day in byDay) {
+      const list = byDay[day].sort((a, b) => a.entryTs - b.entryTs), rangeEnd = asiaRange(day).end;
+      list.forEach((t, i) => {
+        const b = [], m = (marks && marks[t.id]) || {};
+        const closed = list.filter(x => x !== t && x.exitTs != null && x.exitTs <= t.entryTs);
+        if (t.entryTs < rangeEnd) b.push('early');
+        if (i >= rules.maxTrades) b.push('tooMany');
+        if (closed.filter(x => x.exitReason === 'stop').length >= rules.maxStops) b.push('afterStop');
+        if (-closed.reduce((s, x) => s + x.net, 0) >= rules.maxLoss) b.push('afterLoss');
+        if (closed.some(x => x.net < 0 && t.entryTs - x.exitTs <= rules.reentryMin * MIN)) b.push('reentry');
+        if (t.risk != null && t.risk > rules.maxRisk + 0.5) b.push('risk');
+        if (m.place === 'away') b.push('away');
+        if (m.plan === 'broken') b.push('manual');
+        out[t.id] = b;
+      });
+    }
+    return out;
+  }
+
+  // ── Kennzahlen ──
+  const sum = a => a.reduce((s, x) => s + x, 0);
+  const mean = a => (a.length ? sum(a) / a.length : null);
+  // Zweiseitige 95-%-Werte der t-Verteilung; für kleine Mengen deutlich breiter als 1,96.
+  function t95(df) {
+    const T = [12.706, 4.303, 3.182, 2.776, 2.571, 2.447, 2.365, 2.306, 2.262, 2.228, 2.201, 2.179, 2.16, 2.145, 2.131, 2.12, 2.11, 2.101, 2.093, 2.086, 2.08, 2.074, 2.069, 2.064, 2.06, 2.056, 2.052, 2.048, 2.045, 2.042];
+    return df < 1 ? null : df <= 30 ? T[df - 1] : 1.96 + 2.5 / df;
+  }
+
+  /** Größter Rückgang vom höchsten Stand, gerechnet auf abgeschlossene Trades. */
+  function drawdown(trades, startBalance) {
+    let bal = startBalance, peak = startBalance, max = 0, pct = 0;
+    for (const t of trades) {
+      bal += t.net;
+      if (bal > peak) peak = bal;
+      if (peak - bal > max) max = peak - bal;
+      if (peak > 0 && (peak - bal) / peak > pct) pct = (peak - bal) / peak;
+    }
+    return { abs: max, pct };
+  }
+
+  /** Rendite aus aneinandergehängten Tagesrenditen: Ein- und Auszahlungen verfälschen sie nicht. */
+  function roi(trades, startBalance, flows) {
+    const days = {};
+    for (const t of trades) { const d = dayOf(t.exitTs); (days[d] ||= { net: 0, flow: 0 }).net += t.net; }
+    for (const f of flows || []) (days[f.day] ||= { net: 0, flow: 0 }).flow += f.amount;
+    let bal = startBalance, k = 1;
+    for (const d of Object.keys(days).sort()) {
+      bal += days[d].flow;               // Buchung zählt ab Tagesbeginn
+      if (bal > 0) k *= 1 + days[d].net / bal;
+      bal += days[d].net;
+    }
+    return k - 1;
+  }
+
+  /** Alle Kennzahlen für abgeschlossene Trades. Was nicht berechenbar ist, bleibt null und wird als fehlend gezeigt. */
+  function stats(all, startBalance, flows) {
+    const trades = all.filter(t => !isOpen(t)).sort((a, b) => a.exitTs - b.exitTs);
+    const wins = trades.filter(t => t.net > 0), losses = trades.filter(t => t.net < 0);
+    const rs = trades.map(rOf).filter(r => r != null);
+    const gw = sum(wins.map(t => t.net)), gl = -sum(losses.map(t => t.net));
+    const avgWin = mean(wins.map(t => t.net)), avgLoss = losses.length ? gl / losses.length : null;
+    let streak = 0, worst = 0;
+    for (const t of trades) { streak = t.net < 0 ? streak + 1 : 0; worst = Math.max(worst, streak); }
+    const dd = drawdown(trades, startBalance);
+    const avgR = mean(rs);
+    let ci = null;
+    if (rs.length > 1) {
+      const sd = Math.sqrt(sum(rs.map(r => (r - avgR) ** 2)) / (rs.length - 1)), e = t95(rs.length - 1) * sd / Math.sqrt(rs.length);
+      ci = [avgR - e, avgR + e];
+    }
+    const ex = trades.filter(t => t.risk > 0 && t.mfe != null && t.mae != null);
+    const exWins = ex.filter(t => t.net > 0 && t.mfe > 0);
+    const dur = a => mean(a.map(t => (t.exitTs - t.entryTs) / MIN));
+    const financing = sum(trades.map(t => t.financing || 0)), spread = sum(trades.map(t => t.spreadCost || 0));
+    return {
+      n: trades.length, wins: wins.length, losses: losses.length,
+      net: sum(trades.map(t => t.net)), roi: trades.length ? roi(trades, startBalance, flows) : null,
+      winRate: trades.length ? wins.length / trades.length : null,
+      avgWin, avgLoss, payoff: avgWin != null && avgLoss ? avgWin / avgLoss : null,
+      breakEven: avgWin != null && avgLoss != null ? avgLoss / (avgWin + avgLoss) : null,
+      profitFactor: gl > 0 ? gw / gl : null,
+      perTrade: mean(trades.map(t => t.net)),
+      rCount: rs.length, sumR: rs.length ? sum(rs) : null, avgR, rs, ci,
+      ddAbs: dd.abs, ddPct: dd.pct, lossStreak: worst,
+      avgRisk: mean(trades.filter(t => t.risk > 0).map(t => t.risk)),
+      maxRisk: trades.reduce((m, t) => Math.max(m, t.risk || 0), 0) || null,
+      mfeR: mean(ex.map(t => t.mfe / t.risk)), maeR: mean(ex.map(t => t.mae / t.risk)),
+      capture: exWins.length ? sum(exWins.map(t => t.net)) / sum(exWins.map(t => t.mfe)) : null,
+      durWin: dur(wins), durLoss: dur(losses), financing, spread,
+    };
+  }
+  /** Aussagekraft: „wenig“ unter 30 Trades mit R, „offen“ wenn die Spanne die Null enthält, sonst „klar“. */
+  function confidence(s) {
+    if (!s.ci || s.rCount < 30) return 'few';
+    return s.ci[0] > 0 || s.ci[1] < 0 ? 'clear' : 'open';
+  }
+
+  function groupBy(trades, key) {
+    const g = {};
+    for (const t of trades) { if (isOpen(t)) continue; const k = key(t); if (k != null) (g[k] ||= []).push(t); }
+    return g;
+  }
+
+  // ── Zeiträume ──
+  function periodStart(period, today) {
+    if (period === 'week') return monday(today);
+    if (period === 'month') return today.slice(0, 8) + '01';
+    if (period === 'year') return today.slice(0, 5) + '01-01';
+    return '0000-00-00';
+  }
+
+  // ── Tagesstand und Check vor dem Trade ──
+  /** counted: am iPhone als „eröffnet“ bestätigte Trades, die der PC noch nicht kennt: [{ risk }] */
+  function dayState(trades, day, rules, counted) {
+    const list = trades.filter(t => dayOf(t.entryTs) === day), closed = list.filter(t => !isOpen(t)), open = list.filter(isOpen), extra = counted || [];
+    const net = sum(closed.map(t => t.net)), stops = closed.filter(t => t.exitReason === 'stop').length;
+    const openRisk = sum(open.map(t => t.risk || 0)) + sum(extra.map(c => c.risk || 0));
+    const count = list.length + extra.length;
+    let stopReason = null;
+    if (stops >= rules.maxStops) stopReason = 'stop';
+    else if (-net >= rules.maxLoss) stopReason = 'loss';
+    else if (count >= rules.maxTrades) stopReason = 'count';
+    return { count, net, stops, openRisk, left: stopReason ? 0 : rules.maxTrades - count, stopReason,
+      budget: Math.max(0, rules.maxLoss + Math.min(0, net) - openRisk) };
+  }
+
+  /** Empfehlung nach den eigenen Regeln. input: { breakout, stop, risk, place } mit null = noch offen. */
+  function check(input, ctx) {
+    const { now, day, rules, state, syncedTs } = ctx, no = [], open = [];
+    if (now < asiaRange(day).end) no.push('range');
+    if (state.stopReason) no.push('limit-' + state.stopReason);
+    if (input.breakout === false) no.push('breakout'); else if (input.breakout == null) open.push('breakout');
+    if (input.stop === false) no.push('stop'); else if (input.stop == null) open.push('stop');
+    if (!(input.risk > 0)) open.push('risk');
+    else if (input.risk > rules.maxRisk) no.push('risk');
+    else if (!state.stopReason && input.risk > state.budget) no.push('budget');
+    if (input.place === 'away') no.push('away'); else if (input.place == null) open.push('place');
+    const stale = now - syncedTs > rules.staleMin * MIN;
+    const verdict = no.length ? 'no' : open.length ? 'open' : stale ? 'unchecked' : 'ok';
+    return { verdict, no, open, stale };
+  }
+
+  // ── Export ──
+  /** CSV für Excel in deutscher Schreibweise. Texte, die Excel als Formel lesen würde, bekommen ein Hochkomma. */
+  function csv(trades, breaks, marks, notes) {
+    const num = (v, d = 2) => (v == null ? '' : v.toFixed(d).replace('.', ',')), two = n => String(n).padStart(2, '0');
+    const time = ts => { if (ts == null) return ''; const p = parts(ts, DUBAI); return `${p.day} ${two(p.h)}:${two(p.m)}`; };
+    const text = v => { const s = String(v ?? ''); return `"${(/^[=+\-@\t\r]/.test(s) ? "'" + s : s).replace(/"/g, '""')}"`; };
+    const head = ['Index', 'Richtung', 'Einstieg (Dubai)', 'Ausstieg (Dubai)', 'Einstiegskurs', 'Stop', 'Ausstiegskurs', 'Ergebnis USD', 'Risiko USD', 'Ergebnis in R', 'Ort', 'Regelbrüche', 'Schlagwörter', 'Notiz'];
+    const rows = [...trades].sort((a, b) => a.entryTs - b.entryTs).map(t => {
+      const m = (marks || {})[t.id] || {}, n = (notes || {})[t.id] || {};
+      return [text(t.idx), t.dir === 'long' ? 'Long' : 'Short', time(t.entryTs), time(t.exitTs), num(t.entry, 1), num(t.stop, 1), num(t.exit, 1), num(t.net), num(t.risk), num(rOf(t)),
+        { desk: 'Am Desk', away: 'Unterwegs' }[m.place] || '', text((breaks[t.id] || []).map(b => BREAKS[b]).join(', ')), text((n.tags || []).join(', ')), text(n.text)].join(';');
+    });
+    return [head.join(';'), ...rows].join('\r\n') + '\r\n';
+  }
+
+  root.TB = root.TB || {};
+  Object.assign(root.TB, { DUBAI, AMS, MIN, DAY, DEFAULT_RULES, BREAKS, parts, dayOf, zoned, asiaRange, addDays, weekday, monday, isOpen, rOf, findBreaks, stats, drawdown, roi, confidence, groupBy, periodStart, dayState, check, csv, sum, mean });
+  if (typeof module !== 'undefined') module.exports = root.TB;
+})(typeof window !== 'undefined' ? window : globalThis);

@@ -1,0 +1,134 @@
+// Abgleich zwischen PC und iPhone. Jedes Gerät schreibt nur seine eigene Datei und übernimmt aus der anderen, was neuer ist.
+(function (root) {
+  'use strict';
+  const FORMAT = 'tagebuch333.sealed', enc = new TextEncoder();
+
+  // ── Eingaben als einzelne Einträge mit Zeitpunkt: { Pfad: [Zeit, Wert] }, Wert null bedeutet gelöscht ──
+  const PATH = /^(mark\/[\w-]{1,60}\/(place|plan)|note\/[\w-]{1,60}\/(text|tags)|check\/[\w-]{1,60}|rule\/(maxTrades|maxLoss|maxStops|maxRisk|reentryMin|staleMin))$/;
+  function flatten(user) {
+    const out = {};
+    for (const id in user.marks) for (const k in user.marks[id]) out[`mark/${id}/${k}`] = user.marks[id][k];
+    for (const id in user.notes) for (const k in user.notes[id]) out[`note/${id}/${k}`] = user.notes[id][k];
+    for (const c of user.checks) out['check/' + c.id] = c;
+    for (const k in user.rules) out['rule/' + k] = user.rules[k];
+    return out;
+  }
+  const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+  /** Vermerkt, was sich seit dem letzten Mal geändert hat. */
+  function track(entries, user, now) {
+    const flat = flatten(user), out = { ...entries };
+    for (const p of new Set([...Object.keys(flat), ...Object.keys(entries)])) {
+      const old = entries[p];
+      if (!PATH.test(p) || same(old && old[1], flat[p])) continue;
+      out[p] = [Math.max(now, old ? old[0] + 1 : 0), flat[p] ?? null];
+    }
+    return out;
+  }
+  /** Der neuere Eintrag gewinnt. Bei gleicher Zeit entscheidet der Inhalt, damit beide Geräte gleich ausgehen. */
+  function merge(a, b) {
+    const out = { ...a };
+    for (const p of Object.keys(b || {})) {
+      const n = b[p], o = out[p];
+      if (!PATH.test(p) || !Array.isArray(n) || !Number.isFinite(n[0])) continue;
+      if (!o || n[0] > o[0] || (n[0] === o[0] && JSON.stringify(n[1]) > JSON.stringify(o[1]))) out[p] = [n[0], n[1] ?? null];
+    }
+    return out;
+  }
+  /** Baut aus den Einträgen wieder die Eingaben. Was nicht passt, wird ausgelassen. */
+  function expand(entries, scene) {
+    const user = { marks: {}, notes: {}, checks: [], rules: {}, scene };
+    for (const p of Object.keys(entries)) {
+      const v = entries[p][1], [kind, id, k] = p.split('/');
+      if (v === null || !PATH.test(p) || id === '__proto__') continue;
+      if (kind === 'mark' && typeof v === 'string') (user.marks[id] ||= {})[k] = v;
+      if (kind === 'note' && (k === 'text' ? typeof v === 'string' : Array.isArray(v))) (user.notes[id] ||= { text: '', tags: [] })[k] = k === 'text' ? v : v.map(String);
+      if (kind === 'check' && typeof v === 'object' && v.id === id) user.checks.push(v);
+      if (kind === 'rule' && Number.isInteger(v) && v >= 1) user.rules[id] = v;
+    }
+    user.checks.sort((a, b) => a.ts - b.ts || (a.id < b.id ? -1 : 1));
+    return user;
+  }
+
+  // ── Verschlüsselung, passend zu Sealed.cs im Windows-Programm (AES-256-GCM, Zweck mitgeschützt) ──
+  const b64 = b => { let s = ''; for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000)); return btoa(s); };
+  const un64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+  const url64 = b => b64(b).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  const unurl64 = s => un64(s.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - s.length % 4) % 4));
+  const keyId = async raw => [...new Uint8Array(await crypto.subtle.digest('SHA-256', raw))].slice(0, 4).map(x => x.toString(16).padStart(2, '0')).join('');
+  const aes = raw => crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['encrypt', 'decrypt']);
+  async function seal(text, raw, purpose) {
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const data = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: enc.encode(purpose) }, await aes(raw), enc.encode(text)));
+    return JSON.stringify({ format: FORMAT, v: 1, purpose, kid: await keyId(raw), iv: b64(iv), data: b64(data) });
+  }
+  async function open(sealed, raw, purpose) {
+    const f = JSON.parse(sealed);
+    if (f.format !== FORMAT || f.v !== 1 || f.purpose !== purpose) throw new Error('Unbekannte Datei im Tagebuch-Ordner.');
+    if (f.kid !== await keyId(raw)) throw Object.assign(new Error('Der PC wurde neu gekoppelt. Bitte koppel das iPhone noch einmal.'), { code: 'key' });
+    return new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: un64(f.iv), additionalData: enc.encode(purpose) }, await aes(raw), un64(f.data)));
+  }
+
+  /** Liest den Inhalt des QR-Codes. Akzeptiert den ganzen Link oder nur den Teil hinter „koppeln=“. */
+  function parsePairing(text) {
+    try {
+      const m = /(?:koppeln=)?([\w-]{40,})\s*$/.exec(String(text)), p = JSON.parse(new TextDecoder().decode(unurl64(m[1])));
+      return p.v === 1 && /^[0-9a-f]{16}$/.test(p.id) && unurl64(p.key).length === 32 && /^[0-9a-f-]{36}$/i.test(p.client) ? { id: p.id, key: p.key, client: p.client } : null;
+    } catch { return null; }
+  }
+
+  // ── iPhone: Anmeldung bei Microsoft (ohne Passwort in der App) und Zugriff auf den eigenen Ordner ──
+  const LOGIN = 'https://login.microsoftonline.com/common/oauth2/v2.0', SCOPE = 'Files.ReadWrite offline_access', GRAPH = 'https://graph.microsoft.com/v1.0/me/drive', FOLDER = 'Trading-Tagebuch Abgleich';
+  const PAIR = 'tagebuch333.kopplung', AUTH = 'tagebuch333.anmeldung', PKCE = 'tagebuch333.pkce';
+  const get = k => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } }, set = (k, v) => (v == null ? localStorage.removeItem(k) : localStorage.setItem(k, JSON.stringify(v)));
+  const home = () => location.origin + location.pathname.replace(/[^/]*$/, ''), signInAgain = () => Object.assign(new Error('Bitte melde dich wieder bei Microsoft an.'), { code: 'login' });
+  async function signIn() {
+    const rand = n => url64(crypto.getRandomValues(new Uint8Array(n))), verifier = rand(48), state = rand(16);
+    set(PKCE, { verifier, state });
+    const challenge = url64(new Uint8Array(await crypto.subtle.digest('SHA-256', enc.encode(verifier))));
+    location.assign(`${LOGIN}/authorize?${new URLSearchParams({ client_id: get(PAIR).client, response_type: 'code', redirect_uri: home(), scope: SCOPE, response_mode: 'query', state, code_challenge: challenge, code_challenge_method: 'S256' })}`);
+  }
+  async function token(extra) {
+    const r = await fetch(LOGIN + '/token', { method: 'POST', body: new URLSearchParams({ client_id: get(PAIR).client, scope: SCOPE, ...extra }) }), j = await r.json().catch(() => ({}));
+    if (!r.ok) { if (['invalid_grant', 'interaction_required', 'login_required', 'consent_required'].includes(j.error)) { set(AUTH, null); throw signInAgain(); } throw new Error('Die Anmeldung bei Microsoft hat nicht geklappt' + (j.error ? ` (${j.error}).` : '.')); }
+    const t = { access: j.access_token, refresh: j.refresh_token || extra.refresh_token, until: Date.now() + (j.expires_in - 120) * 1000 };
+    set(AUTH, t); return t.access;
+  }
+  /** Schließt die Anmeldung ab, wenn Microsoft zur App zurückleitet. */
+  async function returned() {
+    const q = new URLSearchParams(location.search);
+    if (!q.has('state') || !(q.has('code') || q.has('error'))) return;
+    history.replaceState(null, '', home() + '#mehr');
+    const p = get(PKCE); set(PKCE, null);
+    if (q.has('error')) throw new Error('Die Anmeldung bei Microsoft wurde abgebrochen.');
+    if (!p || p.state !== q.get('state') || !get(PAIR)) throw new Error('Die Anmeldung gehörte nicht zu dieser App. Bitte versuche es noch einmal.');
+    await token({ grant_type: 'authorization_code', code: q.get('code'), redirect_uri: home(), code_verifier: p.verifier });
+  }
+  async function access() {
+    const t = get(AUTH);
+    if (!t) throw signInAgain();
+    return t.until > Date.now() ? t.access : token({ grant_type: 'refresh_token', refresh_token: t.refresh });
+  }
+  async function graph(method, path, body) {
+    const r = await fetch(GRAPH + path, { method, body, cache: 'no-store', headers: { Authorization: 'Bearer ' + await access(), ...(body ? { 'Content-Type': 'application/json' } : {}) } });
+    if (r.status === 404) return null;
+    if (r.status === 401) { const t = get(AUTH); if (t) set(AUTH, { ...t, until: 0 }); }
+    if (!r.ok) throw new Error(`OneDrive antwortet nicht wie erwartet (${r.status}).`);
+    return r;
+  }
+  const item = name => '/root:/' + [FOLDER, get(PAIR).id, name].map(encodeURIComponent).join('/');
+  /** Legt den eigenen Stand ab und liefert den des PCs, oder null, wenn der PC noch nichts abgelegt hat. */
+  async function exchange(mine) {
+    const p = get(PAIR), raw = unurl64(p.key), meta = await graph('GET', item('pc.json'));
+    if (!meta) throw Object.assign(new Error('Vom PC liegt noch nichts in OneDrive. Ist es dasselbe Microsoft-Konto, und ist das Tagebuch auf dem PC geöffnet?'), { code: 'empty' });
+    const link = (await meta.json())['@microsoft.graph.downloadUrl'], file = link ? await fetch(link, { cache: 'no-store' }) : await graph('GET', item('pc.json') + ':/content');
+    if (!file || !file.ok) throw new Error('Der Stand vom PC ließ sich nicht laden.');
+    const theirs = JSON.parse(await open(await file.text(), raw, 'pc'));
+    await graph('PUT', item('phone.json') + ':/content', await seal(mine(theirs), raw, 'phone'));
+    return theirs;
+  }
+  const phone = { pairing: () => get(PAIR), signedIn: () => !!get(AUTH), signIn, returned, exchange, pair: p => { set(PAIR, p); set(AUTH, null); }, unpair: () => { set(PAIR, null); set(AUTH, null); }, code: () => url64(enc.encode(JSON.stringify({ v: 1, ...get(PAIR) }))) };
+
+  root.TB = root.TB || {};
+  root.TB.sync = { track, merge, expand, flatten, seal, open, parsePairing, unurl64, phone };
+  if (typeof module !== 'undefined') module.exports = root.TB.sync;
+})(typeof window !== 'undefined' ? window : globalThis);
