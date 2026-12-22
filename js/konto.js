@@ -32,7 +32,7 @@
     /** Übernimmt einen Stand. Ohne Kurse bleiben die bisherigen stehen. */
     me.take = s => {
       me.rawFlows = s.flows || [];
-      Object.assign(me, { trades: s.trades, notes: s.notes || [], spread: s.spread || {}, account: s.account || {}, synced: s.synced, control: s.control || null, flows: (s.flows || []).map(f => ({ day: TB.dayOf(f.ts), amount: f.amount })) });
+      Object.assign(me, { trades: s.trades, notes: s.notes || [], spread: s.spread || {}, account: s.account || {}, synced: s.synced, control: s.control || null, flows: (s.flows || []).map(f => ({ ts: f.ts, day: TB.dayOf(f.ts), amount: f.amount })) });
       if (s.bars) { bars = Object.fromEntries(Object.entries(s.bars).map(([k, l]) => [k, unpack(l)])); me.fine = s.fine || 0; }
       const net = TB.sum(s.trades.map(t => t.net || 0)) + TB.sum(me.flows.map(f => f.amount));
       me.start = me.account.cash == null ? null : me.account.cash - net;
@@ -54,8 +54,15 @@
     };
     return me;
   }
-  const valid = s => !!s && Array.isArray(s.trades) && Number.isFinite(s.synced) && s.trades.every(t => typeof t.id === 'string' && /^[\w-]{1,60}$/.test(t.id) && typeof t.idx === 'string' && Number.isFinite(t.entryTs) && Number.isFinite(t.entry));
+  /** Was an einem Stand nicht stimmt, in Worten, oder null. Fehlende Angaben wie Stop oder Ergebnis sind kein Fehler. */
+  function flaw(s) {
+    if (!s || !Array.isArray(s.trades)) return 'die Liste der Trades';
+    if (!Number.isFinite(s.synced)) return 'der Zeitpunkt des Stands';
+    const bad = s.trades.filter(t => !(typeof t.id === 'string' && /^[\w-]{1,60}$/.test(t.id) && typeof t.idx === 'string' && Number.isFinite(t.entryTs) && Number.isFinite(t.entry))).length;
+    return bad ? `${bad} von ${s.trades.length} Trades` : null;
+  }
+  const valid = s => !flaw(s);
 
-  TB.konto = { INDICES, STEP, create, match, thin, valid };
+  TB.konto = { INDICES, STEP, create, match, thin, valid, flaw };
   if (typeof module !== 'undefined') module.exports = TB.konto;
 })(typeof window !== 'undefined' ? window : globalThis);

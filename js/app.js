@@ -34,7 +34,9 @@
   // Solange kein Konto verbunden ist, zeigt das Tagebuch erfundene Beispieldaten. K ist der Stand des echten Kontos.
   const base = S.build(), IDXS = TB.konto.INDICES, SNAP = 'tagebuch333.stand';
   let data = null, K = null, today = S.TODAY, acct = (host && window.TB_HOST.konto) || {};
-  function takeSnapshot(s) { if (!TB.konto.valid(s)) return false; const first = !K; K ||= TB.konto.create(); K.take(s); if (first) for (const k in lageCache) delete lageCache[k]; return true; }
+  const REAL = 'tagebuch333.echt', pending = () => !K && (host ? !!acct.login : hosted && !!Y.phone.pairing() && localStorage.getItem(REAL) === '1');
+  let flaw = ''; // Warum gerade keine Kontodaten übernommen wurden
+  function takeSnapshot(s) { if (!s) return false; if (!TB.konto.valid(s)) { flaw = `Die Kontodaten sind angekommen, aber unlesbar. Betroffen: ${TB.konto.flaw(s)}.`; return false; } flaw = ''; const first = !K; K ||= TB.konto.create(); K.take(s); if (first) for (const k in lageCache) delete lageCache[k]; return true; }
   function refresh() {
     if (K) return refreshReal();
     const t = S.today(user.scene), rules = { ...TB.DEFAULT_RULES, ...user.rules }, trades = [...base.trades, ...t.trades].sort((a, b) => a.entryTs - b.entryTs);
@@ -75,17 +77,20 @@
   }
   const lageNow = idx => { const ts = Math.min(data.now, data.synced); return lage(idx, ts, !K && TB.dayOf(ts) === today ? data.salts[idx] : ''); };
   const closed = () => data.trades.filter(t => !TB.isOpen(t)), byId = id => data.trades.find(t => t.id === id), good = t => !data.breaks[t.id].length;
-  const inPeriod = p => { const s = TB.periodStart(p, today); return closed().filter(t => TB.dayOf(t.exitTs) >= s); };
-  const flowsIn = p => { const s = TB.periodStart(p, today); return K ? K.flows.filter(f => f.day >= s) : []; }, net0 = l => TB.sum(l.map(t => t.net || 0));
-  const balanceBefore = p => { const s = TB.periodStart(p, today), b = K ? K.start : S.START_BALANCE; return b == null ? null : b + net0(closed().filter(t => TB.dayOf(t.exitTs) < s)) + (K ? TB.sum(K.flows.filter(f => f.day < s).map(f => f.amount)) : 0); };
+  const since = p => TB.periodFrom(p, data.now), inPeriod = p => { const s = since(p); return closed().filter(t => t.exitTs > s); };
+  const flowsIn = p => { const s = since(p); return K ? K.flows.filter(f => f.ts > s) : []; }, net0 = l => TB.sum(l.map(t => t.net || 0));
+  const balanceBefore = p => { const s = since(p), b = K ? K.start : S.START_BALANCE; return b == null ? null : b + net0(closed().filter(t => t.exitTs <= s)) + (K ? TB.sum(K.flows.filter(f => f.ts <= s).map(f => f.amount)) : 0); };
   const spreadOf = idx => (K ? K.spread[idx] : S.IDX[idx].spread);
 
   // ── Abgleich zwischen PC und iPhone ──
-  const ready = () => (host ? link.account && link.paired : hosted && Y.phone.pairing() && Y.phone.signedIn()), mine = () => JSON.stringify({ v: 1, sent: Date.now(), entries, ...(host && K ? { konto: K.pack(Date.now()) } : {}) });
+  const ready = () => (host ? link.account && link.paired : hosted && Y.phone.pairing() && Y.phone.signedIn()), mine = () => JSON.stringify({ v: 1, sent: Date.now(), entries, app: TB.VERSION, ...(host ? { login: !!acct.login || !!K } : {}), ...(host && K ? { konto: K.pack(Date.now()) } : {}) });
   function take(theirs) {
     const all = Y.merge(entries, theirs.entries), changed = JSON.stringify(Y.flatten(Y.expand(all, ''))) !== JSON.stringify(Y.flatten(Y.expand(entries, '')));
     entries = all; store(ENTRIES, entries);
     if (changed) { user = Y.expand(entries, user.scene); store(KEY, user); refresh(); }
+    link.app = theirs.app || 'älter';
+    if (hosted && (theirs.login || theirs.konto)) localStorage.setItem(REAL, '1');
+    if (hosted && !theirs.konto) flaw = 'Der PC hat beim letzten Abgleich keine Kontodaten mitgeschickt.' + (theirs.login ? ' Er lädt sie vermutlich noch.' : ' Prüf dort unter Einstellungen, ob Capital.com verbunden ist.');
     if (hosted && theirs.konto && takeSnapshot(theirs.konto)) { try { localStorage.setItem(SNAP, JSON.stringify(theirs.konto)); } catch { /* Kein Platz: gilt dann bis zum Schließen */ } refresh(); }
     link.last = theirs.sent;
   }
@@ -153,7 +158,8 @@
     else if (!(navigator.standalone || matchMedia('(display-mode: standalone)').matches) && link.done) body = `${p('<b>Gekoppelt, aber noch nicht fertig.</b> Bleib auf dieser Seite:')}<ol class="soft"><li>Lass den Code auf dem PC geöffnet.</li><li>Tippe hier in Safari auf Teilen und dann auf „Zum Home-Bildschirm“. Ein altes Tagebuch-Symbol löschst du vorher.</li><li>Öffne das Tagebuch vom Home-Bildschirm. Steht dort „Noch nicht mit dem PC verbunden“, tippe auf „Verbinden“ und dann auf „Code scannen“.</li><li>Melde dich dort bei Microsoft an.</li></ol><div class="chips">${btn('copypair', link.done, true)}${btn('phonesign', 'Hier im Browser bleiben', true)}</div>`;
     else if (!Y.phone.signedIn()) body = `${p('Gekoppelt. Melde dich mit demselben Microsoft-Konto an wie auf dem PC. Bejahe dort „Angemeldet bleiben“, dann erneuert das Tagebuch die Anmeldung beim Öffnen meist selbst.')}<div class="chips">${btn('phonesign', 'Mit Microsoft anmelden')}${btn('phoneunpair', 'Kopplung löschen', true)}</div>`;
     else body = `${p(link.last ? `Letzter Stand vom PC: ${when(link.last)}` : 'Verbunden.')}<div class="chips">${btn('syncnow', link.busy ? 'Gleicht ab …' : 'Jetzt abgleichen')}${btn('phoneunpair', 'Kopplung löschen', true)}</div>`;
-    return `<section class="card abgleich"><h2>PC und iPhone verbinden</h2>${body}${link.error ? `<p class="neg" role="alert">${esc(link.error)}</p>` : ''}${code ? `<p class="soft small">Kennung der Kopplung: ${esc(code)}. Sie muss auf PC und iPhone gleich sein.</p>` : ''}</section>`;
+    const other = link.app && link.app !== TB.VERSION ? `<p class="note">Hier läuft Version ${TB.VERSION}, auf dem ${host ? 'iPhone' : 'PC'} ${link.app === 'älter' ? 'eine ältere' : `Version ${esc(link.app)}`}. ${host ? 'Schließ das Tagebuch auf dem iPhone ganz und öffne es neu.' : 'Installiere auf dem PC die neueste Version, sonst fehlen hier womöglich Daten.'}</p>` : '';
+    return `<section class="card abgleich"><h2>PC und iPhone verbinden</h2>${body}${hosted && flaw && link.last ? `<p class="note">${esc(flaw)}</p>` : ''}${other}${link.error ? `<p class="neg" role="alert">${esc(link.error)}</p>` : ''}${code ? `<p class="soft small">Kennung der Kopplung: ${esc(code)}. Sie muss auf PC und iPhone gleich sein.</p>` : ''}</section>`;
   }
   /** Hinweis auf jeder Seite, solange der Abgleich nicht läuft. Sonst merkt man es erst in den Einstellungen. */
   function trouble() {
@@ -189,7 +195,7 @@
   const ic = d => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
   const IC = { heute: ic('<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>'), uebersicht: ic('<path d="M3.5 16.5l5-5.5 4 3.5 7.5-8.5"/><path d="M15.5 6H20v4.5"/>'), trades: ic('<path d="M8 4v3M8 15v4M16 5v4M16 17v3"/><rect x="5.5" y="7" width="5" height="8" rx="1.5"/><rect x="13.5" y="9" width="5" height="8" rx="1.5"/>'), auswertung: ic('<path d="M5 19v-6M12 19V5M19 19v-9"/>'), mehr: ic('<path d="M4 8h9M19 8h1M4 16h1M11 16h9"/><circle cx="16" cy="8" r="2.6"/><circle cx="8" cy="16" r="2.6"/>'), check: ic('<path d="M5 12.5l4.5 4.5L19 7.5"/>'), x: ic('<path d="M6 6l12 12M18 6L6 18"/>') };
   const months = () => ({ month: today.slice(0, 7), week: TB.addDays(TB.monday(today), -7) });
-  const ui = { period: 'month', filter: 'all', part: 'zahlen', dim: 'hour', ap: 'all', lage: 'DE40', levels: true, ...months(), shown: 40 };
+  const ui = { period: 'd30', filter: 'all', part: 'zahlen', dim: 'hour', ap: 'all', lage: 'DE40', levels: true, ...months(), shown: 40 };
   function resetPeriods() { Object.assign(ui, months(), { day: null }); }
   const route = () => { const h = decodeURIComponent(location.hash.slice(1)) || 'heute'; if (h.startsWith('koppeln=')) return ['mehr']; return h.startsWith('trade-') ? ['trade', h.slice(6)] : [NAV.some(n => n[0] === h) ? h : 'heute']; };
   const stand = () => { const d = TB.dayOf(data.synced); return `Stand ${host && K ? 'vom Konto' : 'vom PC'}: ${d === today ? 'heute' : short(d)}, ${hm(data.synced)} Uhr`; };
@@ -218,6 +224,9 @@
       ${line('Verkaufszone darüber', zoneText(up), up ? stars(up) : '–')}${line('Kaufzone darunter', zoneText(dn), dn ? stars(dn) : '–')}
       ${line('Vortag', 'Tief und Hoch', m.prev ? `${p0(m.prev.lo)} bis ${p0(m.prev.hi)}` : 'fehlt')}</div></section>`;
   }
+
+  /** Das Konto ist verbunden, seine Daten sind aber noch nicht hier. Dann nie erfundene Zahlen zeigen. */
+  const vPending = () => `<div class="top"><div><h1>${host ? 'Capital.com' : 'Dein Konto'}</h1><div class="huge name">Deine Trades werden geladen</div></div></div><div class="body"><p class="note">${host ? esc(flaw || acct.error || acct.progress || 'Das Tagebuch holt gerade die ersten Daten.') : (flaw ? esc(flaw) : 'Das Tagebuch auf dem PC hat die Trades noch nicht abgelegt.') + ' Lass es dort geöffnet, bis der Import fertig ist, und tippe dann in den Einstellungen auf „Jetzt abgleichen“.'}</p></div>`;
 
   // ── Heute ──
   const LIMIT = { stop: 'Schluss für heute: Stop-Loss erreicht', loss: 'Schluss für heute: Verlustlimit erreicht', count: 'Schluss für heute: Höchstzahl erreicht' };
@@ -253,13 +262,13 @@
   }
 
   // ── Übersicht ──
-  const PERIODS = [['week', 'Woche'], ['month', 'Monat'], ['year', 'Jahr'], ['all', 'Alles']];
-  const PNAME = { week: () => 'diese Woche', month: () => 'im ' + dfmt(today, { month: 'long' }), year: () => 'in ' + today.slice(0, 4), all: () => 'insgesamt' };
+  const PERIODS = () => (phone() ? [['d1', '24 Std.'], ['d7', '7 T.'], ['d30', '30 T.'], ['d90', '90 T.'], ['ytd', 'YTD'], ['all', 'Alle']] : [['d1', '24 Stunden'], ['d7', '7 Tage'], ['d30', '30 Tage'], ['d90', '90 Tage'], ['ytd', 'Year to Date'], ['all', 'Alle']]);
+  const PNAME = { d1: 'letzte 24 Stunden', d7: 'letzte 7 Tage', d30: 'letzte 30 Tage', d90: 'letzte 90 Tage', ytd: 'seit Jahresbeginn', all: 'insgesamt' };
   function vOverview() {
     const list = inPeriod(ui.period), s = TB.stats(list, balanceBefore(ui.period), flowsIn(ui.period)), bal = K ? K.account.cash ?? null : S.START_BALANCE + TB.sum(closed().map(t => t.net));
     const sorted = list.filter(t => t.net != null).sort((a, b) => b.net - a.net), best = sorted.filter(t => t.net > 0).slice(0, 3), worst = sorted.filter(t => t.net < 0).reverse().slice(0, 3);
     const li = t => `<a href="#trade-${t.id}"><span>${name(t)}, ${short(TB.dayOf(t.entryTs))}</span><b class="num">${usds(t.net)}</b></a>`;
-    return `<div class="top"><div><h1>Kontostand</h1><div class="huge num">${hero(bal)}</div><div class="line">${pill(s.net)}<span class="soft">${PNAME[ui.period]()}, ${pl(s.n, 'Trade', 'Trades')}</span></div></div>${seg('period', PERIODS, ui.period)}</div>
+    return `<div class="top"><div><h1>Kontostand</h1><div class="huge num">${hero(bal)}</div><div class="line">${pill(s.net)}<span class="soft">${PNAME[ui.period]}, ${pl(s.n, 'Trade', 'Trades')}</span></div></div>${seg('period', PERIODS(), ui.period)}</div>
     <div class="body"><section class="card">${list.length && balanceBefore(ui.period) != null ? `<svg id="eq" class="g" role="img" aria-label="Verlauf des Kontostands"></svg>` : '<p class="note">In diesem Zeitraum gibt es noch keine Trades.</p>'}</section>
       <dl class="kpis card">
         <div><dt>Rendite (ROI)</dt><dd class="num">${pcs(s.roi)}</dd></div>
@@ -315,7 +324,7 @@
   function vAnalysis() {
     const parts = seg('part', [['zahlen', 'Kennzahlen'], ['muster', 'Muster'], ['woche', 'Woche']], ui.part);
     if (ui.part === 'woche') return week(parts);
-    const list = inPeriod(ui.ap), s = TB.stats(list, balanceBefore(ui.ap), flowsIn(ui.ap)), per = seg('ap', PERIODS, ui.ap);
+    const list = inPeriod(ui.ap), s = TB.stats(list, balanceBefore(ui.ap), flowsIn(ui.ap)), per = seg('ap', PERIODS(), ui.ap);
     return ui.part === 'zahlen' ? numbers(list, s, parts, per) : patterns(list, parts, per);
   }
   function numbers(list, s, parts, per) {
@@ -399,11 +408,10 @@
   function control() {
     const c = K && K.control; if (!c) return '';
     const d = v => `<span class="${v < 0 ? 'neg' : v > 0 ? 'pos' : ''}">${sign(v, 2)}${nf(v, 2)} $</span>`;
-    const bad = c.lost || Math.abs(c.costLost) >= 0.01, all = c.bookings || [], now = data.now, months = {};
+    const bad = c.lost || Math.abs(c.costLost) >= 0.01, all = c.bookings || [], months = {};
     const part = f => { const l = all.filter(b => f(b[0])), t = l.filter(b => !b[1]); return { n: `${closed().filter(x => f(x.exitTs)).length} (${t.length})`, sum: TB.sum(t.map(b => b[2])), full: TB.sum(l.map(b => b[2])) }; }, line = (l, p) => `<tr><th>${l}</th><td>${p.n}</td><td>${d(p.sum)}</td><td>${d(p.full)}</td></tr>`;
     for (const b of all) months[TB.dayOf(b[0]).slice(0, 7)] = 1;
-    const roll = [['24 Stunden', 1], ['7 Tage', 7], ['30 Tage', 30], ['90 Tage', 90]].map(([l, n]) => line(l, part(ts => ts > now - n * TB.DAY)));
-    roll.push(line('Year to Date', part(ts => TB.dayOf(ts).slice(0, 4) === today.slice(0, 4))), line('Alle', part(() => true)));
+    const roll = [['24 Stunden', 'd1'], ['7 Tage', 'd7'], ['30 Tage', 'd30'], ['90 Tage', 'd90'], ['Year to Date', 'ytd'], ['Alle', 'all']].map(([l, k]) => line(l, part(ts => ts > since(k))));
     const table = r => `<table class="num"><thead><tr><th>Zeitraum</th><th>Trades (Abschlüsse)</th><th>Ergebnis</th><th>mit Kosten</th></tr></thead><tbody>${r.join('')}</tbody></table>`;
     return `<details class="metric control"><summary><span>Kontrolle mit Capital.com</span><b class="num">${bad ? 'Rest offen' : 'vollständig'}</b></summary><p>Dieselben Zeiträume wie bei Capital.com. „Mit Kosten“ enthält zusätzlich Finanzierung und Dividenden. In Klammern steht die Zahl der Abschlüsse, dort zählen Teilschließungen einzeln.</p>${table(roll)}${c.lost ? `<p>Ohne Trade im Tagebuch: ${pl(c.lost, 'Abschluss', 'Abschlüsse')}, ${d(c.lostSum)}</p>` : ''}${Math.abs(c.costLost) >= 0.01 ? `<p>Kosten ohne eindeutigen Trade: ${d(c.costLost)}</p>` : ''}<p>Nach Kalendermonat, Dubai-Zeit:</p>${table(Object.keys(months).sort().reverse().map(m => line(dfmt(m + '-01', { month: 'short', year: 'numeric' }), part(ts => TB.dayOf(ts).slice(0, 7) === m))))}</details>`;
   }
@@ -419,9 +427,9 @@
     const r = data.rules, f = (k, l, h) => `<label class="f"><span>${l}<br><span class="soft small">${h}</span></span><input type="number" inputmode="numeric" min="1" id="r-${k}" data-rule="${k}" value="${r[k]}"></label>`;
     return `<div class="top"><div class="huge name" style="margin:0">Einstellungen</div></div><div class="body"><div class="two"><div class="col">
       <section class="card"><h2>Ansicht</h2>${seg('look', [['light', 'Hell'], ['dark', 'Dunkel'], ['auto', 'Automatisch']], look, true)}<p class="soft small" style="margin-top:10px">PC und iPhone merken sich ihre Wahl getrennt.</p></section>
-      ${vKonto()}${K ? '' : `<section class="card"><h2>Beispielsituation</h2><div class="chips">${Object.entries(S.SCENES).map(([k, v]) => `<button type="button" class="pick" data-act="scene" data-v="${k}" aria-pressed="${k === user.scene}">${v.label}</button>`).join('')}</div><p class="soft small" style="margin-top:10px">Zum Ausprobieren: So reagieren „Heute“ und der Check in jeder Lage. Alle Kurse und Trades sind erfunden.</p></section>`}${vLink()}</div>
+      ${vKonto()}${K || pending() ? '' : `<section class="card"><h2>Beispielsituation</h2><div class="chips">${Object.entries(S.SCENES).map(([k, v]) => `<button type="button" class="pick" data-act="scene" data-v="${k}" aria-pressed="${k === user.scene}">${v.label}</button>`).join('')}</div><p class="soft small" style="margin-top:10px">Zum Ausprobieren: So reagieren „Heute“ und der Check in jeder Lage. Alle Kurse und Trades sind erfunden.</p></section>`}${vLink()}</div>
       <section class="card"><h2>Deine Regeln</h2><div class="rows">${f('maxTrades', 'Trades pro Tag', 'höchstens')}${f('maxLoss', 'Tagesverlust in $', 'danach ist Schluss')}${f('maxStops', 'Stop-Losses pro Tag', 'danach ist Schluss')}${f('maxRisk', 'Risiko pro Trade in $', 'höchstens')}${f('reentryMin', 'Pause nach Verlust in Minuten', 'Mein Vorschlag: 30')}</div></section></div>
-      <div class="chips">${host ? '<button class="btn second" data-act="csv">Trades als CSV speichern</button><button class="btn second" data-act="backups">Sicherungen öffnen</button>' : ''}<button class="btn second" data-act="reset">${ui.sure ? (ready() ? 'Wirklich auf PC und iPhone zurücksetzen?' : 'Wirklich alles zurücksetzen?') : 'Meine Eingaben zurücksetzen'}</button></div></div>`;
+      <div class="chips">${host ? '<button class="btn second" data-act="csv">Trades als CSV speichern</button><button class="btn second" data-act="backups">Sicherungen öffnen</button>' : ''}<button class="btn second" data-act="reset">${ui.sure ? (ready() ? 'Wirklich auf PC und iPhone zurücksetzen?' : 'Wirklich alles zurücksetzen?') : 'Meine Eingaben zurücksetzen'}</button></div><p class="soft small" style="padding:0 4px">Version ${TB.VERSION}</p></div>`;
   }
 
   // ── Check vor dem Trade ──
@@ -462,22 +470,24 @@
   function draw(focus) {
     C.dropPrice(); C.hideTip();
     const [r, id] = route(), cur = r === 'trade' ? 'trades' : r;
-    $('#nav').innerHTML = `<div class="brand">${ICON}Tagebuch</div><button class="fab" data-act="check">${IC.check}<span>Check vor dem Trade</span></button><div class="tabs">${NAV.map(([k, l]) => `<a href="#${k}" ${k === cur ? 'aria-current="page"' : ''}>${IC[k]}${l}</a>`).join('')}</div><div class="state">${K ? 'Dein Konto bei Capital.com' : 'Beispieldaten, frei erfunden'}<br><span id="stamp">${stand()}</span></div>`;
+    $('#nav').innerHTML = `<div class="brand">${ICON}Tagebuch</div><button class="fab" data-act="check" ${pending() ? 'disabled' : ''}>${IC.check}<span>Check vor dem Trade</span></button><div class="tabs">${NAV.map(([k, l]) => `<a href="#${k}" ${k === cur ? 'aria-current="page"' : ''}>${IC[k]}${l}</a>`).join('')}</div><div class="state">${pending() ? 'Dein Konto bei Capital.com<br><span id="stamp">wird geladen</span>' : `${K ? 'Dein Konto bei Capital.com' : 'Beispieldaten, frei erfunden'}<br><span id="stamp">${stand()}</span>`}</div>`;
     const unfolded = focus ? [] : $$('#view details[open] summary span').map(x => x.textContent); // Aufgeklapptes bleibt beim Auffrischen offen
     const v = $('#view'); v.className = focus ? 'enter' : '';
-    v.innerHTML = { heute: vToday, uebersicht: vOverview, trades: vTrades, trade: vTrade, auswertung: vAnalysis, mehr: vMore }[r](id);
+    v.innerHTML = pending() && r !== 'mehr' ? vPending() : { heute: vToday, uebersicht: vOverview, trades: vTrades, trade: vTrade, auswertung: vAnalysis, mehr: vMore }[r](id);
     for (const d of $$('#view details')) if (unfolded.includes(d.querySelector('summary span').textContent)) d.open = true;
     if (r !== 'mehr' && r !== 'trade') v.querySelector('.top').insertAdjacentHTML('beforeend', `<a class="gear" href="#mehr" aria-label="Einstellungen">${IC.mehr}</a>`);
     if (r !== 'mehr') { const t = trouble(); if (t) v.querySelector('.body')?.insertAdjacentHTML('afterbegin', t); }
     graphs(r, id);
     if (focus) { scrollTo(0, 0); v.focus({ preventScroll: true }); }
   }
-  const stamp = () => { const s = $('#stamp'); if (s) s.textContent = stand(); };
+  const stamp = () => { const s = $('#stamp'); if (s && !pending()) s.textContent = stand(); };
   function graphs(r, id) {
     if ($('#day')) C.dayChart($('#day'), today, data.now, data.trades.filter(t => TB.dayOf(t.entryTs) === today && t.net != null).map(t => ({ ts: t.entryTs, v: t.net, label: sign(t.net, 0) + nf(t.net, 0) })));
     if ($('#eq')) {
-      const l = inPeriod(ui.period).sort((a, b) => a.exitTs - b.exitTs), g = TB.groupBy(l, t => TB.dayOf(t.exitTs)); let b = balanceBefore(ui.period); const cash = {}; for (const f of flowsIn(ui.period)) cash[f.day] = (cash[f.day] || 0) + f.amount; const start = ui.period === 'all' ? [TB.dayOf(l[0].entryTs), ...Object.keys(cash)].sort()[0] : TB.periodStart(ui.period, today), pts = [{ y: b, label: short(start) }];
-      [...new Set([...Object.keys(g), ...Object.keys(cash)])].sort().forEach(d => { b += net0(g[d] || []) + (cash[d] || 0); pts.push({ y: b, label: short(d) }); });
+      // Kurze Zeiträume Trade für Trade, längere Tag für Tag
+      const p = ui.period, fine = p === 'd1' || p === 'd7', items = [...inPeriod(p).map(t => ({ ts: t.exitTs, v: t.net || 0 })), ...flowsIn(p).map(f => ({ ts: f.ts, v: f.amount }))].sort((a, b) => a.ts - b.ts);
+      const label = ts => (p === 'd1' ? `${hm(ts)} Uhr` : short(TB.dayOf(ts))); let b = balanceBefore(p), last = null; const pts = [{ y: b, label: label(p === 'all' ? items[0].ts : since(p)) }];
+      for (const x of items) { b += x.v; const d = TB.dayOf(x.ts); if (fine || d !== last) pts.push({ y: b, label: label(x.ts) }); else pts[pts.length - 1].y = b; last = d; }
       C.equity($('#eq'), pts, v => nf(v, 0));
     }
     if ($('#hist')) C.histogram($('#hist'), TB.stats(inPeriod(ui.ap), 1e5).rs);
@@ -504,7 +514,7 @@
     undo: v => { user.checks = user.checks.filter(c => c.id !== v); save(); },
     csv: () => tell({ type: 'csv', text: TB.csv(data.trades, data.breaks, data.marks, user.notes) }), backups: () => tell({ type: 'backups' }),
     connect: () => { link.typed = $('#client').value; hostStep({ type: 'connect', client: link.typed }); }, disconnect: () => hostStep({ type: 'disconnect' }), pair: () => hostStep({ type: 'pair', text: mine() }), unpair: () => hostStep({ type: 'unpair' }),
-    qrdone: () => { link.qr = ''; }, syncnow: () => { sync(); }, phonesign: () => { Y.phone.signIn(); }, phoneunpair: () => { Y.phone.unpair(); localStorage.removeItem(SNAP); K = null; today = S.TODAY; resetPeriods(); Object.assign(link, { last: null, error: '', done: '' }); },
+    qrdone: () => { link.qr = ''; }, syncnow: () => { sync(); }, phonesign: () => { Y.phone.signIn(); }, phoneunpair: () => { Y.phone.unpair(); localStorage.removeItem(SNAP); localStorage.removeItem(REAL); K = null; today = S.TODAY; resetPeriods(); Object.assign(link, { last: null, error: '', done: '' }); },
     phonepair: () => { link.error = pairWith($('#paircode').value); },
     scan: () => { link.error = ''; setTimeout(() => TB.scan(t => { const bad = pairWith(t); if (!bad) { refresh(); draw(); } return bad; })); },
     copypair: () => { navigator.clipboard.writeText(Y.phone.code()).then(() => { link.done = 'Kopiert'; draw(); }, () => { link.error = 'Kopieren ging nicht. Bitte erlaube es in Safari.'; draw(); }); },
@@ -550,5 +560,11 @@
   if (host) takeSnapshot(window.TB_HOST.snapshot); else if (hosted && Y.phone.pairing()) { try { takeSnapshot(JSON.parse(localStorage.getItem(SNAP))); } catch { /* Unlesbar: kommt mit dem nächsten Abgleich neu */ } }
   refresh(); applyLook();
   if (hosted) Y.phone.returned().catch(e => { link.error = e.message; draw(); }).then(opened); else sync();
-  if ('serviceWorker' in navigator && /(^localhost$|github\.io$)/.test(location.hostname)) navigator.serviceWorker.register('sw.js').catch(() => {});
+  // Das iPhone hält die App oft tagelang im Speicher. Deshalb beim Öffnen nach einer neuen Fassung sehen und sie laden, sobald nichts eingegeben wird.
+  if ('serviceWorker' in navigator && /(^localhost$|github\.io$)/.test(location.hostname)) {
+    const sw = navigator.serviceWorker, had = !!sw.controller; let fresh = false;
+    const reload = () => { if (fresh && !ck && !$('.scan') && !/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName)) { fresh = false; location.reload(); } };
+    sw.addEventListener('controllerchange', () => { fresh = had; reload(); });
+    sw.register('sw.js').then(reg => { const look = () => { reload(); if (document.visibilityState === 'visible') reg.update().catch(() => {}); }; document.addEventListener('visibilitychange', look); setInterval(look, 10 * 60000); }, () => {});
+  }
 })();

@@ -173,11 +173,10 @@
   }
 
   // ── Zeiträume ──
-  function periodStart(period, today) {
-    if (period === 'week') return monday(today);
-    if (period === 'month') return today.slice(0, 8) + '01';
-    if (period === 'year') return today.slice(0, 5) + '01-01';
-    return '0000-00-00';
+  /** Beginn eines Zeitraums als Zeitpunkt. Dieselben Zeiträume wie in der Auswertung von Capital.com: Sie zählen vom jetzigen Moment zurück. */
+  function periodFrom(period, now) {
+    const days = { d1: 1, d7: 7, d30: 30, d90: 90 }[period];
+    return days ? now - days * DAY : period === 'ytd' ? zoned(dayOf(now).slice(0, 5) + '01-01', 0, 0, DUBAI) : -Infinity;
   }
 
   // ── Tagesstand und Check vor dem Trade ──
@@ -228,7 +227,8 @@
     return [head.join(';'), ...rows].join('\r\n') + '\r\n';
   }
 
+  const VERSION = '0.4.4'; // Gleich in Directory.Build.props und sw.js, ein Test prüft das
   root.TB = root.TB || {};
-  Object.assign(root.TB, { DUBAI, AMS, MIN, DAY, DEFAULT_RULES, BREAKS, TIMES, session, tradable, parts, dayOf, zoned, asiaRange, addDays, weekday, monday, isOpen, rOf, findBreaks, stats, drawdown, roi, confidence, groupBy, periodStart, dayState, check, csv, sum, mean });
+  Object.assign(root.TB, { VERSION, DUBAI, AMS, MIN, DAY, DEFAULT_RULES, BREAKS, TIMES, session, tradable, parts, dayOf, zoned, asiaRange, addDays, weekday, monday, isOpen, rOf, findBreaks, stats, drawdown, roi, confidence, groupBy, periodFrom, dayState, check, csv, sum, mean });
   if (typeof module !== 'undefined') module.exports = root.TB;
 })(typeof window !== 'undefined' ? window : globalThis);
