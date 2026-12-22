@@ -4,18 +4,20 @@
   'use strict';
   const TB = root.TB || require('./core.js');
   // Eigene Annahmen: Die Hälfte geht bei 1 R hinaus, bei einem näheren Ziel auf halbem Weg. Ohne eigenes Ziel gelten 2 R. Stop und Ziel zählen, wenn sie in der ersten Viertelstunde standen. Nach fünf Tagen ist Schluss.
-  const RULE = { half: 0.5, at: 1, target: 2, soon: 15 * TB.MIN, days: 5 }, KINDS = ['own', 'full', 'part', 'be'], V = 1;
+  // Wer nach und nach einsteigt, wird ab der letzten Position nachgerechnet, wenn bis dahin nichts verkauft war und sie höchstens eine Stunde nach der ersten kam, wie in gruppe.js.
+  const RULE = { half: 0.5, at: 1, target: 2, soon: 15 * TB.MIN, build: 60 * TB.MIN, days: 5 }, KINDS = ['own', 'full', 'part', 'be'], V = 1;
   const NAMES = { own: 'Wie gehandelt', full: 'Volle Größe bis zum Ziel', part: 'Teilgewinn, Stop bleibt', be: 'Teilgewinn, Stop auf Einstand' };
   const MIN_N = 30, SURE = 3, round = v => +v.toFixed(4);
 
   /** Womit gerechnet wird, alles in R ab dem durchschnittlichen Einstieg, oder { why }, wenn sich der Trade nicht vergleichen lässt.
-      why: stop (kein Stop von Anfang an bekannt), staffel (Positionen zu weit auseinander), menge (Größe unklar). */
+      why: stop (kein Stop von Anfang an bekannt), staffel (Positionen zu weit auseinander), teil (vor der letzten Position schon verkauft), menge (Größe unklar). */
   function plan(t) {
     if (TB.isOpen(t) || t.entryTs < TB.FRESH) return null;
     const legs = t.legs || [t], s = t.dir === 'long' ? 1 : -1, size = TB.sum(legs.map(l => l.size || 0)), last = Math.max(...legs.map(l => l.entryTs));
     const outs = l => l.exits || [{ ts: l.exitTs, level: l.exit, size: l.size }];
     if (legs.some(l => l.stop == null || (l.stops && l.stops.length && l.stops[0].ts > l.entryTs + RULE.soon))) return { why: 'stop' };
-    if (last - Math.min(...legs.map(l => l.entryTs)) > RULE.soon || legs.some(l => outs(l).some(x => x.ts < last))) return { why: 'staffel' };
+    if (last - Math.min(...legs.map(l => l.entryTs)) > RULE.build) return { why: 'staffel' };
+    if (legs.some(l => outs(l).some(x => x.ts < last))) return { why: 'teil' };
     if (legs.some(l => !(l.size > 0) || outs(l).some(x => x.level == null || !(x.size > 0)) || Math.abs(TB.sum(outs(l).map(x => x.size)) - l.size) > l.size * 0.001)) return { why: 'menge' };
     const mid = k => TB.sum(legs.map(l => l[k] * l.size)) / size, entry = mid('entry'), stop = mid('stop'), dist = s * (entry - stop);
     if (!(dist > 0)) return { why: 'stop' };

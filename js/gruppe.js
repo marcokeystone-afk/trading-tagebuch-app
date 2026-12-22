@@ -1,8 +1,8 @@
-// Mehrere Positionen einer Idee als ein Trade: gleicher Markt, gleiche Richtung, höchstens 15 Minuten nach der ersten Position und solange noch eine davon offen ist.
+// Mehrere Positionen einer Idee als ein Trade: gleicher Markt, gleiche Richtung, höchstens 60 Minuten nach der ersten Position (Marco, 22.12.2026) und solange noch eine davon offen ist.
 // Von Hand geht vor: marks[id].join ist die Nummer der Position, zu der sie gehört. Die eigene Nummer heißt „eigener Trade“.
 (function (root) {
   'use strict';
-  const TB = root.TB || require('./core.js'), WITHIN = 15 * TB.MIN;
+  const TB = root.TB || require('./core.js'), WITHIN = 60 * TB.MIN;
   const known = l => (l.every(v => v != null) ? TB.sum(l) : null), some = l => (l.some(v => v != null) ? TB.sum(l.map(v => v || 0)) : null);
   const cents = v => (v == null ? null : Math.round(v * 100) / 100), legsOf = t => t.legs || [t];
 
