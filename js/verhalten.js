@@ -90,7 +90,7 @@
   }
 
   /** Zahlen in einem Text, einheitlich geschrieben: „1.250 $“ und „1250“ sind dieselbe. */
-  const numbers = s => (String(s).match(/\d+(?:\.\d{3})*(?:,\d+)?/g) || []).map(x => x.replace(/\./g, '').replace(/,0+$/, ''));
+  const numbers = s => (String(s).match(/\d+(?:\.\d{3}(?!\d))*(?:,\d+)?/g) || []).map(x => x.replace(/\./g, '').replace(/,0+$/, ''));
   /** Prüft die Antwort der KI. Eine Aussage zählt nur, wenn sie sich auf vorhandene Fakten beruft, nicht nur auf offene, und jede genannte Zahl dort steht. */
   function check(answer, facts) {
     const list = answer && Array.isArray(answer.findings) ? answer.findings : [], ok = [], by = Object.fromEntries(facts.map(f => [f.id, f]));
@@ -101,6 +101,6 @@
     return { findings: ok, dropped: list.length - ok.length };
   }
 
-  TB.verhalten = { read, before, usd, compare, check, MIN_N, V };
+  TB.verhalten = { read, before, usd, compare, check, numbers, MIN_N, V };
   if (typeof module !== 'undefined') module.exports = TB.verhalten;
 })(typeof window !== 'undefined' ? window : globalThis);

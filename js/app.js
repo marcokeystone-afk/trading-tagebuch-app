@@ -299,8 +299,8 @@
     const line = w => `<span><b>${esc(w.title)}</b><br><span class="soft small">${esc(w.text)}</span></span><span class="soft small num">${hm(w.ts)}</span>`;
     return `<section class="card" id="warn"><h2>Warnungen heute</h2><div class="rows">${l.map(w => (w.trade ? `<a href="#trade-${esc(w.trade)}">${line(w)}</a>` : `<div>${line(w)}</div>`)).join('')}</div></section>`;
   }
-  // ── KI-Assistent: Das Programm rechnet, die KI liest nur die Zusammenfassung. Er läuft auf dem PC, das iPhone zeigt das Ergebnis ──
-  const KI = 'tagebuch333.ki.verhalten'; let ki = { ...((host && window.TB_HOST.ki) || {}) }, insight = host ? load(KI, null) : null, kiNext = 0;
+  // ── KI-Assistent: Das Programm rechnet, die KI liest nur die Zusammenfassung. Er läuft auf dem PC, das iPhone zeigt das Ergebnis und stellt nur eigene Fragen (direkt.js) ──
+  const KI = 'tagebuch333.ki.verhalten'; let ki = { ...(host ? window.TB_HOST.ki || {} : hosted ? TB.direkt.status() : {}) }, insight = host ? load(KI, null) : null, kiNext = 0;
   const REPORTS = 'tagebuch333.ki.berichte'; let reports = host ? load(REPORTS, {}) : {}; const reportsNow = () => (host ? reports : (K && K.reports) || {}), tries = {};
   /** Trades vor dem 22.12.2026: Sie zählen nicht für Einstiegsarten, zeigen aber, wie gehandelt wurde. */
   const noteOf = t => TB.group.noteOf(t, user.notes), oldFacts = () => TB.verhalten.read(data.trades.filter(t => t.entryTs < TB.FRESH), { rules: data.rules, breaks: data.breaks, noteOf });
@@ -319,14 +319,42 @@
   /** #assistent führt von überall zum Assistenten. */
   function toKi() { if (location.hash !== '#assistent') return; ui.part = 'ki'; history.replaceState(null, '', '#auswertung'); }
   function linesOf(key) {
-    const r = host ? insight : K.insight, [k, i] = key.split(':');
+    const r = host ? insight : K && K.insight, [k, i] = key.split(':');
+    if (k === 'probe') return ['Hallo. So klinge ich, wenn ich dir deine Auswertung vorlese. Die Zahlen rechnet das Tagebuch, ich lese sie nur vor.'];
+    if (k === 'antwort') return TB.vorlesen.answer(talk[i].a);
     if (k === 'woche') { const x = reportsNow()[i], R = TB.bericht.RULES; return TB.vorlesen.week(x, R[x.rule].text, x.kept && R[x.kept.rule] ? `${R[x.kept.rule].text} ${TB.bericht.said(x.kept)}` : null); }
     return k === 'punkt' ? TB.vorlesen.finding(r.findings[i]) : TB.vorlesen[k === 'kurz' ? 'brief' : 'insight'](r);
   }
   const synth = window.speechSynthesis;
-  function hush() { speaking = null; speakLines = []; if (synth) synth.cancel(); }
+  // Mit einem Schlüssel für ElevenLabs liest eine natürliche Stimme vor, sonst die des Geräts
+  const VOICE = 'tagebuch333.stimme.wahl'; let vox = { ...(host ? window.TB_HOST.stimme || {} : hosted ? TB.stimme.status() : {}), ...load(VOICE, {}) }, fetching = false, toneNo = 0; const tones = {};
+  const natural = () => !!(vox.login && vox.id), canSpeak = () => !!synth || natural();
+  /** Am PC holt das Programm den Ton, am iPhone die App selbst. */
+  function fetchTone(voice, text) {
+    if (!host) return TB.stimme.speak(voice, text).finally(() => Object.assign(vox, TB.stimme.status()));
+    return new Promise((ok, no) => { const nr = ++toneNo; tones[nr] = { ok, no }; tell({ type: 'ton', nr, voice, text }); });
+  }
+  function gotTone(m) {
+    const t = tones[m.nr]; delete tones[m.nr]; Object.assign(vox, m.stimme); if (!t) return;
+    if (m.error) t.no(new Error(m.error)); else t.ok(new Blob([Uint8Array.from(atob(m.data), c => c.charCodeAt(0))], { type: 'audio/mpeg' }));
+  }
+  function gotVoices(list, error) {
+    Object.assign(vox, { wait: false, formError: error || '' });
+    if (list) { vox.list = list; if (!list.some(v => v.id === vox.id)) vox.id = (list.find(v => v.de) || (list.length === 1 && list[0]) || {}).id || null; keepVoice(); }
+    draw();
+  }
+  function askVoices(key) {
+    Object.assign(vox, { wait: true, formError: '' }); if (host) { tell({ type: 'stimme', key }); return; }
+    TB.stimme.connect(key).then(l => { Object.assign(vox, TB.stimme.status()); gotVoices(l); }, e => gotVoices(null, e.message));
+  }
+  const keepVoice = () => store(VOICE, { id: vox.id || null, list: vox.list || [] });
+  function hush() { speaking = null; fetching = false; speakLines = []; if (synth) synth.cancel(); TB.stimme.stop(); }
   function speak(key) {
     const same = speaking === key; hush(); speakError = ''; if (same) return;
+    if (natural()) {
+      speaking = key; fetching = true; const end = e => { if (speaking !== key) return; if (e) speakError = e.message; hush(); redraw(); };
+      TB.stimme.play(vox.id, linesOf(key).join(' '), fetchTone, () => { fetching = false; redraw(); }).then(done => done && end(), end); return;
+    }
     const all = synth.getVoices(), v = TB.vorlesen.voice(all);
     if (!v && (host || all.length)) { speakError = host ? 'Auf diesem PC fehlt eine deutsche Stimme. Du bekommst sie in den Windows-Einstellungen unter „Zeit und Sprache“, „Spracherkennung“, „Stimmen hinzufügen“. Danach das Tagebuch neu starten.' : 'Auf diesem Gerät fehlt eine deutsche Stimme.'; return; }
     speaking = key;
@@ -334,13 +362,54 @@
     const done = e => { if (speakLines !== lines) return; if (e.type === 'error') speakError = 'Das Vorlesen hat nicht geklappt.'; hush(); redraw(); };
     lines.forEach(u => { u.onerror = done; }); lines[lines.length - 1].onend = done; lines.forEach(u => synth.speak(u));
   }
-  const ear = (key, label, second = true) => (synth ? `<button type="button" class="btn${second ? ' second' : ''}" data-act="say" data-v="${key}">${speaking === key ? 'Stopp' : label}</button>` : '');
+  const ear = (key, label, second = true) => (canSpeak() ? `<button type="button" class="btn${second ? ' second' : ''}" data-act="say" data-v="${key}">${speaking === key ? (fetching ? 'Stimme wird geholt …' : 'Stopp') : label}</button>` : '');
   const earError = () => (speakError ? `<p class="note" role="alert">${esc(speakError)}</p>` : '');
   /** Karte auf „Heute“. Neu steht sie oben, gelesen ganz unten. */
   function vNews(fresh) {
     const n = newest(); if (!n || (n.at > seenKi) !== fresh) return '';
     const more = !n.week && n.r.findings.length > 1 ? `, dazu ${pl(n.r.findings.length - 1, 'weiterer Punkt', 'weitere Punkte')}` : '';
-    return `<section class="card finding shotcard" id="neues"><h2>${fresh ? (n.week ? 'Neuer Wochenbericht' : 'Neu von deinem Assistenten') : 'Dein Assistent'}</h2><p>${esc(n.week ? n.r.title : n.r.findings[0].title)}${more}</p><p class="soft small">${n.week ? 'Wochenbericht' : 'Auswertung'} vom ${short(TB.dayOf(n.at))}</p><div class="chips" style="margin-top:12px"><a class="btn${fresh ? '' : ' second'}" href="#assistent">Ansehen</a>${ear(n.week ? `woche:${n.week}` : 'kurz', 'Kurz anhören')}</div>${earError()}</section>`;
+    return `<section class="card finding shotcard" id="neues"><h2>${fresh ? (n.week ? 'Neuer Wochenbericht' : 'Neu von deinem Assistenten') : 'Dein Assistent'}</h2><p>${esc(n.week ? n.r.title : n.r.findings[0].title)}${more}</p><p class="soft small">${n.week ? 'Wochenbericht' : 'Auswertung'} vom ${short(TB.dayOf(n.at))}</p><div class="chips" style="margin-top:12px"><a class="btn${fresh ? '' : ' second'}" href="#assistent">${fresh ? 'Ansehen' : 'Ansehen oder fragen'}</a>${ear(n.week ? `woche:${n.week}` : 'kurz', 'Kurz anhören')}</div>${earError()}</section>`;
+  }
+  // ── Fragen an den Assistenten: tippen oder sprechen, die Antwort steht da und wird auf Wunsch vorgelesen ──
+  const CHAT = 'tagebuch333.ki.gespraech'; let talk = load(CHAT, []), chat = { state: '', draft: '', error: '', ear: !!(host && window.TB_HOST.ohr), load: 0 }, rec = null;
+  function sendAsk(q, loud) {
+    q = q.trim(); if (!q || ki.busy || !ki.login) return;
+    const rule = TB.bericht.ruleFor(reportsNow(), TB.bericht.weekOf(data.now)), list = TB.frage.facts(data.trades, data.now, { rules: data.rules, breaks: data.breaks, noteOf, rule: rule && TB.bericht.RULES[rule].text });
+    Object.assign(chat, { state: 'think', draft: '', error: '', q, list, loud }); ki.busy = true; hush();
+    const facts = TB.frage.ask(q, talk, list); if (host) { tell({ type: 'kiFrage', art: 'frage', facts }); return; }
+    if (loud && natural()) TB.stimme.unlock(); else if (loud && synth) { const u = new SpeechSynthesisUtterance(' '); u.volume = 0; synth.speak(u); } // Das iPhone spricht später nur, wenn schon das Antippen etwas gesprochen hat
+    TB.direkt.ask(facts).then(result => ({ result }), e => ({ error: e.message })).then(m => { Object.assign(ki, TB.direkt.status(), { busy: false }); gotAnswer(m); });
+  }
+  function gotAnswer(m) {
+    const r = m.result && chat.list && TB.frage.check(JSON.parse(m.result), chat.list, chat.q); chat.state = '';
+    if (r) { talk = [...talk, { q: chat.q, ...r, at: Date.now() }].slice(-20); store(CHAT, talk); if (chat.loud) speak(`antwort:${talk.length - 1}`); }
+    else { chat.error = m.error || 'Die Antwort nannte Zahlen, die nicht in deinen Daten stehen, und wurde verworfen. Frag es bitte etwas anders.'; chat.draft = chat.q; }
+    chat.list = null; draw();
+  }
+  const DENIED = 'Das Tagebuch darf das Mikrofon nicht benutzen. Erlaube es in den Windows-Einstellungen unter „Datenschutz und Sicherheit“, „Mikrofon“, auch für Desktop-Apps.';
+  /** Sprechen: erster Klick nimmt auf, zweiter Klick beendet. Danach wird die Frage gleich gestellt. */
+  async function mic() {
+    chat.error = '';
+    if (!chat.ear) { chat.state = 'load'; chat.load = 0; tell({ type: 'hoer', data: null }); return; }
+    if (chat.state === 'rec') { const r = rec; rec = null; chat.state = 'hear'; draw(); try { tell({ type: 'hoer', data: await r.stop() }); } catch { chat.state = ''; chat.error = 'Die Aufnahme hat nicht geklappt.'; draw(); } return; }
+    hush(); chat.state = 'open';
+    try { rec = await TB.aufnahme.start(() => chat.state === 'rec' && mic()); chat.state = 'rec'; } catch (e) { chat.state = ''; chat.error = e.name === 'NotFoundError' ? 'An diesem PC ist kein Mikrofon angeschlossen.' : DENIED; }
+    draw();
+  }
+  function heard(m) {
+    const was = chat.state; chat.state = ''; chat.ear = m.ohr; chat.error = m.error || '';
+    if (m.text) { chat.draft = m.text; if (was === 'hear') sendAsk(m.text, true); }
+    draw();
+  }
+  function vAsk() {
+    if (!host && !hosted) return '';
+    if (!ki.login) return host ? '' : '<section class="card finding" id="fragen"><h2>Frag deinen Assistenten</h2><p class="soft">Dafür braucht das iPhone einmal deinen Schlüssel von Anthropic.</p><div class="chips" style="margin-top:12px"><a class="btn" href="#mehr">Schlüssel eingeben</a></div></section>';
+    const s = chat.state, wait = s === 'think' || s === 'hear' || s === 'load' || s === 'open', say = { think: 'Die KI denkt über deine Frage nach. Das dauert meist unter einer Minute.' + (host ? '' : ' Lass das Tagebuch so lange offen.'), hear: 'Deine Aufnahme wird auf diesem PC zu Text.', load: `Die Spracherkennung wird einmal geladen: ${chat.load} %`, rec: 'Ich höre zu. Klicke auf „Fertig“, wenn du deine Frage gestellt hast.' }[s];
+    const l = talk.map((t, i) => [t, i]).slice(-5).reverse();
+    return `<section class="card finding" id="fragen"><h2>Frag deinen Assistenten</h2>${s === 'think' ? `<p><b>${esc(chat.q)}</b></p>` : `<textarea id="frage" rows="2" maxlength="500" aria-label="Deine Frage" placeholder="Was war diese Woche mein teuerster Fehler?" ${wait || s === 'rec' ? 'disabled' : ''}>${esc(chat.draft)}</textarea>`}
+      <div class="chips" style="margin-top:12px">${s === 'rec' ? '<button type="button" class="btn" data-act="mic">Fertig</button><button type="button" class="btn second" data-act="micoff">Verwerfen</button>' : `<button type="button" class="btn" data-act="ask" ${wait || ki.busy ? 'disabled' : ''}>Fragen</button>${host ? `<button type="button" class="btn second" data-act="mic" ${wait || ki.busy ? 'disabled' : ''}>${chat.ear ? 'Sprechen' : 'Sprechen einrichten'}</button>` : canSpeak() ? `<button type="button" class="btn second" data-act="askloud" ${wait || ki.busy ? 'disabled' : ''}>Fragen und anhören</button>` : ''}`}</div>
+      ${say ? `<p class="note" role="status">${say}</p>` : ''}${chat.error ? `<p class="neg" role="alert">${esc(chat.error)}</p>` : ''}${!host ? '<p class="soft small">Zum Sprechen tippe in das Feld und dann auf das Mikrofon der Tastatur.</p>' : chat.ear || s === 'load' ? '' : '<p class="soft small">Zum Sprechen lädt das Tagebuch einmal eine Datei mit etwa 190 MB. Danach wird deine Stimme nur auf diesem PC zu Text.</p>'}</section>
+      ${l.map(([t, i]) => `<section class="card finding"><p class="soft small">${short(TB.dayOf(t.at))}, ${hm(t.at)} Uhr</p><h2>${esc(t.q)}</h2><p>${esc(t.a)}</p><div class="chips" style="margin-top:12px">${ear(`antwort:${i}`, 'Anhören')}</div>${t.facts.length ? `<details class="metric"><summary><span>Worauf sich das stützt</span><b class="num">${t.facts.length}</b></summary><div class="rows proof">${t.facts.map(fact).join('')}</div></details>` : '<p class="soft small">Allgemeines Wissen der KI, nicht aus deinen Trades.</p>'}</section>`).join('')}`;
   }
   const freshTrades = () => data.trades.filter(t => t.entryTs >= TB.FRESH);
   /** Wochenbericht: ab Montag für die Woche davor. War der PC aus, kommt er beim nächsten Start in derselben Woche. */
@@ -351,6 +420,7 @@
   /** Fragt von selbst, erst wenn der Verlauf vollständig geladen ist. Nach einem Fehler wartet er zwölf Stunden, von Hand geht es sofort. */
   function autoKi() { if (!host || !K || !ki.login || ki.busy || Date.now() < kiNext || acct.busy || acct.progress || acct.error) return; if (!insight || insight.v !== TB.verhalten.V) askKi(); if (!ki.busy) askReport(); }
   function gotInsight(m) {
+    if (m.art === 'frage') { Object.assign(ki, m.ki); return gotAnswer(m); }
     const f = ki.asked; Object.assign(ki, m.ki, { error: m.error || '', asked: null });
     if (m.art === 'woche') {
       const r = m.result && f && TB.bericht.check(JSON.parse(m.result), f.facts);
@@ -412,8 +482,13 @@
     if (m.step === 'bild') { const mine = fresh && fresh.id === m.id; if (m.data) { gotPic(m.id, m.data); if (mine && !fresh.ok) { fresh.ok = true; announce(); } return; } if (!m.error) { setTimeout(() => asked2.delete(m.id), 5000); return; } shown.delete(m.id); delete user.pics[m.id]; save(); picError = m.error; if (mine) { if (fresh.keys) failed(); fresh = null; } return redraw(); }
     if (m.step === 'bilder') { if (m.error) link.error = m.error; if (m.result) { asked2.clear(); redraw(); } return; }
     if (m.step === 'hin') { location.hash = m.to; return; }
+    if (m.step === 'ohrladen') { chat.load = m.prozent; return redraw(); }
+    if (m.step === 'gehoert') return heard(m);
     if (m.step === 'ki') { Object.assign(ki, m.ki); return redraw(); }
     if (m.step === 'kiantwort') return gotInsight(m);
+    if (m.step === 'ton') return gotTone(m);
+    if (m.step === 'stimme') { Object.assign(vox, m.stimme); return draw(); }
+    if (m.step === 'stimmen') { Object.assign(vox, m.stimme); return gotVoices(m.result ? TB.stimme.sort(JSON.parse(m.result)) : null, m.error); }
     if (m.step === 'kizugang') { Object.assign(ki, m.ki, { wait: false, formError: m.error || '' }); if (!m.error) { kiNext = 0; autoKi(); } return draw(); }
     if (m.step === 'zugang') { acct.wait = false; acct.formError = m.error || ''; return draw(); }
     Object.assign(link, m.sync); link.error = m.error || '';
@@ -730,17 +805,17 @@
   const fact = f => `<div><span>${esc(f.label)}<br><span class="soft small">${esc(f.text)}</span></span><span class="tag ${LEVEL[f.level][0]}">${LEVEL[f.level][1]}</span></div>`;
   function vInsight(parts) {
     const r = host ? insight : K && K.insight, top = (h, x) => `<div class="top"><div><h1>Dein Assistent</h1><div class="huge name">${h}</div><div class="soft">${x}</div></div>${parts}</div>`, card = x => `<section class="card">${x}</section>`;
-    const state = `${ki.busy ? '<p class="note" role="status">Die KI liest gerade deine Zusammenfassung. Das dauert meist ein bis drei Minuten.</p>' : ''}${ki.error ? `<p class="neg" role="alert">${esc(ki.error)}</p>` : ''}`;
+    const state = `${ki.busy && !chat.state ? '<p class="note" role="status">Die KI liest gerade deine Zusammenfassung. Das dauert meist ein bis drei Minuten.</p>' : ''}${ki.error ? `<p class="neg" role="alert">${esc(ki.error)}</p>` : ''}`;
     if (!K) return `${top('Noch nicht bereit', 'Er braucht dein echtes Konto.')}<div class="body">${card('<p class="soft">Mit den Beispieldaten arbeitet der Assistent nicht.</p>')}</div>`;
     const rs = reportsNow(), w = Object.keys(rs).sort().pop(), open = host && ki.login && !ki.busy && TB.bericht.due(freshTrades(), data.now, reports);
     const weekly = `${w ? vReport(w, rs[w]) : ''}${open ? `<section class="card"><h2>Wochenbericht fehlt noch</h2><p class="soft">Er kommt von selbst. Du kannst ihn auch gleich anfordern.</p><div class="chips"><button type="button" class="btn second" data-act="kiweek">Jetzt schreiben</button></div></section>` : ''}${w && r ? '<h2 style="padding:0 4px">Aus deinen alten Trades</h2>' : ''}`;
     const again = l => (host && ki.login && !ki.busy ? `<div class="chips"><button type="button" class="btn${r ? ' second' : ''}" data-act="kirun">${l}</button></div>` : '');
     if (!r) {
       const f = oldFacts(), why = !host ? 'Er läuft auf dem PC. Das Ergebnis erscheint danach auch hier.' : !ki.login ? 'Hinterlege zuerst deinen Schlüssel von Anthropic in den Einstellungen.' : f.n < 30 ? 'Für eine Auswertung braucht er mindestens 30 abgeschlossene Trades vor dem 22. Dezember.' : 'Er beginnt von selbst, sobald dein Verlauf vollständig geladen ist.';
-      return `${w ? top('Wochenbericht', 'Jeden Montag für die Woche davor') : top('Noch keine Auswertung', why)}<div class="body">${weekly}${state || ki.login || !host ? state && card(state) : card('<a class="btn" href="#mehr">Zu den Einstellungen</a>')}${ki.error ? again('Noch einmal versuchen') : ''}</div>`;
+      return `${w ? top('Wochenbericht', 'Jeden Montag für die Woche davor') : top('Noch keine Auswertung', why)}<div class="body">${vAsk()}${weekly}${state || ki.login || !host ? state && card(state) : card('<a class="btn" href="#mehr">Zu den Einstellungen</a>')}${ki.error ? again('Noch einmal versuchen') : ''}</div>`;
     }
     const by = Object.fromEntries(r.facts.map(f => [f.id, f]));
-    return `${top(r.findings.length ? pl(r.findings.length, 'Auffälligkeit', 'Auffälligkeiten') : 'Nichts Auffälliges', `${pl(r.n, 'Trade', 'Trades')}${r.legs > r.n ? ` aus ${r.legs} Positionen` : ''} vom ${short(r.from)} bis ${short(r.to)}, gelesen am ${short(TB.dayOf(r.at))}`)}<div class="body">${state && card(state)}${earError()}${weekly}
+    return `${top(r.findings.length ? pl(r.findings.length, 'Auffälligkeit', 'Auffälligkeiten') : 'Nichts Auffälliges', `${pl(r.n, 'Trade', 'Trades')}${r.legs > r.n ? ` aus ${r.legs} Positionen` : ''} vom ${short(r.from)} bis ${short(r.to)}, gelesen am ${short(TB.dayOf(r.at))}`)}<div class="body">${vAsk()}${state && !chat.state ? card(state) : ''}${earError()}${weekly}
       ${r.findings.length > 1 ? `<div class="chips">${ear('alles', 'Alle Punkte anhören', false)}</div>` : ''}${r.findings.map((x, i) => `<section class="card finding"><h2>${esc(x.title)}</h2><p>${esc(x.text)}</p><p class="note"><b>Zum Ausprobieren:</b> ${esc(x.tip)}</p><div class="chips" style="margin-top:12px">${ear(`punkt:${i}`, 'Anhören')}</div><div class="rows proof">${x.facts.map(k => fact(by[k])).join('')}</div></section>`).join('')}
       <p class="soft small" style="padding:0 4px">Die Zahlen hat das Programm gerechnet. Text und Vorschläge stammen von der KI und sind eine Einschätzung. Ein Unterschied zeigt nicht, woran er liegt. „Hinweis, nicht sicher“ heißt: Der Unterschied fällt auf. Das Programm vergleicht aber vieles zugleich, und dabei sieht leicht auch ein Zufall so aus.${r.dropped ? ` ${r.dropped === 1 ? 'Eine Aussage wurde' : `${r.dropped} Aussagen wurden`} weggelassen, weil sie nicht zu den Zahlen passt${r.dropped === 1 ? 'e' : 'en'}.` : ''}</p>
       <details class="card metric"><summary><span>Alles, was die KI bekommen hat</span><b class="num">${r.facts.length}</b></summary><div class="rows proof">${r.facts.map(fact).join('')}</div></details>${again('Neu auswerten')}</div>`;
@@ -873,12 +948,21 @@
     const n = K ? data.trades.length : 0, off = K && K.account.currency && K.account.currency !== 'USD';
     return `<section class="card abgleich"><h2>Capital.com</h2>${p(acct.progress ? `Lädt noch: ${esc(acct.progress)}` : K ? `Verbunden. ${pl(n, 'Trade', 'Trades')} ${K.control && K.control.from ? `seit ${dfmt(TB.dayOf(K.control.from), { day: 'numeric', month: 'long', year: 'numeric' })}` : ''}, ${stand()}.` : 'Verbunden. Die ersten Daten werden geladen …')}${off ? `<p class="note">Dieses Konto läuft in ${esc(K.account.currency)}. Beträge tragen trotzdem ein $, deine Limits passen dann nicht.</p>` : ''}${control()}${K && K.notes.length ? `<details class="metric"><summary><span>Was fehlt</span><b class="num">${K.notes.length}</b></summary><p>${K.notes.map(esc).join('<br>')}</p></details>` : ''}<div class="chips">${acct.error ? '<button type="button" class="btn" data-act="capitalretry">Noch einmal</button>' : ''}${K ? '<button type="button" class="btn second" data-act="report">Prüfbericht speichern</button><button type="button" class="btn second" data-act="prices">Kurse zum Vergleich speichern</button>' : ''}<button type="button" class="btn second" data-act="capitaloff">${ui.sureOff ? 'Zugang wirklich löschen?' : 'Zugang löschen'}</button></div>${bad(acct.error)}</section>`;
   }
-  /** Zugang zur KI, nur im Windows-Programm. Der Schlüssel geht direkt an das Programm und wird hier nirgends gespeichert. */
+  /** Zugang zur KI. Am PC geht der Schlüssel direkt an das Programm und wird hier nirgends gespeichert, das iPhone hat einen eigenen. */
   function vKi() {
-    if (!host || ki.limit == null) return '';
-    const p = t => `<p class="soft">${t}</p>`, bad = t => (t ? `<p class="neg" role="alert">${esc(t)}</p>` : ''), cash = `Diesen Monat verbraucht: ${n1(ki.spent)} $ von ${nf(ki.limit, 0)} $.`;
-    if (!ki.login) return `<section class="card abgleich" id="ki"><h2>KI-Assistent</h2>${p('Hier hinterlegst du deinen Schlüssel von Anthropic. Er liegt nur in der Windows-Anmeldeinformationsverwaltung auf diesem PC. Die KI bekommt eine Zusammenfassung deiner Trades in Zahlen, deine Grenzen, Notizen und Schlagworte, nie deine Zugänge oder deinen Kontostand. Handeln kann sie nicht.')}<input type="password" id="kikey" aria-label="Schlüssel von Anthropic" placeholder="Schlüssel von Anthropic" autocomplete="off" spellcheck="false"><div class="chips"><button type="button" class="btn" data-act="ki" ${ki.wait ? 'disabled' : ''}>${ki.wait ? 'Prüft den Schlüssel …' : 'Verbinden'}</button></div>${p(`Bei ${nf(ki.limit, 0)} $ im Monat ist Schluss, das prüft das Programm vor jeder Anfrage.`)}${bad(ki.formError)}</section>`;
-    return `<section class="card abgleich" id="ki"><h2>KI-Assistent</h2>${p(`Verbunden. ${cash}`)}${p('Gezählt wird, was dieses Tagebuch verbraucht. Den genauen Betrag zeigt dir Anthropic.')}<div class="chips"><button type="button" class="btn second" data-act="kioff">${ui.sureKi ? 'Schlüssel wirklich löschen?' : 'Schlüssel löschen'}</button></div>${bad(ki.error)}</section>`;
+    if (ki.limit == null) return '';
+    const p = t => `<p class="soft">${t}</p>`, bad = t => (t ? `<p class="neg" role="alert">${esc(t)}</p>` : ''), cash = `Diesen Monat ${host ? 'am PC' : 'am iPhone'} verbraucht: ${n1(ki.spent)} $ von ${nf(ki.limit, 0)} $.`, split = ' Deine 50 $ im Monat sind geteilt: 40 $ für den PC, 10 $ für das iPhone.';
+    if (!ki.login) return `<section class="card abgleich" id="ki"><h2>KI-Assistent</h2>${p('Hier hinterlegst du deinen Schlüssel von Anthropic. ' + (host ? 'Er liegt nur in der Windows-Anmeldeinformationsverwaltung auf diesem PC.' : 'Leg dafür am besten einen eigenen an, dann kannst du ihn einzeln sperren, falls du das iPhone verlierst. Er liegt nur auf diesem iPhone und wird nicht abgeglichen.') + ' Die KI bekommt eine Zusammenfassung deiner Trades in Zahlen, deine Grenzen, Notizen und Schlagworte, nie deine Zugänge oder deinen Kontostand. Handeln kann sie nicht.')}<input type="password" id="kikey" aria-label="Schlüssel von Anthropic" placeholder="Schlüssel von Anthropic" autocomplete="off" spellcheck="false"><div class="chips"><button type="button" class="btn" data-act="ki" ${ki.wait ? 'disabled' : ''}>${ki.wait ? 'Prüft den Schlüssel …' : 'Verbinden'}</button></div>${p(`Bei ${nf(ki.limit, 0)} $ im Monat ist Schluss, das prüft das Tagebuch vor jeder Anfrage.${split}`)}${bad(ki.formError)}</section>`;
+    return `<section class="card abgleich" id="ki"><h2>KI-Assistent</h2>${p(`Verbunden. ${cash}`)}${p('Gezählt wird, was dieses Tagebuch verbraucht. Den genauen Betrag zeigt dir Anthropic.' + split)}<div class="chips"><button type="button" class="btn second" data-act="kioff">${ui.sureKi ? 'Schlüssel wirklich löschen?' : 'Schlüssel löschen'}</button></div>${bad(ki.error)}</section>`;
+  }
+  /** Natürliche Stimme zum Vorlesen, am PC und am iPhone mit je einem eigenen Schlüssel. */
+  function vVoice() {
+    if (vox.limit == null) return '';
+    const p = t => `<p class="soft">${t}</p>`, bad = t => (t ? `<p class="neg" role="alert">${esc(t)}</p>` : ''), head = '<section class="card abgleich" id="stimme"><h2>Natürliche Stimme</h2>', l = vox.list || [];
+    if (!vox.login) return `${head}${p(`Zum Vorlesen mit einer natürlichen Stimme brauchst du ein Konto bei ElevenLabs und einen Schlüssel mit den Rechten „Text to Speech“ und „Voices“ zum Lesen. Er liegt nur auf diesem ${host ? 'PC' : 'iPhone'}. ElevenLabs bekommt den Text, der vorgelesen wird, also auch Beträge und Aussagen über deine Trades, sonst nichts. Ohne Schlüssel liest die einfache Stimme des Geräts.`)}<input type="password" id="voicekey" aria-label="Schlüssel von ElevenLabs" placeholder="Schlüssel von ElevenLabs" autocomplete="off" spellcheck="false"><div class="chips"><button type="button" class="btn" data-act="voice" ${vox.wait ? 'disabled' : ''}>${vox.wait ? 'Prüft den Schlüssel …' : 'Verbinden'}</button></div>${bad(vox.formError)}</section>`;
+    const n = Math.ceil(vox.used / 1000);
+    return `${head}${l.length ? `<div class="chips">${l.map(v => `<button type="button" class="pick" data-act="voicepick" data-v="${esc(v.id)}" aria-pressed="${v.id === vox.id}">${esc(v.name)}</button>`).join('')}</div>` : ''}${l.some(v => v.de) ? '' : `<p class="note">In deinem Konto ist noch keine deutsche Stimme${l.length ? ' erkennbar' : ''}. Entwirf bei ElevenLabs eine oder füge eine hinzu und lade hier neu.${l.length ? ' Du kannst auch eine der Stimmen oben wählen.' : ''}</p>`}
+      <div class="chips" style="margin-top:12px">${natural() ? ear('probe', 'Probe hören', false) : ''}<button type="button" class="btn second" data-act="voicelist" ${vox.wait ? 'disabled' : ''}>${vox.wait ? 'Lädt …' : 'Stimmen neu laden'}</button><button type="button" class="btn second" data-act="voiceoff">${ui.sureVoice ? 'Schlüssel wirklich löschen?' : 'Schlüssel löschen'}</button></div>${p(`Diesen Monat hier ${vox.used ? `etwa ${pl(n, 'Minute', 'Minuten')}` : 'noch nichts'} vorgelesen, bei ${Math.round(vox.limit / 1000)} Minuten ist Schluss. Dein Guthaben bei ElevenLabs kann früher leer sein. Was du noch einmal anhörst, kostet nichts.`)}${bad(vox.formError)}${earError()}</section>`;
   }
   /** Start mit Windows. Nur im Windows-Programm, das den Schalter kennt. */
   function vBack() {
@@ -889,7 +973,7 @@
     const r = data.rules, f = (k, l, h) => `<label class="f"><span>${l}<br><span class="soft small">${h}</span></span><input type="number" inputmode="numeric" min="1" id="r-${k}" data-rule="${k}" value="${r[k]}"></label>`;
     return `<div class="top"><div class="huge name" style="margin:0">Einstellungen</div></div><div class="body"><div class="two"><div class="col">
       <section class="card"><h2>Ansicht</h2>${seg('look', [['light', 'Hell'], ['dark', 'Dunkel'], ['auto', 'Automatisch']], look, true)}<p class="soft small" style="margin-top:10px">PC und iPhone merken sich ihre Wahl getrennt.</p></section>
-      ${vBack()}${vKonto()}${vKi()}${K || pending() ? '' : `<section class="card"><h2>Beispielsituation</h2><div class="chips">${Object.entries(S.SCENES).map(([k, v]) => `<button type="button" class="pick" data-act="scene" data-v="${k}" aria-pressed="${k === user.scene}">${v.label}</button>`).join('')}</div><p class="soft small" style="margin-top:10px">Zum Ausprobieren: So reagieren „Heute“ und der Check in jeder Lage. Alle Kurse und Trades sind erfunden.</p></section>`}${vLink()}</div>
+      ${vBack()}${vKonto()}${host ? vKi() + vVoice() : ''}${K || pending() ? '' : `<section class="card"><h2>Beispielsituation</h2><div class="chips">${Object.entries(S.SCENES).map(([k, v]) => `<button type="button" class="pick" data-act="scene" data-v="${k}" aria-pressed="${k === user.scene}">${v.label}</button>`).join('')}</div><p class="soft small" style="margin-top:10px">Zum Ausprobieren: So reagieren „Heute“ und der Check in jeder Lage. Alle Kurse und Trades sind erfunden.</p></section>`}${vLink()}${!host && K ? vKi() + vVoice() : ''}</div>
       <section class="card"><h2>Deine Regeln</h2><div class="rows">${f('maxTrades', 'Trades pro Tag', 'höchstens')}${f('maxLoss', 'Tagesverlust in $', 'danach ist Schluss')}${f('maxStops', 'Stop-Losses pro Tag', 'danach ist Schluss')}${f('maxRisk', 'Risiko pro Trade in $', 'höchstens')}</div></section></div>
       <div class="chips">${host ? '<button class="btn second" data-act="csv">Trades als CSV speichern</button><button class="btn second" data-act="backups">Sicherungen öffnen</button>' : ''}<button class="btn second" data-act="reset">${ui.sure ? (ready() ? 'Wirklich auf PC und iPhone zurücksetzen?' : 'Wirklich alles zurücksetzen?') : 'Meine Eingaben zurücksetzen'}</button></div><p class="soft small" style="padding:0 4px">Version ${TB.VERSION}</p></div>`;
   }
@@ -982,7 +1066,7 @@
 
   // ── Bedienung ──
   const ACT = {
-    period: v => { ui.period = v; }, ap: v => { ui.ap = v; }, part: v => { ui.part = v; hush(); speakError = ''; if (v === 'ki') readKi(); }, say: v => speak(v), dim: v => { ui.dim = v; }, month: v => { ui.month = v; }, lage: v => { ui.lage = v; }, levels: () => { ui.levels = !ui.levels; }, week: v => { ui.week = v; },
+    period: v => { ui.period = v; }, ap: v => { ui.ap = v; }, part: v => { ui.part = v; hush(); speakError = ''; if (v === 'ki') readKi(); }, say: v => speak(v), ask: () => sendAsk($('#frage').value, false), askloud: () => sendAsk($('#frage').value, true), mic: () => mic(), micoff: () => { const r = rec; rec = null; chat.state = ''; if (r) r.drop(); }, dim: v => { ui.dim = v; }, month: v => { ui.month = v; }, lage: v => { ui.lage = v; }, levels: () => { ui.levels = !ui.levels; }, week: v => { ui.week = v; },
     filter: v => { ui.filter = v; ui.shown = 40; }, more: () => { ui.shown += 60; }, allDays: () => { ui.day = null; },
     calday: v => { ui.day = v; location.hash = 'trades'; }, look: v => { look = v; store(LOOK, v); applyLook(); }, scene: v => { user.scene = v; save(); },
     mark: (v, d) => { const cur = (data.marks[d.id] || {})[d.k]; gather(d.id); const m = user.marks[d.id] ||= {}; m[d.k] = cur === v ? null : v; if (d.k === 'setup' && (data.marks[d.id] || {}).form) m.form = null; save(); },
@@ -1004,7 +1088,8 @@
     phonepair: () => { link.error = pairWith($('#paircode').value); },
     scan: () => { link.error = ''; setTimeout(() => TB.scan(t => { const bad = pairWith(t); if (!bad) { refresh(); draw(); } return bad; })); },
     copypair: () => { navigator.clipboard.writeText(Y.phone.code()).then(() => { link.done = 'Kopiert'; draw(); }, () => { link.error = 'Kopieren ging nicht. Bitte erlaube es in Safari.'; draw(); }); },
-    ki: () => { ki.wait = true; ki.formError = ''; tell({ type: 'ki', key: $('#kikey').value }); }, kirun: () => askKi(), kiweek: () => askReport(true), kioff: () => { if (!ui.sureKi) { ui.sureKi = true; return; } ui.sureKi = false; ki.error = ''; tell({ type: 'kiOff' }); },
+    ki: () => { ki.wait = true; ki.formError = ''; const key = $('#kikey').value; if (host) { tell({ type: 'ki', key }); return; } TB.direkt.connect(key).then(() => '', e => e.message).then(formError => { Object.assign(ki, TB.direkt.status(), { wait: false, formError }); draw(); }); }, voice: () => askVoices($('#voicekey').value), voicelist: () => askVoices(''), voicepick: v => { hush(); vox.id = v; keepVoice(); }, voiceoff: () => { if (!ui.sureVoice) { ui.sureVoice = true; return; } ui.sureVoice = false; hush(); Object.assign(vox, { id: null, list: [], formError: '' }); keepVoice(); if (host) tell({ type: 'stimmeOff' }); else { TB.stimme.off(); Object.assign(vox, TB.stimme.status()); } },
+    kirun: () => askKi(), kiweek: () => askReport(true), kioff: () => { if (!ui.sureKi) { ui.sureKi = true; return; } ui.sureKi = false; ki.error = ''; if (host) tell({ type: 'kiOff' }); else { TB.direkt.off(); Object.assign(ki, TB.direkt.status()); } },
     capital: () => { const v = id => $(id).value, login = { apiKey: v('#capkey'), user: v('#capuser'), password: v('#cappass') }; acct.wait = true; acct.formError = ''; tell({ type: 'capital', login }); },
     capitaloff: () => { if (!ui.sureOff) { ui.sureOff = true; return; } ui.sureOff = false; tell({ type: 'capitalOff' }); }, capitalretry: () => { acct.error = ''; tell({ type: 'capitalRetry' }); }, report: () => tell({ type: 'report' }), prices: () => tell({ type: 'prices' }),
     reset: () => { if (!ui.sure) { ui.sure = true; return; } ui.sure = false; user = { ...blank(), pics: user.pics }; save(); },
@@ -1021,7 +1106,7 @@
     if (act === 'ck') { const k = b.dataset.k; ck[k] = k === 'risk' ? +v : v === 'true' ? true : v === 'false' ? false : v; return again(b); }
     if (act === 'done') { user.checks.push({ ...ck, id: 'c' + Date.now() + Math.random().toString(36).slice(2, 6), scene: K ? 'real' : user.scene, result: v, ts: data.now }); save(); closeSheet(); refresh(); draw(); return; }
     if (act !== 'reset') ui.sure = false;
-    if (act !== 'capitaloff') ui.sureOff = false; if (act !== 'kioff') ui.sureKi = false;
+    if (act !== 'capitaloff') ui.sureOff = false; if (act !== 'kioff') ui.sureKi = false; if (act !== 'voiceoff') ui.sureVoice = false;
     ACT[act](v, b.dataset); refresh();
     if (act !== 'calday' || route()[0] === 'trades') { draw(); refocus(b); }
   });
@@ -1033,7 +1118,7 @@
     if (t.id === 'ckrisk' && ck) { ck.risk = +t.value > 0 ? +t.value : null; setTimeout(() => ck && sheet()); }
     if (t.dataset.rule) { const n = Math.floor(+t.value); if (n >= 1) { user.rules[t.dataset.rule] = n; save(); refresh(); } t.value = data.rules[t.dataset.rule]; }
   });
-  document.addEventListener('input', e => { if (e.target.id === 'note') { gather(e.target.dataset.id); (user.notes[e.target.dataset.id] ||= { text: '', tags: [] }).text = e.target.value; save(); } });
+  document.addEventListener('input', e => { if (e.target.id === 'frage') chat.draft = e.target.value; if (e.target.id === 'note') { gather(e.target.dataset.id); (user.notes[e.target.dataset.id] ||= { text: '', tags: [] }).text = e.target.value; save(); } });
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && ck) closeSheet(); });
   document.addEventListener('paste', e => { const r = route(), l = [...(e.clipboardData ? e.clipboardData.files : [])].filter(f => f.type.startsWith('image/')); if (!K || ck || !l.length) return; if (r[0] === 'trade' && byId(r[1])) { e.preventDefault(); const id = byId(r[1]).id; addPics(l, id, guessArt(id)); } else if (host) { e.preventDefault(); addPics(l, LOOSE).then(() => tell({ type: 'fresh' })); } });
   document.addEventListener('visibilitychange', () => { if (host && document.visibilityState !== 'visible' && speaking) { hush(); redraw(); } }); if (synth) synth.getVoices(); // Der erste Aufruf lädt die Stimmen
