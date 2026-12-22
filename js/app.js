@@ -177,14 +177,15 @@
     for (const id of waiting()) try { const d = gone.includes(id) ? null : await TB.bilder.box.get(id); if (d) await Y.phone.putPic(id, d); pend(l => l.filter(x => x !== id)); } catch { return; }
   }
   /** Hängt Bilder an einen Trade. */
-  async function addPics(files, trade, art) {
+  async function addPics(files, trade, art, keys) {
     picError = '';
     for (const f of files) try {
-      const d = await TB.bilder.prepare(f), id = TB.bilder.newId();
+      const ts = Date.now(), d = await TB.bilder.prepare(f), id = TB.bilder.newId();
       if (host) tell({ type: 'picsave', id, data: d }); else { await TB.bilder.box.put(id, d); if (hosted) pend(l => [...l, id]); }
-      shown.set(id, d); user.pics[id] = { trade, ts: Date.now(), ...(art ? { art } : {}) }; save();
-    } catch (e) { picError = e.message; }
-    redraw();
+      shown.set(id, d); user.pics[id] = { trade, ts, ...(art ? { art } : {}) }; save();
+      fresh = { id, keys, ok: !host, said: null }; if (host) setTimeout(() => announce(true), 20000);
+    } catch (e) { picError = e.message; if (keys) failed(); }
+    redraw(); announce();
   }
   const asked2 = new Set();
   /** Holt ein Bild von diesem Gerät, am iPhone sonst aus OneDrive. */
@@ -214,6 +215,40 @@
     }
     if (any) save();
   }
+  // Das zuletzt eingefügte Bild: erst gespeichert, dann gemeldet, mit dem Trade, bei dem es liegt
+  let fresh = null, moving = null;
+  const failed = () => tell({ type: 'remind', title: 'Bild nicht gespeichert', text: picError });
+  const dayAt = ts => `${TB.dayOf(ts) === today ? '' : short(TB.dayOf(ts)) + ' '}${hm(ts)} Uhr`;
+  const whereIs = p => { const t = byId(p.trade); return t ? `${name(t)}, ${dayAt(t.entryTs)}${p.art ? `, ${ART[p.art]}` : ''}` : ''; };
+  /** Meldet das Bild erst, wenn es sicher abgelegt ist und feststeht, ob ein Trade dazu passt. */
+  function announce(late) {
+    const p = fresh && user.pics[fresh.id];
+    if (p && fresh.ok && fresh.said !== p.trade && (p.trade !== LOOSE || late || K.synced > p.ts)) {
+      fresh.said = p.trade;
+      if (fresh.keys) tell({ type: 'remind', title: p.trade === LOOSE ? 'Bild gespeichert, der Trade fehlt noch' : 'Bild gespeichert', text: p.trade === LOOSE ? 'Klicke hier und wähle im Tagebuch den Trade dazu.' : whereIs(p) });
+    }
+    showNew();
+  }
+  /** Steht auf jeder Seite oben: wohin ein neues Bild gehört oder wo es gelandet ist. */
+  function vNew() {
+    if (!K) return '';
+    const id = moving && user.pics[moving] ? moving : (loosePics()[0] || [])[0], p = user.pics[id || (fresh || {}).id];
+    if (!p) return '';
+    if (id) {
+      const l = data.trades.filter(t => t.entryTs <= p.ts + NEAR).slice(-6).reverse();
+      return `<section class="card shotcard"><h2>Zu welchem Trade gehört das Bild?</h2><p class="soft small">Eingefügt ${when(p.ts)}</p><div class="shots">${picButton(id, p)}</div><div class="chips" style="margin-top:12px">${l.map(t => `<button type="button" class="pick" data-act="picto" data-id="${esc(t.id)}" data-v="${id}">${name(t)}, ${dayAt(t.entryTs)}</button>`).join('') || '<span class="soft small">Es gibt noch keinen passenden Trade.</span>'}${id === moving ? '<button type="button" class="btn second" data-act="picstay">Abbrechen</button>' : ''}</div></section>`;
+    }
+    const t = byId(p.trade), [r, on] = route();
+    if (!t || !fresh.ok || (r === 'trade' && byId(on) === t)) return '';
+    return `<section class="card shotcard"><h2>Bild gespeichert</h2><p class="soft small">${whereIs(p)}</p><div class="shots">${picButton(fresh.id, p)}</div><div class="chips" style="margin-top:12px"><a class="btn" href="#trade-${esc(t.id)}">Trade öffnen</a><button type="button" class="btn second" data-act="picmove" data-v="${fresh.id}">Anderem Trade zuordnen</button><button type="button" class="btn second" data-act="picdone">Fertig</button></div></section>`;
+  }
+  /** Setzt nur diese Karte neu, damit angefangene Notizen stehen bleiben. */
+  function showNew() {
+    const h = vNew(), body = $('#view .body'); let b = $('#new');
+    if (!b) { if (!h || !body) return; b = document.createElement('div'); b.id = 'new'; body.prepend(b); }
+    b.hidden = !h; b.innerHTML = h;
+    for (const x of $$('#new [data-act=pic]')) if (!shown.has(x.dataset.v)) wantPic(x.dataset.v);
+  }
   function remindPics() {
     if (!host || !K) return;
     for (const x of slots(ts => Date.now() - ts < NEAR)) {
@@ -224,9 +259,8 @@
   /** Bild aus der Zwischenablage, vom Programm geholt. */
   async function gotClip(m) {
     if (m.error) { picError = m.error; return redraw(); }
-    if (!K) return;
-    await addPics([new File([Uint8Array.from(atob(m.data), c => c.charCodeAt(0))], 'tradingview.png', { type: 'image/png' })], m.trade || LOOSE, m.art);
-    if (!m.trade && !picError) tell({ type: 'remind', title: 'Bild gespeichert', text: 'Das Tagebuch ordnet es dem passenden Trade zu.' });
+    if (!K) { picError = 'Verbinde zuerst dein Konto bei Capital.com in den Einstellungen.'; if (!m.trade) failed(); return redraw(); }
+    await addPics([new File([Uint8Array.from(atob(m.data), c => c.charCodeAt(0))], 'tradingview.png', { type: 'image/png' })], m.trade || LOOSE, m.art, !m.trade);
   }
   const canPaste = !!host || !!(navigator.clipboard && navigator.clipboard.read);
   const pasteButton = (id, art) => `<button type="button" class="btn" data-act="picclip" data-id="${esc(id)}" data-v="${art}">${ART[art]} einfügen</button>`;
@@ -245,18 +279,14 @@
     redraw();
   }
   const picButton = (k, p) => `<button type="button" data-act="pic" data-v="${k}" aria-label="Bild vom ${when(p.ts)} öffnen">${picImg(k)}</button>`;
-  /** Auf „Heute“: Bilder ohne Trade und Trades der letzten Stunde ohne Bild. */
+  /** Auf „Heute“: Trades der letzten Stunde ohne Bild. */
   function vPicBox() {
     if (!K) return '';
-    const loose = loosePics()[0], miss = host ? slots(ts => Date.now() - ts < HOUR).sort((a, b) => b.ts - a.ts)[0] : null;
-    if (loose) {
-      const [k, p] = loose, l = data.trades.filter(t => t.entryTs <= p.ts + NEAR && (t.exitTs == null || t.exitTs >= p.ts - TB.DAY)).slice(-6).reverse();
-      return `<section class="card shotcard"><h2>Zu welchem Trade gehört das Bild?</h2><p class="soft small">Aufgenommen ${when(p.ts)}</p><div class="shots">${picButton(k, p)}</div><div class="chips" style="margin-top:12px">${l.map(t => `<button type="button" class="pick" data-act="picto" data-id="${esc(t.id)}" data-v="${k}">${name(t)}, ${hm(t.entryTs)}</button>`).join('') || '<span class="soft small">Es gibt noch keinen passenden Trade.</span>'}</div></section>`;
-    }
+    const miss = host && !loosePics().length ? slots(ts => Date.now() - ts < HOUR).sort((a, b) => b.ts - a.ts)[0] : null;
     if (!miss) return '';
     return `<section class="card shotcard"><h2>Bild vom ${ART[miss.art]}?</h2><p class="soft small">${name(miss.t)}, ${hm(miss.ts)} Uhr. In TradingView auf die Kamera und „Bild kopieren“, dann hier einfügen${window.TB_HOST.keys ? ' oder Strg+Alt+B drücken' : ''}.</p><div class="chips" style="margin-top:12px">${pasteButton(miss.t.id, miss.art)}<button type="button" class="btn second" data-act="picskip" data-v="${esc(miss.t.id + miss.art)}">Ohne Bild</button></div>${picError ? `<p class="note">${esc(picError)}</p>` : ''}</section>`;
   }
-  const vPics = id => `<section class="card shotcard"><h2>Bilder</h2><div class="shots">${picsOf(id).map(([k, p]) => `<figure>${picButton(k, p)}<button type="button" class="art" data-act="picart" data-v="${k}" aria-label="Bezeichnung ändern">${ART[p.art] || 'Bild'}, ${hm(p.ts)}</button></figure>`).join('')}</div><div class="chips" style="margin-top:12px">${canPaste ? pasteButton(id, 'ein') + (TB.isOpen(byId(id)) ? '' : pasteButton(id, 'aus')) : ''}<label class="btn second">Datei wählen<input type="file" id="picfile" data-id="${id}" accept="image/*" multiple></label></div>${picError ? `<p class="note">${esc(picError)}</p>` : `<p class="soft small">${canPaste ? `Screenshot kopieren und hier einfügen${host ? ', auch mit Strg+V' : ''}. Speichern ist nicht nötig. ` : ''}${picsOf(id).length ? 'Unter dem Bild änderst du die Bezeichnung.' : ''}</p>`}</section>`;
+  const vPics = id => `<section class="card shotcard"><h2>Bilder</h2><div class="shots">${picsOf(id).map(([k, p]) => `<figure>${picButton(k, p)}<button type="button" class="art" data-act="picart" data-v="${k}" aria-label="Bezeichnung ändern">${ART[p.art] || 'Bild'}, ${hm(p.ts)}</button><button type="button" class="art" data-act="picmove" data-v="${k}">Anderer Trade</button></figure>`).join('')}</div><div class="chips" style="margin-top:12px">${canPaste ? pasteButton(id, 'ein') + (TB.isOpen(byId(id)) ? '' : pasteButton(id, 'aus')) : ''}<label class="btn second">Datei wählen<input type="file" id="picfile" data-id="${id}" accept="image/*" multiple></label></div>${picError ? `<p class="note">${esc(picError)}</p>` : `<p class="soft small">${canPaste ? `Screenshot kopieren und hier einfügen${host ? ', auch mit Strg+V' : ''}. Speichern ist nicht nötig. ` : ''}${picsOf(id).length ? 'Unter dem Bild änderst du die Bezeichnung.' : ''}</p>`}</section>`;
   function finished() { link.busy = false; redraw(); if (again2) { again2 = false; soon(); } }
   if (host) host.addEventListener('message', e => {
     const m = e.data;
@@ -265,7 +295,7 @@
     if (m.step === 'konto') return tookKonto(m);
     if (m.step === 'regeltest') return testBars(JSON.parse(m.text));
     if (m.step === 'klemme') return gotClip(m);
-    if (m.step === 'bild') { if (m.data) return gotPic(m.id, m.data); if (!m.error) { setTimeout(() => asked2.delete(m.id), 5000); return; } shown.delete(m.id); delete user.pics[m.id]; save(); picError = m.error; return redraw(); }
+    if (m.step === 'bild') { const mine = fresh && fresh.id === m.id; if (m.data) { gotPic(m.id, m.data); if (mine && !fresh.ok) { fresh.ok = true; announce(); } return; } if (!m.error) { setTimeout(() => asked2.delete(m.id), 5000); return; } shown.delete(m.id); delete user.pics[m.id]; save(); picError = m.error; if (mine) { if (fresh.keys) failed(); fresh = null; } return redraw(); }
     if (m.step === 'bilder') { if (m.error) link.error = m.error; if (m.result) { asked2.clear(); redraw(); } return; }
     if (m.step === 'zugang') { acct.wait = false; acct.formError = m.error || ''; return draw(); }
     Object.assign(link, m.sync); link.error = m.error || '';
@@ -285,6 +315,7 @@
     if (m.snapshot) { takeSnapshot(JSON.parse(m.snapshot)); refresh(); record(); placePics(); remindPics(); soon(); }
     if (!had && K) { resetPeriods(); refresh(); return ck ? closeSheet() || draw() : draw(); }
     if (r[0] !== 'trade' || before !== one() || $('#price.wait')) redraw(); else stamp();
+    announce();
   }
   setInterval(() => { if (K && document.visibilityState === 'visible') { refresh(); if (route()[0] !== 'trade') redraw(); else stamp(); } }, 60000);
   setInterval(() => { if (document.visibilityState === 'visible' || host) sync(); }, 120000);
@@ -427,8 +458,8 @@
   };
   function row(t) {
     const b = data.breaks[t.id], m = data.marks[t.id] || {};
-    const sub = b.length ? b.filter(x => x !== 'manual' || b.length === 1).slice(0, 2).map(x => `<span class="tag">${TB.BREAKS[x]}</span>`).join('') : `<span class="soft small">${m.place && m.plan ? 'Am Desk, nach Plan' : 'Noch nicht bewertet'}</span>`;
-    return `<a href="#trade-${t.id}"><span><b>${name(t)}</b> <span class="soft">${hm(t.entryTs)}, ${lots(t)}${t.legs ? ` (${lotsOf(t)})` : ''}</span><br>${sub}</span><span class="r"><b class="num">${usds(TB.isOpen(t) ? t.openNet : t.net)}</b><br><span class="soft small num">${TB.isOpen(t) ? 'offen' : t.risk ? rr(TB.rOf(t)) : t.stop != null ? 'Risiko fehlt' : 'Stop fehlt'}</span></span></a>`;
+    const sub = b.length ? b.filter(x => x !== 'manual' || b.length === 1).slice(0, 2).map(x => `<span class="tag">${TB.BREAKS[x]}</span>`).join('') : `<span class="soft small">${m.place && m.plan ? 'Am Desk, nach Plan' : 'Noch nicht bewertet'}</span>`, pics = picsOf(t.id).length;
+    return `<a href="#trade-${t.id}"><span><b>${name(t)}</b> <span class="soft">${hm(t.entryTs)}, ${lots(t)}${t.legs ? ` (${lotsOf(t)})` : ''}</span><br>${sub}${pics ? `<span class="soft small">${b.length ? ' ' : ', '}${pl(pics, 'Bild', 'Bilder')}</span>` : ''}</span><span class="r"><b class="num">${usds(TB.isOpen(t) ? t.openNet : t.net)}</b><br><span class="soft small num">${TB.isOpen(t) ? 'offen' : t.risk ? rr(TB.rOf(t)) : t.stop != null ? 'Risiko fehlt' : 'Stop fehlt'}</span></span></a>`;
   }
 
   // ── Übersicht ──
@@ -734,7 +765,7 @@
     for (const d of $$('#view details')) if (unfolded.includes(d.querySelector('summary span').textContent)) d.open = true;
     if (r !== 'mehr' && r !== 'trade') v.querySelector('.top').insertAdjacentHTML('beforeend', `<a class="gear" href="#mehr" aria-label="Einstellungen">${IC.mehr}</a>`);
     if (r !== 'mehr') { const t = trouble(); if (t) v.querySelector('.body')?.insertAdjacentHTML('afterbegin', t); }
-    graphs(r, id);
+    showNew(); graphs(r, id);
     if (focus) { scrollTo(0, 0); v.focus({ preventScroll: true }); }
   }
   const stamp = () => { const s = $('#stamp'); if (s && !pending()) s.textContent = stand(); };
@@ -770,7 +801,8 @@
     mark: (v, d) => { const cur = (data.marks[d.id] || {})[d.k]; gather(d.id); const m = user.marks[d.id] ||= {}; m[d.k] = cur === v ? null : v; if (d.k === 'setup' && (data.marks[d.id] || {}).form) m.form = null; save(); },
     regeltest: () => startTest(),
     picclip: (v, d) => { pastePic(d.id, v); }, picskip: v => { noPic.add(v); picError = ''; },
-    picto: (v, d) => { const t = byId(d.id), p = user.pics[v]; if (!t || !p) return; p.trade = t.id; p.art = t.exitTs != null && Math.abs(t.exitTs - p.ts) < Math.abs(t.entryTs - p.ts) ? 'aus' : 'ein'; save(); },
+    picto: (v, d) => { const t = byId(d.id), p = user.pics[v]; if (!t || !p) return; p.trade = t.id; p.art = t.exitTs != null && Math.abs(t.exitTs - p.ts) < Math.abs(t.entryTs - p.ts) ? 'aus' : 'ein'; moving = null; fresh = { id: v, ok: true, said: t.id }; save(); },
+    picmove: v => { moving = v; setTimeout(() => scrollTo({ top: 0, behavior: 'smooth' })); }, picstay: () => { moving = null; }, picdone: () => { fresh = null; },
     picart: v => { const p = user.pics[v]; if (!p) return; if (p.art === 'ein') p.art = 'aus'; else if (p.art === 'aus') delete p.art; else p.art = 'ein'; save(); },
     // Von Hand zusammenfassen gilt für jede Position des späteren Trades, trennen nur für die eine
     join: (v, d) => { for (const l of TB.group.legsOf(byId(d.id))) (user.marks[l.id] ||= {}).join = v; save(); refresh(); location.replace('#trade-' + byId(v).id); },
