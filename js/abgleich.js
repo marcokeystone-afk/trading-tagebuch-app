@@ -52,7 +52,7 @@
       if (kind === 'mark' && typeof v === 'string') (user.marks[id] ||= {})[k] = v;
       if (kind === 'note' && (k === 'text' ? typeof v === 'string' : Array.isArray(v))) (user.notes[id] ||= { text: '', tags: [] })[k] = k === 'text' ? v : v.map(String);
       if (kind === 'check' && typeof v === 'object' && v.id === id) user.checks.push(v);
-      if (kind === 'bild' && typeof v === 'object' && /^[\w-]{1,60}$/.test(v.trade) && Number.isFinite(v.ts)) user.pics[id] = { trade: v.trade, ts: v.ts };
+      if (kind === 'bild' && typeof v === 'object' && /^[\w-]{1,60}$/.test(v.trade) && Number.isFinite(v.ts)) user.pics[id] = { trade: v.trade, ts: v.ts, ...(v.art === 'ein' || v.art === 'aus' ? { art: v.art } : {}) };
       if (kind === 'rule' && Number.isInteger(v) && v >= 1 && !(id === 'maxStops' && oldStop(entries[p]))) user.rules[id] = v;
     }
     user.checks.sort((a, b) => a.ts - b.ts || (a.id < b.id ? -1 : 1));
