@@ -4,8 +4,8 @@
   'use strict';
   const TB = root.TB, MIN = TB.MIN, H1 = 60 * MIN, DAY = TB.DAY, NY = 'America/New_York';
   const SET = {
-    block: { swing: 3, look: 10, move: 1.2, size: 0.3, stars: 2, max: 5 }, // Order Blocks: Hoch oder Tief aus 3 Kerzen je Seite, Rückblick, Mindestbewegung und Mindestgröße in ATR
-    zone: { swing: 5, next: 0.5, broken: 10 },                             // Zonen aus dem Bruch einer Stunde; ohne Gegenkerze eine halbe Stundenspanne hoch
+    block: { swing: 3, look: 10, move: 1.2, size: 0.3, volume: 1.3, stars: 2, max: 5 }, // Order Blocks: Hoch oder Tief aus 3 Kerzen je Seite, auch für Trend und Hochs und Tiefs, Rückblick, Mindestspanne der Bruchkerze und Mindestgröße in ATR; das Volumen gilt ab dem 1,3-Fachen als hoch (Annahme)
+    zone: { swing: 5, next: 0.5, cap: 1, broken: 10 },                     // Zonen aus dem Bruch einer Stunde, höchstens eine Stundenspanne (ATR) hoch; ohne Gegenkerze eine halbe
     pattern: { swing: 5, match: 0.5, shoulder: 1.25, height: 2, forget: 150 }, // Abstände in ATR; Schultern dürfen weiter auseinanderliegen als zwei Hochs, abgelesen an einem Beispiel
     stop: 0.2, near: 3,                                                    // Stop-Puffer in ATR; Level, die höchstens so viele Punkte auseinanderliegen, gelten als starke Zone
   };
@@ -36,10 +36,11 @@
       const atr = me.atr;
       // Nur ein Schlusskurs hinter der Zone macht sie ungültig
       const dead = z => (z.dir === 'long' ? b.c < z.lo : b.c > z.hi);
-      for (const z of me.blocks) if (dead(z)) me.lost.push({ ...z, lost: b.ts });
+      for (const z of me.blocks) if (dead(z) && z.stars >= S.stars) me.lost.push({ ...z, lost: b.ts });
       me.blocks = me.blocks.filter(z => !dead(z)); me.lost = me.lost.slice(-2);
       for (const d of ['long', 'short']) { const z = me.zones[d]; if (z && !z.broken && dead(z)) z.broken = i; if (z && z.broken && i - z.broken > SET.zone.broken) me.zones[d] = null; }
-      for (const z of me.blocks) rate(z, i);
+      // Lücke zwischen Zone und erster Kerze nach dem Bruch
+      for (const z of me.blocks) if (i - z.at === 1 && hole(z.dir, i)) { z.gap = 1; z.stars = rate(z); }
       const p = i - len;
       if (p >= len) {
         if (pivot(p, 'h', 1)) { const was = me.highs[me.highs.length - 1]; high = { v: bars[p].h, i: p, ts: bars[p].ts, atr, name: was && bars[p].h <= was.v ? 'LH' : 'HH' }; me.highs.push(high); }
@@ -52,13 +53,10 @@
     if (hi && lo) me.range = { hi: Math.max(hi.v, ...bars.slice(hi.i).map(b => b.h)), lo: Math.min(lo.v, ...bars.slice(lo.i).map(b => b.l)) };
     return me;
 
-    /** Sterne: einer für die Zone, je einer für große Bewegung danach, Lücke und hohes Volumen, höchstens drei. */
-    function rate(z, i) {
-      const b = bars[i], up = z.dir === 'long';
-      if (i - z.at === 1 && (up ? b.l > bars[z.at - 1].h : b.h < bars[z.at - 1].l)) z.gap = 1;
-      if (i - z.at <= 3 && (up ? b.h - z.level : z.level - b.l) >= 1.5 * z.atr) z.move = 1;
-      z.stars = Math.min(3, 1 + z.gap + z.move + z.vol);
-    }
+    /** Lücke aus drei Kerzen, die mit Kerze i endet. */
+    function hole(dir, i) { return dir === 'long' ? bars[i].l > bars[i - 2].h : bars[i].h < bars[i - 2].l; }
+    /** Sterne: einer für die kräftige Bruchkerze, ohne die es keine Zone gibt, je einer für eine Lücke und hohes Volumen. */
+    function rate(z) { return 1 + z.gap + z.vol; }
     function broke(dir, s, i) {
       const b = bars[i], up = dir === 'long', atr = me.atr;
       me.breaks.push({ dir, turn: me.trend !== null && me.trend !== dir, v: s.v, ts: b.ts, i }); me.trend = dir;
@@ -66,15 +64,15 @@
       if (!atr) return;
       let c = null, at = -1;
       for (let j = i - 1; j >= Math.max(0, i - S.look); j--) if (up ? bars[j].c < bars[j].o : bars[j].c > bars[j].o) { c = bars[j]; at = j; break; }
-      const pad = SET.zone.next * atr;
-      me.zones[dir] = up ? { dir, hi: s.v, lo: c && c.l < s.v ? c.l : s.v - pad, ob: !!(c && c.l < s.v), ts: b.ts, turn: me.breaks[me.breaks.length - 1].turn } : { dir, lo: s.v, hi: c && c.h > s.v ? c.h : s.v + pad, ob: !!(c && c.h > s.v), ts: b.ts, turn: me.breaks[me.breaks.length - 1].turn };
-      if (!c || c.h - c.l < S.size * atr || (up ? b.c - c.l : c.h - b.c) < S.move * atr) return;
-      const v = bars.slice(Math.max(0, i - 20), i).map(x => x.v), vol = b.v > 0 && v.length === 20 && v.every(x => x > 0) && b.v >= 1.5 * TB.mean(v) ? 1 : 0;
-      let z = { dir, lo: c.l, hi: c.h, ts: c.ts, at: i, level: s.v, atr, gap: 0, vol, move: (up ? b.h - s.v : s.v - b.l) >= 1.5 * atr ? 1 : 0 };
-      z.stars = Math.min(3, 1 + z.move + z.vol);
+      const pad = SET.zone.next * atr, most = SET.zone.cap * atr;
+      me.zones[dir] = up ? { dir, hi: s.v, lo: c && c.l < s.v ? Math.max(c.l, s.v - most) : s.v - pad, ob: !!(c && c.l < s.v), ts: b.ts, turn: me.breaks[me.breaks.length - 1].turn } : { dir, lo: s.v, hi: c && c.h > s.v ? Math.min(c.h, s.v + most) : s.v + pad, ob: !!(c && c.h > s.v), ts: b.ts, turn: me.breaks[me.breaks.length - 1].turn };
+      if (!c || c.h - c.l < S.size * atr || b.h - b.l < S.move * atr) return;
+      const v = bars.slice(Math.max(0, i - 20), i).map(x => x.v), vol = b.v > 0 && v.length === 20 && v.every(x => x > 0) && b.v >= S.volume * TB.mean(v) ? 1 : 0;
+      let gap = 0; for (let j = at + 2; j <= i; j++) if (hole(dir, j)) gap = 1;
+      let z = { dir, lo: c.l, hi: c.h, ts: c.ts, at: i, gap, vol };
       // Überlappende Zonen derselben Richtung werden eine
-      for (const o of me.blocks.filter(x => x.dir === dir && x.lo <= z.hi && x.hi >= z.lo)) { z = { ...z, lo: Math.min(z.lo, o.lo), hi: Math.max(z.hi, o.hi), ts: Math.min(z.ts, o.ts), gap: Math.max(z.gap, o.gap), vol: Math.max(z.vol, o.vol), move: Math.max(z.move, o.move) }; me.blocks.splice(me.blocks.indexOf(o), 1); }
-      z.stars = Math.min(3, 1 + z.gap + z.move + z.vol); me.blocks.push(z);
+      for (const o of me.blocks.filter(x => x.dir === dir && x.lo <= z.hi && x.hi >= z.lo)) { z = { ...z, lo: Math.min(z.lo, o.lo), hi: Math.max(z.hi, o.hi), ts: Math.min(z.ts, o.ts), gap: Math.max(z.gap, o.gap), vol: Math.max(z.vol, o.vol) }; me.blocks.splice(me.blocks.indexOf(o), 1); }
+      z.stars = rate(z); me.blocks.push(z);
     }
   }
 
@@ -94,6 +92,7 @@
         heads: for (let k = q - 1; k > 0 && last.i - pts[k].i <= P.forget; k--) for (let j = k - 1; j >= 0 && last.i - pts[j].i <= P.forget; j--) {
           const head = pts[k], left = pts[j], n1 = dip(left.i, head.i), n2 = dip(head.i, last.i), slope = (n2.v - n1.v) / (n2.i - n1.i), line = i => n1.v + slope * (i - n1.i);
           if (val(head) - Math.max(val(left), val(last)) < P.match * atr || Math.abs(val(left) - val(last)) > P.shoulder * atr || top(left.i, last.i) > val(head)) continue;
+          if (Math.abs(n1.v - n2.v) > (val(head) - Math.max(n1.v, n2.v)) / 2) continue; // Steile Nackenlinien liegen beim Bruch weit weg vom Muster
           if (val(head) - line(head.i) < P.height * atr || Math.min(val(left), val(last)) <= Math.max(n1.v, n2.v)) continue;
           found.push({ form: s > 0 ? 'shoulders' : 'inverse', at: last.i, line, peak: val(head), base: line(head.i), from: left.ts }); break heads;
         }
@@ -102,13 +101,13 @@
           for (let i = f.at + 1; i <= end && !hit && !dead; i++) { const c = s * bars[i].c; if (c > f.peak) dead = true; else if (c < f.line(i)) hit = i; else if (i - f.at > P.forget) dead = true; }
           if (dead || (hit !== null && (end - hit > P.forget || hit < f.at + P.swing && f.at + P.swing > end))) continue;
           const neck = f.line(hit ?? end);
-          out.push({ form: f.form, dir: s > 0 ? 'short' : 'long', from: f.from, neck: s * neck, target: s * (neck - (f.peak - f.base)), broke: hit === null ? null : bars[hit].ts });
+          out.push({ form: f.form, dir: s > 0 ? 'short' : 'long', from: f.from, neck: s * neck, target: s * (neck - (f.peak - f.base)), broke: hit === null ? null : bars[hit].ts, last: hit ?? f.at + P.swing });
         }
       }
     }
     // Je Nackenlinie nur einmal, das jüngste zuerst
     const seen = new Set(), key = f => `${f.form}${f.neck.toFixed(1)}`;
-    return out.sort((a, b) => (b.broke ?? Infinity) - (a.broke ?? Infinity) || b.from - a.from).filter(f => !seen.has(key(f)) && seen.add(key(f)));
+    return out.sort((a, b) => b.last - a.last || b.from - a.from).filter(f => !seen.has(key(f)) && seen.add(key(f)));
   }
 
   /** Vorperioden: Hoch, Mitte und Tief der letzten abgeschlossenen Periode. 3D und 2W zählen TradingView ab einem Tag, der sich nur aus einem Beispiel ableiten ließ. */
@@ -186,12 +185,12 @@
     const flat = k => { const l = list[k]; return ['hi', 'lo'].flatMap(s => l.filter((b, i) => b.h > b.l && (s === 'hi' ? Math.max(b.o, b.c) === b.h : Math.min(b.o, b.c) === b.l) && l.slice(i + 1).every(x => (s === 'hi' ? x.h <= b.h : x.l >= b.l)) && fine.every(x => x.ts < b.ts + TF[k] || (s === 'hi' ? x.h <= b.h : x.l >= b.l))).slice(-3).map(b => ({ side: s, v: n(s === 'hi' ? b.h : b.l), ts: b.ts }))); };
     const swing = l => l.length ? { v: n(l[l.length - 1].v), name: l[l.length - 1].name } : null, lost = small.m5.lost[small.m5.lost.length - 1], forms = patterns(big.m5);
     return {
-      v: 1, at, price: n(price), bias: Object.fromEntries(Object.keys(TF).map(k => [k, big[k].trend])), lost: lost ? { dir: lost.dir, ts: lost.lost } : null,
+      v: 2, at, price: n(price), bias: Object.fromEntries(Object.keys(TF).map(k => [k, small[k].trend])), lost: lost ? { dir: lost.dir, ts: lost.lost } : null,
       atr: { m5: n(small.m5.atr), h1: n(big.h1.atr), h4: n(big.h4.atr) }, blocks, sell: zone('short'), buy: zone('long'),
-      range: { m15: range('m15'), h1: range('h1'), h4: range('h4') }, swings: { hi: swing(big.h1.highs), lo: swing(big.h1.lows), strongHi: big.h1.strong.short && n(big.h1.strong.short.v), strongLo: big.h1.strong.long && n(big.h1.strong.long.v) },
+      range: { m15: range('m15'), h1: range('h1'), h4: range('h4') }, swings: { hi: swing(small.h1.highs), lo: swing(small.h1.lows), strongHi: small.h1.strong.short && n(small.h1.strong.short.v), strongLo: small.h1.strong.long && n(small.h1.strong.long.v) },
       levels: lev.map(l => ({ tf: l.tf, hi: n(l.hi), mid: n(l.mid), lo: n(l.lo) })), strong: strong(lev).map(s => ({ ...s, lo: n(s.lo), hi: n(s.hi) })),
       sessions: Object.fromEntries(Object.entries(ses).map(([k, s]) => [k, { hi: n(s.hi), lo: n(s.lo), hiTaken: s.hiTaken, loTaken: s.loTaken }])),
-      open: { h1: open('h1'), m15: open('m15') }, flat: { h1: flat('h1'), h4: flat('h4') }, patterns: forms.slice(0, 2).map(f => ({ ...f, neck: n(f.neck), target: n(f.target) })),
+      open: { h1: open('h1'), m15: open('m15') }, flat: { h1: flat('h1'), h4: flat('h4') }, patterns: forms.slice(0, 2).map(({ last, ...f }) => ({ ...f, neck: n(f.neck), target: n(f.target) })),
     };
   }
 

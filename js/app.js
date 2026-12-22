@@ -61,11 +61,13 @@
   // ── Marktlage beim Einstieg: Der PC hält sie für jeden neuen Trade fest, das iPhone bekommt sie mit dem Stand ──
   const FACTS = 'tagebuch333.lage'; let facts = host ? load(FACTS, {}) : {};
   const factsOf = t => (host ? facts : K ? K.facts : {})[t.id] || null;
+  /** Kamen zu einem frischen Trade Kerzen nach, die beim Festhalten fehlten? Dann stimmt die festgehaltene Lage nicht. */
+  const grown = t => { if (data.now - t.entryTs > 5 * TB.DAY) return false; const b = barsTo(t.idx, t.entryTs); return !!b && b.list.length > (facts[t.id].n || 0); };
   function record() {
     if (!host || !K) return;
     let n = 0;
     for (const t of data.trades) {
-      if (t.entryTs < TB.FRESH || (facts[t.id] && facts[t.id].v >= 2) || !K.past(t.idx, t.entryTs)) continue; // Einträge aus der älteren Rechnung werden neu gerechnet, solange die Kurse da sind
+      if (t.entryTs < TB.FRESH || (facts[t.id] && facts[t.id].v >= 3 && !grown(t)) || !K.past(t.idx, t.entryTs)) continue; // Einträge aus der älteren Rechnung werden neu gerechnet, solange die Kurse da sind
       const f = situation(t.idx, t.entryTs);
       if (f && t.entryTs - f.at < 15 * TB.MIN) { facts = { ...facts, [t.id]: f }; n++; } // Bei einer Lücke in den Kursen lieber nichts als eine alte Lage
     }
@@ -76,8 +78,8 @@
   /** Marktlage zum Zeitpunkt ts, klein genug zum Speichern: Handelszeiten und Ereignisse, dazu Zonen, Trend und Level je Zeiteinheit unter z. */
   function situation(idx, ts) {
     const m = lage(idx, ts), f = m && m.m5 && TB.lage.facts(m); if (!f) return null;
-    const z = zones(idx, ts), { buy, sell, atr, pattern, early, ...rest } = f;
-    return z ? { ...rest, v: 2, h1: z.bias.h1, h4: z.bias.h4, m5: z.bias.m5, z } : { ...f, v: 2 };
+    const n = barsTo(idx, ts).list.length, z = zones(idx, ts), { buy, sell, atr, pattern, early, ...rest } = f;
+    return z ? { ...rest, v: 3, n, h1: z.bias.h1, h4: z.bias.h4, m5: z.bias.m5, z } : { ...f, v: 3, n };
   }
   /** Kerzen für einen Trade: fertig, unterwegs vom Programm oder auf diesem Gerät nicht vorhanden. */
   const asked = new Set();
