@@ -301,24 +301,25 @@
     const line = w => `<span><b>${esc(w.title)}</b><br><span class="soft small">${esc(w.text)}</span></span><span class="soft small num">${hm(w.ts)}</span>`;
     return `<section class="card" id="warn"><h2>Warnungen heute</h2><div class="rows">${l.map(w => (w.trade ? `<a href="#trade-${esc(w.trade)}">${line(w)}</a>` : `<div>${line(w)}</div>`)).join('')}</div></section>`;
   }
-  // ── Wache über offene Trades (wache.js): Termine und ungewöhnliche Bewegungen, nur Fakten ──
+  // ── Wache über offene Trades (wache.js): Termine und ungewöhnliche Bewegungen ──
   const W = TB.wache, limits = {};
   /** Was eine ungewöhnliche Bewegung ist, je Markt einmal am Tag gerechnet. */
   function limitsOf(idx) { const l = K.candles(idx, data.now - 25 * TB.DAY, data.now, false); if (!l || !l.length) return null; const k = `${today}/${l.length > 2000}`; if (!limits[idx] || limits[idx].k !== k) limits[idx] = { k, v: W.norm(l) }; return limits[idx].v; }
   /** Offene Trades mit ihren letzten Stops. price ist der letzte bekannte Kurs. */
   const openNow = () => data.trades.filter(TB.isOpen).map(t => {
     const legs = TB.group.legsOf(t).filter(TB.isOpen), l = K.candles(t.idx, data.now - 6 * 60 * TB.MIN, data.now, false), last = l && l[l.length - 1];
-    return { t, idx: t.idx, dir: t.dir, stops: legs.map(x => (x.stops && x.stops.length ? x.stops[x.stops.length - 1].level : x.stop) ?? null), net: t.openNet, price: last && data.now - last.ts < 15 * TB.MIN ? last.c + (t.dir === 'short' ? K.spread[t.idx] || 0 : 0) : null };
+    return { t, idx: t.idx, dir: t.dir, entry: t.entry, stops: legs.map(x => (x.stops && x.stops.length ? x.stops[x.stops.length - 1].level : x.stop) ?? null), net: t.openNet, price: last && data.now - last.ts < 15 * TB.MIN ? last.c + (t.dir === 'short' ? K.spread[t.idx] || 0 : 0) : null };
   });
   /** Bewegungen der letzten 24 Stunden, seit der Trade offen ist. Nur fertige Kerzen zählen. */
   const strong = l => [...new Set(l.map(o => o.idx))].flatMap(idx => {
     const mine = l.filter(o => o.idx === idx), from = Math.max(data.now - TB.DAY, Math.min(...mine.map(o => o.t.entryTs))), b = K.candles(idx, from - W.SPAN, data.now, false), lim = b && b.length ? limitsOf(idx) : null;
     return lim ? W.moves(W.closes(b.filter(x => x.ts + 5 * TB.MIN <= data.now)), lim, from).map(m => ({ m, l: mine })) : [];
   });
+  const advise = (e, o) => { const a = TB.frueher.advice(earlierFound(), e.key, o); return a ? TB.frueher.adviceText(a, o) : ''; };
   /** Meldet am PC über Windows, was gerade ansteht oder geschieht. */
   function remindWatch() {
     if (!host || !K) return false;
-    const l = openNow(), news = W.eventNews(l, data.now, k => told.has(k), k => told.add(k)); news.push(...goalNews(l));
+    const l = openNow(), news = W.eventNews(l, data.now, k => told.has(k), k => told.add(k), advise); news.push(...goalNews(l));
     for (const x of strong(l)) { const k = `bewegung/${x.l[0].idx}`; if (data.now - x.m.ts < NEAR && !(data.now - (movedAt[k] || 0) < W.PAUSE)) { movedAt[k] = x.m.ts; news.push(W.moveText(x.m, x.l)); if (ki.login) { const o = x.l[0], id = `${o.idx}/${x.m.ts}`; reasons.set(id, null); tell({ type: 'grund', id, text: W.reasonText({ idx: o.idx, d: x.m.d, price: K.candles(o.idx, data.now - TB.DAY, data.now, false).at(-1).c, ts: x.m.ts }) }); } } }
     if (news.length) tell({ type: 'remind', title: news.length > 1 ? `${news.length} Hinweise` : news[0].title, text: news.map(n => (news.length > 1 ? n.title + '. ' : '') + n.text).join('\n') });
     return news.length > 0;
@@ -337,8 +338,8 @@
     }
     return out;
   }
-  /** Was der Dienst unterwegs für die offenen Trades wissen muss. */
-  const goalPlan = () => ({ pct: goalPct(), deals: Object.fromEntries(data.trades.filter(TB.isOpen).flatMap(t => TB.group.legsOf(t).filter(TB.isOpen).map(l => [l.id, { stop: l.stop ?? null, own: W.priceOf((data.marks[t.id] || {}).goal), done: TB.partial(t) }]))) });
+  /** Was der Dienst unterwegs für die offenen Trades wissen muss: Teilziele und, für die Empfehlung vor Terminen, die früheren Weiten. */
+  const goalPlan = () => ({ pct: goalPct(), widths: TB.frueher.slim(earlierFound()), deals: Object.fromEntries(data.trades.filter(TB.isOpen).flatMap(t => TB.group.legsOf(t).filter(TB.isOpen).map(l => [l.id, { stop: l.stop ?? null, own: W.priceOf((data.marks[t.id] || {}).goal), done: TB.partial(t) }]))) });
   let goalsSent = '', goalsBusy = false;
   async function sendGoals() {
     if (!hosted || !K || !guard.linked || goalsBusy) return; const p = goalPlan(), j = JSON.stringify(p); if (j === goalsSent) return;
@@ -394,18 +395,62 @@
     return `${head}${p(pool.at ? `Verbunden. Zuletzt geholt: ${when(pool.at)}.` : 'Verbunden. Die ersten Werte werden geladen …')}${p('Den Euroraum führt Eulerpool nicht. Bei EZB und Euro-Inflation steht deshalb „fehlt“.')}<div class="chips"><button type="button" class="btn second" data-act="pooloff">${ui.surePool ? 'Schlüssel wirklich löschen?' : 'Schlüssel löschen'}</button></div>${bad(fore.error)}</section>`;
   }
   const earlierFound = () => (host ? earlier && earlier.found : K.earlier), lastPrice = idx => { const l = K.candles(idx, data.now - 4 * TB.DAY, data.now, false); return l && l.length ? l[l.length - 1].c : null; };
-  /** Was die Märkte in der Stunde nach früheren gleichen Terminen taten, und bei offenem Trade, wie oft das bis zum Stop reichte. */
-  function vEarlier(e, open) {
-    const F = TB.frueher, found = earlierFound();
-    const v = valuesNow(), numbers = [...TB.prognose.lines(v, e.key), TB.prognose.missing(v, e.key, data.now)].filter(Boolean), t = TB.prognose.table(v, found, e, lastPrice); if (!t && !numbers.length) return '';
-    const stops = e.ts > data.now ? open.filter(o => !e.not.includes(o.idx)).map(o => { const r = F.toStop(found, e.key, o); return r && F.stopText(r, o); }).filter(Boolean) : [];
-    return `<div class="earlier small">${[...numbers, ...stops].map(x => `<p>${esc(x)}</p>`).join('')}${t ? `<table><caption>Die Stunde nach früheren Terminen, in Klammern die Zahl der Fälle</caption><tr><td></td>${t.head.map(h => `<th scope="col">${esc(h)}</th>`).join('')}</tr>${t.rows.map(([n, c]) => `<tr><th scope="row">${esc(n)}</th>${c.map(x => `<td>${esc(x)}</td>`).join('')}</tr>`).join('')}</table>` : ''}</div>`;
+  // ── Karte „Termine heute“: Countdown, Empfehlung zum offenen Trade, Pfeile und Weiten je Markt ──
+  const arrow = (up, size, hollow) => `<svg class="arrow ${up ? 'up' : 'dn'}${hollow ? ' hollow' : ''}" width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 1.5 22 12.5H16V22.5H8V12.5H2Z"${up ? '' : ' transform="rotate(180 12 12)"'}/></svg>`;
+  const level = '<svg class="arrow even" width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h18M7 8l-4 4 4 4M17 8l4 4-4 4"/></svg>', share = (a, n) => Math.round(a / n * 100);
+  /** Ein Markt: Anteile Short und Long als Pfeile, darunter wie weit es ging. open: offene Trades in diesem Markt. */
+  function vReach(idx, s, open) {
+    const F = TB.frueher, way = F.lean(s), dn = share(s.down, s.n), up = share(s.up, s.n), size = v => Math.round(12 + v * 0.4), MAX = 1.32, at = v => 50 + v / (s.rare * MAX) * 50, bar = (c, a, b) => `<i class="${c}" style="left:${at(a)}%;right:${100 - at(b)}%"></i>`, mark = (v, c = '') => `<span${c} style="left:${at(v)}%">${v < 0 ? '−' : '+'}${F.num(v)}</span>`;
+    // Liegt ein Stop außerhalb des Bildes, steht der Strich am Rand
+    const stops = [...new Set(open.flatMap(o => (o.price == null ? [] : o.stops.filter(x => x != null).map(x => Math.max(-1.25 * s.rare, Math.min(1.25 * s.rare, x - o.price))))))];
+    const close = (s.rare - s.usual) / s.rare < 0.24; // Liegen beide Weiten dicht zusammen, stünden die Zahlen übereinander
+    return `<div class="reach"><div class="line between"><b>${TB.market(idx)} <span class="soft small">in ${idx === 'DE40' ? 'Punkten' : '$'}</span></b><span class="verdict ${way > 0 ? 'up' : way < 0 ? 'dn' : ''}">${way > 0 ? 'Eher Long' : way < 0 ? 'Eher Short' : 'Ausgeglichen'}</span></div>
+      <div class="sides"><span>${arrow(false, size(dn))}<span><b>${dn} %</b><small>Short</small></span></span><span><span><b>${up} %</b><small>Long</small></span>${arrow(true, size(up))}</span></div>
+      <div class="track" role="img" aria-label="Jedes zweite Mal höchstens ${F.num(s.usual)}, in 9 von 10 Fällen höchstens ${F.num(s.rare)} vom Kurs entfernt">${bar('dn2', -s.rare, 0)}${bar('up2', 0, s.rare)}${bar('dn', -s.usual, 0)}${bar('up', 0, s.usual)}${stops.map(v => `<i class="stop" style="left:${at(v)}%"></i>`).join('')}</div>
+      <div class="scale small">${mark(-s.rare)}${close ? '' : mark(-s.usual, ' class="near"') + mark(s.usual, ' class="near"')}${mark(s.rare)}</div></div>`;
   }
+  const vRec = (head, word, why, act, side) => `<div class="rec${act ? ' act' : ''}"><div class="line between soft small"><span>${esc(head)}</span><span>${esc(side)}</span></div><b>${esc(word)}</b><p>${esc(why)}</p></div>`;
+  /** Empfehlung je offenem Trade, den der Termin betrifft, und die Regeln dahinter. */
+  function vAdvice(e, open) {
+    const F = TB.frueher, found = earlierFound(); if (e.ts <= data.now || !open.length || !found) return '';
+    const l = open.map(o => { const a = F.advice(found, e.key, o), n = `${TB.market(o.idx)} ${o.dir === 'long' ? 'Long' : 'Short'}, offen`; return a ? vRec(n, a.word, a.why, a.act, 'Empfehlung') : o.price == null ? `<p class="soft">${esc(n)}: keine Empfehlung, der Kurs ist nicht aktuell.</p>` : ''; }).filter(Boolean); if (!l.length) return '';
+    return `${l.join('')}<details class="metric"><summary><span>So entsteht die Empfehlung</span></summary><p>Von oben nach unten, die erste passende Regel gilt.</p>${Object.values(F.RULES).map((r, i) => vRec(r.when, r.word, r.why, r.act, `Regel ${i + 1}`)).join('')}</details>`;
+  }
+  /** Zahlen, Empfehlung, Pfeile und Weiten zu einem Termin. */
+  function vEarlier(e, open) {
+    const F = TB.frueher, P = TB.prognose, found = earlierFound(), v = valuesNow(), numbers = [...P.lines(v, e.key), P.missing(v, e.key, data.now)].filter(Boolean), t = P.table(v, found, e, lastPrice), mine = open.filter(o => !e.not.includes(o.idx)), rec = vAdvice(e, mine);
+    const bell = e.stars > 2 && e.ts > data.now && (host || (guard.linked && guard.state && guard.state.here)) ? W.BEFORE.map(m => e.ts - m * TB.MIN).filter(x => x > data.now) : [], all = W.affects(e).map(idx => [idx, F.stats(found, idx, e.key, lastPrice(idx))]).filter(x => x[1]), c = all.length ? P.cases(v, found, e, lastPrice, all.map(x => x[0])) : null;
+    if (!all.length && !numbers.length && !rec && !bell.length) return '';
+    const cell = s => { if (!s) return '<span>zu wenige</span>'; const top = Math.max(s.up, s.down), up = s.up > s.down, even = top / s.n <= 0.6 || s.up === s.down; return `<span>${even ? level : arrow(up, 24, !F.lean(s))}${top} von ${s.n}<span class="sr"> ${even ? 'ausgeglichen' : up ? 'höher' : 'tiefer'}</span></span>`; };
+    return `<div class="earlier">${numbers.map(x => `<p class="soft small">${esc(x)}</p>`).join('')}${bell.length ? `<p class="soft small bell">${IC.bell}Erinnerung um ${bell.map(hm).join(' und ')}</p>` : ''}${rec}${all.length ? `<h3>Wohin und wie weit in der Stunde danach</h3>
+      <div class="key soft small"><span><i class="dn"></i><i class="up"></i>jedes 2. Mal nur bis hier</span><span><i class="dn2"></i><i class="up2"></i>9 von 10 Mal nur bis hier</span>${e.ts > data.now && mine.some(o => o.price != null && o.stops.some(x => x != null)) ? '<span><i class="stop"></i>dein Stop</span>' : ''}</div>
+      <div class="line between soft small ends"><span>← tiefer</span><span>Kurs um ${hm(e.ts)}</span><span>höher →</span></div>${all.map(([idx, s]) => vReach(idx, s, e.ts > data.now ? mine.filter(o => o.idx === idx) : [])).join('')}` : ''}
+      ${c ? `<h3>${c.known ? 'Früher bei diesem Ergebnis' : `Je nach Ergebnis um ${hm(e.ts)}`}</h3><div class="cases soft small" style="grid-template-columns:1.25fr repeat(${all.length},1fr)"><span></span>${all.map(x => `<span>${TB.market(x[0])}</span>`).join('')}${c.rows.map(r => `<span class="head">${esc(r.name)}</span>${r.cells.map(cell).join('')}`).join('')}</div>${c.rows.some(r => r.cells.some(s => s && !F.lean(s) && Math.max(s.up, s.down) / s.n > 0.6)) ? '<p class="soft small">Hohler Pfeil: nur eine Tendenz, noch kein Urteil.</p>' : ''}` : ''}
+      ${t ? `<details class="metric"><summary><span>Genaue Zahlen</span></summary><table class="small"><caption>Die Stunde nach früheren Terminen, in Klammern die Zahl der Fälle</caption><tr><td></td>${t.head.map(h => `<th scope="col">${esc(h)}</th>`).join('')}</tr>${t.rows.map(([n, l]) => `<tr><th scope="row">${esc(n)}</th>${l.map(x => `<td>${esc(x)}</td>`).join('')}</tr>`).join('')}</table></details>` : ''}</div>`;
+  }
+  /** Zeit bis zum Termin, etwa „1:48:20“ oder „4:41“. */
+  const leftOf = ms => { const s = Math.max(0, Math.ceil(ms / 1000)), h = Math.floor(s / 3600), z = n => String(n).padStart(2, '0'); return h ? `${h}:${z(Math.floor(s / 60) % 60)}:${z(s % 60)}` : `${Math.floor(s / 60)}:${z(s % 60)}`; }, unitOf = ms => (ms > 3599000 ? 'Std.' : 'Min.');
+  /** Zählt jede Sekunde herunter, ohne die Seite neu zu zeichnen. */
+  function tickDown() { if (document.visibilityState !== 'visible') return; for (const x of $$('#termine [data-until]')) { const ms = +x.dataset.until - Date.now(); x.firstElementChild.textContent = leftOf(ms); x.querySelector('i').textContent = unitOf(ms); } }
+  setInterval(tickDown, 1000);
   /** Termine des Tages, jeden Morgen neu, auch zum Anhören. */
   function vDay() {
     if (!K) return '';
     const { today: l, next } = W.agenda(today), open = openNow(), names = e => (e.not.includes('GOLD') ? 'DAX' : W.affects(e).map(TB.market).join(', '));
-    return `<section class="card" id="termine"><h2>Termine heute</h2>${l.length ? `<div class="rows">${l.map(e => watchRow(e.title, names(e), `${hm(e.ts)}${e.ts <= data.now ? '<br>vorbei' : ''}`, e.stars) + vEarlier(e, open)).join('')}</div>` : `<p class="soft">${next ? `Heute steht kein wichtiger Termin an. Der nächste ist am ${full(TB.dayOf(next.ts))} um ${hm(next.ts)} Uhr: ${esc(next.title)}.` : 'Die Terminliste ist abgelaufen und braucht ein Update.'}</p>`}<div class="chips" style="margin-top:12px">${ear('termine', 'Anhören')}</div>${valuesNow() && l.length ? '<p class="soft small" style="margin-top:12px">Prognosewerte: <a href="https://eulerpool.com" target="_blank" rel="noopener">Data by Eulerpool</a></p>' : ''}${speaking || !speakError ? '' : earError()}</section>`;
+    const clock = e => { const ms = e.ts - Date.now(); return e.ts > data.now && ms > 0 ? `<span class="until num" data-until="${e.ts}"><b>${leftOf(ms)}</b><small><i>${unitOf(ms)}</i> bis ${hm(e.ts)}</small></span>` : `<span class="until num"><b>${hm(e.ts)}</b><small>vorbei</small></span>`; };
+    return `<section class="card" id="termine"><h2>Termine heute</h2>${l.length ? `<div class="rows">${l.map(e => `<div class="event"><span><b>${esc(e.title)}</b><br><span class="soft small">${starsOf(e.stars)}${esc(names(e))}</span></span>${clock(e)}</div>${vEarlier(e, open)}`).join('')}</div>` : `<p class="soft">${next ? `Heute steht kein wichtiger Termin an. Der nächste ist am ${full(TB.dayOf(next.ts))} um ${hm(next.ts)} Uhr: ${esc(next.title)}.` : 'Die Terminliste ist abgelaufen und braucht ein Update.'}</p>`}<div class="chips" style="margin-top:12px">${ear('termine', 'Anhören')}</div>${valuesNow() && l.length ? '<p class="soft small" style="margin-top:12px">Prognosewerte: <a href="https://eulerpool.com" target="_blank" rel="noopener">Data by Eulerpool</a></p>' : ''}${speaking || !speakError ? '' : earError()}</section>`;
+  }
+  /** Rückblick am Trade: was die Regeln fünf Minuten vor einem Termin empfohlen haben und wie weit der Kurs danach lief. Wird aus Stops und Kursen nachgerechnet, deshalb zählt auch, was bei ausgeschaltetem Gerät geschah. */
+  function vAdviceBack(t) {
+    const F = TB.frueher, found = K && earlierFound(); if (!found) return ''; const s = t.dir === 'long' ? 1 : -1, add = t.dir === 'short' ? K.spread[t.idx] || 0 : 0;
+    const rows = W.EVENTS.filter(e => !e.not.includes(t.idx) && e.ts - 5 * TB.MIN > t.entryTs && e.ts < (t.exitTs || data.now) && e.ts <= data.now).map(e => {
+      const at = e.ts - 5 * TB.MIN, legs = TB.group.legsOf(t).filter(x => x.entryTs <= at && (x.exitTs == null || x.exitTs > at)), b = K.candles(t.idx, at - 15 * TB.MIN, e.ts + F.SPAN, true), last = b && b.filter(x => x.ts + 5 * TB.MIN <= at).pop(), after = b ? b.filter(x => x.ts >= e.ts) : []; if (!legs.length || !last || !after.length) return '';
+      const level = x => { const l = (x.stops || []).filter(y => y.ts <= at).pop(); return (l ? l.level : x.stops && x.stops.length ? null : x.stop) ?? null; }, size = TB.sum(legs.map(x => x.size)), entry = size > 0 ? TB.sum(legs.map(x => x.entry * x.size)) / size : t.entry;
+      const past = { [t.idx]: Object.fromEntries(Object.entries(found[t.idx] || {}).map(([k, l]) => [k, l.filter(x => x[0] < e.ts)])) }, a = F.advice(past, e.key, { idx: t.idx, dir: t.dir, entry, stops: legs.map(level), price: last.c + add }); if (!a) return '';
+      const p = after[0].o, hi = Math.max(...after.map(x => x.h)) - p, lo = p - Math.min(...after.map(x => x.l)), [good, bad] = s > 0 ? [hi, lo] : [lo, hi];
+      return `<div><span><b>${esc(a.word)}</b><br><span class="soft small">${esc(e.title)}, ${short(TB.dayOf(e.ts))}, ${hm(e.ts)} Uhr. ${esc(a.why)} ${data.now < e.ts + F.SPAN ? 'Seitdem' : 'In der Stunde danach'} lief der Kurs bis ${nf(good, 1)} Punkte für dich und bis ${nf(bad, 1)} gegen dich.</span></span></div>`;
+    }).filter(Boolean);
+    return rows.length ? `<section class="card" id="empfehlung"><h2>Empfehlung vor Terminen</h2><div class="rows">${rows.join('')}</div></section>` : '';
   }
   function vWatch() {
     if (!K) return '';
@@ -718,7 +763,7 @@
   const NAV = [['heute', 'Heute'], ['uebersicht', 'Übersicht'], ['trades', 'Trades'], ['auswertung', 'Auswertung'], ['mehr', 'Einstellungen']];
   const ICON = '<svg viewBox="0 0 60 60" aria-hidden="true"><rect width="60" height="60" rx="13.5" fill="#1F7FB8"/><rect y="30" width="60" height="16" fill="#14577F"/><path d="M7 40 L16 34 L24 42 L33 35 L49 14" fill="none" stroke="#fff" stroke-width="4.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   const ic = d => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
-  const IC = { heute: ic('<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>'), uebersicht: ic('<path d="M3.5 16.5l5-5.5 4 3.5 7.5-8.5"/><path d="M15.5 6H20v4.5"/>'), trades: ic('<path d="M8 4v3M8 15v4M16 5v4M16 17v3"/><rect x="5.5" y="7" width="5" height="8" rx="1.5"/><rect x="13.5" y="9" width="5" height="8" rx="1.5"/>'), auswertung: ic('<path d="M5 19v-6M12 19V5M19 19v-9"/>'), mehr: ic('<path d="M4 8h9M19 8h1M4 16h1M11 16h9"/><circle cx="16" cy="8" r="2.6"/><circle cx="8" cy="16" r="2.6"/>'), check: ic('<path d="M5 12.5l4.5 4.5L19 7.5"/>'), x: ic('<path d="M6 6l12 12M18 6L6 18"/>') };
+  const IC = { bell: ic('<path d="M6 10a6 6 0 0 1 12 0c0 5 2 6 2 7H4c0-1 2-2 2-7M10 20h4"/>'), heute: ic('<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>'), uebersicht: ic('<path d="M3.5 16.5l5-5.5 4 3.5 7.5-8.5"/><path d="M15.5 6H20v4.5"/>'), trades: ic('<path d="M8 4v3M8 15v4M16 5v4M16 17v3"/><rect x="5.5" y="7" width="5" height="8" rx="1.5"/><rect x="13.5" y="9" width="5" height="8" rx="1.5"/>'), auswertung: ic('<path d="M5 19v-6M12 19V5M19 19v-9"/>'), mehr: ic('<path d="M4 8h9M19 8h1M4 16h1M11 16h9"/><circle cx="16" cy="8" r="2.6"/><circle cx="8" cy="16" r="2.6"/>'), check: ic('<path d="M5 12.5l4.5 4.5L19 7.5"/>'), x: ic('<path d="M6 6l12 12M18 6L6 18"/>') };
   const months = () => ({ month: today.slice(0, 7), week: TB.addDays(TB.monday(today), -7) });
   const ui = { period: 'd30', filter: 'all', part: 'zahlen', dim: 'setup', ap: 'all', lage: 'DE40', levels: true, ...months(), shown: 40 };
   function resetPeriods() { Object.assign(ui, months(), { day: null }); }
@@ -928,7 +973,7 @@
       <div class="three"><section class="card"><h2>Bewertung</h2>${rating(t)}<p class="soft small" style="margin-top:12px">Welcher Einstieg war es?</p>${setupPick(t)}<div style="margin-top:12px">${b.length ? b.map(x => `<span class="tag">${TB.BREAKS[x]}</span>`).join('') : '<span class="tag ok">Alle Regeln eingehalten</span>'}</div></section>
       <section class="card"><h2>Kurse</h2><div class="rows"><div><span>Einstieg${t.legs ? ' im Schnitt' : ''}</span><b class="num">${px(t.entry)}</b></div><div><span>Stop${t.legs ? ' im Schnitt' : ''}</span><b class="num">${px(t.stop)}</b></div>${stopNow(t)}<div><span>Ausstieg${t.legs ? ' im Schnitt' : ''}</span><b class="num">${op ? 'offen' : px(t.exit)}</b></div><div><span>Spread, geschätzt</span><b class="num">${usd(neg(t.spreadCost))}</b></div></div>${stopFix(t)}</section>${vGoal(t)}
       <section class="card"><h2>Notiz</h2><div class="chips" style="margin:12px 0"><button type="button" class="pick" data-act="mark" data-id="${id}" data-k="signal" data-v="yes" aria-pressed="${!!(data.marks[id] || {}).signal}">Signal</button>${[...new Set([...TAGS, ...n.tags])].map(x => `<button type="button" class="pick" data-act="tag" data-id="${id}" data-v="${esc(x)}" aria-pressed="${n.tags.includes(x)}">${esc(x)}</button>`).join('')}</div><textarea id="note" data-id="${id}" aria-label="Notiz" placeholder="Was hast du gesehen, was hast du gefühlt?">${esc(n.text)}</textarea></section></div>
-      ${K ? `<div class="two">${vCourse(t)}${vFacts(t)}</div>${vExits(t)}${vLegs(t)}` : ''}
+      ${K ? `<div class="two">${vCourse(t)}${vFacts(t)}</div>${vAdviceBack(t)}${vExits(t)}${vLegs(t)}` : ''}
     </div>`;
   }
 

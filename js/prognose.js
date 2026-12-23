@@ -56,6 +56,12 @@
     const share = x => (x ? `${Math.round(x.up / x.n * 100)} % (${x.n})` : '–'), now = outcome(data, e.key), of = (now === null ? [1, 0, -1] : [now]).map(s => [NAMES[s], all.map(([idx]) => share(stats(data, found, idx, e.key, price(idx), s)))]).filter(r => r[1].some(c => c !== '–'));
     return { head: all.map(x => TB.market(x[0])), rows: [['Höher, alle Fälle', all.map(x => share(x[1]))], ...of, ['Typische Weite', all.map(x => F.num(x[1].usual))], ['Jeder zehnte Fall über', all.map(x => F.num(x[1].rare))]] };
   }
+  /** Je Ausgang und Markt die Zählung, für die Pfeile auf „Heute“: { known, rows: [{ s, name, cells: [Zählung oder null] }] }. null ohne Werte. idx: die gezeigten Märkte. */
+  function cases(data, found, e, price, idx) {
+    if (!data || !WERTE[kind(e.key)].length) return null; const now = outcome(data, e.key), [, , unit] = WERTE[kind(e.key)][0], v = (data.days[e.key] || [])[0], f = v && v[1] != null ? show(v[1], unit) : null;
+    const rows = (now === null ? [-1, 0, 1] : [now]).map(s => ({ s, name: f === null ? NAMES[s] : `${{ '-1': 'unter', 0: 'genau', 1: 'über' }[s]} ${f}`, cells: idx.map(i => stats(data, found, i, e.key, price(i), s)) }));
+    return rows.some(r => r.cells.some(Boolean)) ? { known: now !== null, rows } : null;
+  }
   /** Fakten für den Assistenten: die Werte der nächsten Termine und die Trennung nach Ausgang. */
   function facts(data, found, now, price) {
     if (!data) return []; const out = [], T = Object.keys(F.PAST);
@@ -66,6 +72,6 @@
   /** Zusatz für die Ansage, mit Absicht kurz. */
   const said = (data, key) => { const v = data && data.days[key] && data.days[key][0]; return v && v[0] == null && v[1] != null ? `, Prognose ${show(v[1], WERTE[kind(key)][0][2]).replace('%', 'Prozent').replace('Tsd.', 'Tausend').replace('Mio.', 'Millionen').replace('−', 'minus ')}` : ''; };
 
-  TB.prognose = { WERTE, UNITS, build, pending, missing, lines, outcome, split, table, facts, said };
+  TB.prognose = { WERTE, UNITS, build, pending, missing, lines, outcome, split, table, cases, facts, said };
   if (typeof module !== 'undefined') module.exports = TB.prognose;
 })(typeof window !== 'undefined' ? window : globalThis);
