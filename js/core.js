@@ -71,6 +71,17 @@
 
   /** Die einzelnen Positionen eines Trades, siehe gruppe.js. */
   const legs = t => t.legs || [t];
+  /** Größe, die noch offen ist. Nach einem Teilausstieg weniger als beim Einstieg. */
+  const rest = t => sum(legs(t).map(l => (isOpen(l) ? l.left ?? Math.max(0, l.size - sum((l.exits || []).map(x => x.size))) : 0)));
+  /** Ergebnis bis jetzt: schon Gebuchtes und Schwebendes zusammen. Fehlt das Schwebende, fehlt es ganz. */
+  const total = t => { const l = legs(t).map(x => (!isOpen(x) ? x.net : x.openNet == null ? null : x.openNet + (x.booked || 0))); return l.some(v => v == null) ? null : Math.round(sum(l) * 100) / 100; };
+  /** Was bei einem offenen Trade für geschlossene Teile schon gebucht ist. Null, wenn noch alles offen ist oder eine Buchung fehlt. */
+  function booked(t) {
+    const l = legs(t).filter(x => !isOpen(x) || x.booked != null || rest(x) < x.size * 0.999).map(x => (isOpen(x) ? x.booked : x.net));
+    return !l.length || l.some(v => v == null) ? null : Math.round(sum(l) * 100) / 100;
+  }
+  /** Risiko, das noch läuft: der Anteil des geplanten, der zur offenen Größe gehört. */
+  const riskLeft = t => { const l = legs(t).filter(isOpen); return l.some(x => x.risk == null) ? null : sum(l.map(x => (x.size > 0 ? x.risk * Math.min(1, rest(x) / x.size) : x.risk))); };
 
   // ── Regelbrüche ──
   const BREAKS = {
@@ -255,8 +266,8 @@
   /** counted: am iPhone als „eröffnet“ bestätigte Trades, die der PC noch nicht kennt: [{ risk }] */
   function dayState(trades, day, rules, counted) {
     const list = trades.filter(t => dayOf(t.entryTs) === day), closed = list.filter(t => !isOpen(t)), open = list.filter(isOpen), extra = counted || [];
-    const net = sum(list.flatMap(legs).map(t => (isOpen(t) ? 0 : t.net || 0))), stops = closed.filter(t => t.exitReason === 'stop').length;
-    const openRisk = sum(open.flatMap(legs).filter(isOpen).map(t => t.risk || 0)) + sum(extra.map(c => c.risk || 0));
+    const net = sum(list.flatMap(legs).map(t => ((isOpen(t) ? t.booked : t.net) || 0))), stops = closed.filter(t => t.exitReason === 'stop').length;
+    const openRisk = sum(open.flatMap(legs).filter(isOpen).map(t => riskLeft(t) || 0)) + sum(extra.map(c => c.risk || 0));
     const count = list.length + extra.length;
     let stopReason = null;
     if (stops >= rules.maxStops) stopReason = 'stop';
@@ -309,8 +320,8 @@
     return [head.join(';'), ...rows].join('\r\n') + '\r\n';
   }
 
-  const VERSION = '0.38.0'; // Gleich in Directory.Build.props und sw.js, ein Test prüft das
+  const VERSION = '0.39.0'; // Gleich in Directory.Build.props und sw.js, ein Test prüft das
   root.TB = root.TB || {};
-  Object.assign(root.TB, { VERSION, market, DUBAI, AMS, MIN, DAY, DEFAULT_RULES, BREAKS, WHERE, ENTRIES, ASK, early, asks, TIMED, FRESH, steps, planned, stopsOf, stopWay, partial, STOPS, TREND, PLACE, SEEN, SPOT, trendOf, placeOf, seenOf, spotOf, TIMES, HOURS, hours, session, tradable, parts, dayOf, zoned, asiaRange, addDays, weekday, monday, isOpen, rOf, findBreaks, stats, t95, drawdown, roi, confidence, groupBy, periodFrom, dayState, check, csv, sum, mean });
+  Object.assign(root.TB, { VERSION, market, DUBAI, AMS, MIN, DAY, DEFAULT_RULES, BREAKS, WHERE, ENTRIES, ASK, early, asks, TIMED, FRESH, rest, total, booked, riskLeft, steps, planned, stopsOf, stopWay, partial, STOPS, TREND, PLACE, SEEN, SPOT, trendOf, placeOf, seenOf, spotOf, TIMES, HOURS, hours, session, tradable, parts, dayOf, zoned, asiaRange, addDays, weekday, monday, isOpen, rOf, findBreaks, stats, t95, drawdown, roi, confidence, groupBy, periodFrom, dayState, check, csv, sum, mean });
   if (typeof module !== 'undefined') module.exports = root.TB;
 })(typeof window !== 'undefined' ? window : globalThis);

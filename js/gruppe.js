@@ -26,7 +26,7 @@
     // Ein Stop-Loss ist es nur, wenn eine Position in den Stop lief und der ganze Trade Verlust gemacht hat
     const why = open.length ? null : legs.some(l => l.exitReason === 'stop') && !(net >= 0 && net != null) ? 'stop' : last.exitReason === 'stop' ? 'trail' : last.exitReason;
     return { ...a, legs, size, entry: mid('entry'), exit: open.length ? null : mid('exit'), stop: mid('stop'), exitTs: open.length ? null : last.exitTs, exitReason: why, net,
-      openNet: open.length ? cents(known(legs.map(l => (TB.isOpen(l) ? l.openNet : l.net)))) : null, risk: cents(known(legs.map(l => l.risk))),
+      openNet: open.length ? TB.total({ legs }) : null, left: open.length ? TB.rest({ legs }) : null, booked: open.length ? TB.booked({ legs }) : null, risk: cents(known(legs.map(l => l.risk))),
       mfe: cents(known(legs.map(l => l.mfe))), mae: cents(known(legs.map(l => l.mae))), financing: cents(some(legs.map(l => l.financing))), spreadCost: cents(known(legs.map(l => l.spreadCost))) };
   }
 

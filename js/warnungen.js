@@ -29,7 +29,7 @@
     const stops = list.filter(t => !TB.isOpen(t) && t.exitReason === 'stop').sort((a, b) => a.exitTs - b.exitTs);
     if (stops.length >= rules.maxStops) put('limit', stops[rules.maxStops - 1].exitTs, 'Tagesgrenze erreicht', `${stops.length === 1 ? 'Der erste Stop-Loss' : `${stops.length} Stop-Losses`} heute. Für heute ist Schluss.`, null, 'stop');
     else if (stops.length && stops.length === rules.maxStops - 1) put('near', stops[stops.length - 1].exitTs, 'Tagesgrenze ist nah', `Beim nächsten Stop-Loss ist für heute Schluss, ${stops.length} von ${rules.maxStops}.`, null, 'stop');
-    const all = list.flatMap(legsOf), done = all.filter(l => !TB.isOpen(l) && l.net != null).sort((a, b) => a.exitTs - b.exitTs), open = TB.sum(all.filter(TB.isOpen).map(l => l.openNet || 0));
+    const all = list.flatMap(legsOf), done = all.flatMap(l => (!TB.isOpen(l) ? (l.net == null ? [] : [l]) : l.booked == null ? [] : [{ net: l.booked, exitTs: l.exits ? l.exits[l.exits.length - 1].ts : now }])).sort((a, b) => a.exitTs - b.exitTs), open = TB.sum(all.filter(TB.isOpen).map(l => l.openNet || 0));
     let net = 0, hit = null; for (const l of done) { net += l.net; if (!hit && -net >= rules.maxLoss) hit = l; }
     if (hit) put('limit', hit.exitTs, 'Tagesgrenze erreicht', `Der Tagesverlust liegt bei ${usd(rules.maxLoss)} oder mehr. Für heute ist Schluss.`, null, 'loss');
     else if (-(net + Math.min(0, open)) >= rules.maxLoss * NEAR) put('near', open < 0 ? now : done[done.length - 1].exitTs, 'Tagesgrenze ist nah', `Heute ${usd(-(net + Math.min(0, open)))} im Minus${open < 0 ? ', offene Positionen eingerechnet' : ''}. Bei ${usd(rules.maxLoss)} ist Schluss.`, null, 'loss');
