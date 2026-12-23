@@ -8,7 +8,7 @@
 
   function build(trades, marks) {
     const groups = [], home = {};
-    for (const t of [...trades].sort((a, b) => a.entryTs - b.entryTs || (a.id < b.id ? -1 : 1))) {
+    for (const t of trades.map(TB.planned).sort((a, b) => a.entryTs - b.entryTs || (a.id < b.id ? -1 : 1))) {
       const join = (marks[t.id] || {}).join, solo = join === t.id;
       let g = join && !solo ? home[join] : null;
       if (g && (g.legs[0].idx !== t.idx || g.legs[0].dir !== t.dir)) g = null;

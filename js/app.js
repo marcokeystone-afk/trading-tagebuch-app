@@ -805,7 +805,7 @@
     const day = TB.dayOf(t.entryTs), l = TB.steps(t), at = ts => `${TB.dayOf(ts) === day ? '' : `${short(TB.dayOf(ts))} `}${hm(ts)}`, s = t.dir === 'long' ? 1 : -1, tol = t.stop == null ? 0 : Math.abs(t.entry - t.stop) * 0.1;
     const spot = v => { const d = s * (v - t.entry); return t.stop == null ? '' : Math.abs(d) <= tol ? ', Break-Even' : d > 0 ? ', im Gewinn' : ''; };
     const text = e => ({ in: () => `Einstieg, ${lots(e)}`, part: () => `Teilausstieg, ${lots(e)}`, out: () => `Ausstieg, ${lots(e)}`, target: () => (e.level == null ? 'Ziel entfernt' : e.was === undefined ? 'Ziel gesetzt' : 'Ziel geändert'),
-      stop: () => (e.level == null ? 'Stop entfernt' : (e.was === undefined ? 'Stop gesetzt' : 'Stop geändert') + spot(e.level)) }[e.kind]());
+      stop: () => (e.level == null ? 'Stop entfernt' : (e.was === undefined ? 'Stop gesetzt' : e.fixed ? 'Stop korrigiert, zählt als geplant' : 'Stop geändert') + spot(e.level)) }[e.kind]());
     return `<section class="card" id="course"><h2>Verlauf</h2><div class="rows">${l.map(e => `<div><span><span class="soft num">${at(e.ts)}</span> ${text(e)}</span><b class="num">${e.level == null ? '–' : px(e.level)}</b></div>`).join('')}</div>${l.some(e => e.kind === 'stop') ? '' : '<p class="soft small">Einen Stop nennt Capital.com für diesen Trade nicht.</p>'}</section>`;
   }
   /** Marktlage beim Einstieg nach eigener Rechnung, zum Vergleich mit den angehängten Bildern. */
