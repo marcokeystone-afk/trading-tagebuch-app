@@ -13,8 +13,17 @@
     { key: 'bip', title: 'US-Wirtschaftswachstum und Konsumausgaben', at: [8, 30, NY], days: '2026-12-23 2027-01-28 2027-02-25 2027-03-31 2027-04-29 2027-05-27 2027-06-25 2027-07-29 2027-08-25 2027-09-30 2027-10-28 2027-11-24 2027-12-22' },
     { key: 'fed', title: 'US-Zinsentscheid', at: [14, 0, NY], days: '2027-01-27 2027-03-17 2027-04-28 2027-06-09 2027-07-28 2027-09-15 2027-11-17' },
     { key: 'ezb', title: 'EZB-Zinsentscheid', at: [14, 15, FRA], not: ['BTCUSD'], days: '2027-02-04 2027-03-18 2027-04-29 2027-06-10 2027-07-22 2027-09-09 2027-10-28 2027-12-16' },
+    // Kleinere Termine stehen nur in der Tagesübersicht und lösen keine Meldung aus. Quellen: bls.gov, census.gov, ismworld.org, zew.de, ifo.de. Euroraum: Tage aus dem Kalender der EZB, 11 Uhr ist die übliche Uhrzeit von Eurostat
+    { key: 'ppi', small: true, title: 'US-Erzeugerpreise', at: [8, 30, NY], days: '2027-01-14 2027-02-12 2027-03-12 2027-04-14 2027-05-13 2027-06-11 2027-07-15 2027-08-10 2027-09-10 2027-10-15 2027-11-12 2027-12-15' },
+    { key: 'handel', small: true, title: 'US-Einzelhandelsumsätze', at: [8, 30, NY], days: '2027-01-15 2027-02-17 2027-03-16 2027-04-16 2027-05-14 2027-06-16 2027-07-16 2027-08-16 2027-09-16 2027-10-15 2027-11-16 2027-12-15' },
+    { key: 'stellen', small: true, title: 'Offene Stellen in den USA', at: [10, 0, NY], days: '2027-01-05 2027-02-02 2027-03-09 2027-03-30 2027-05-04 2027-06-02 2027-06-29 2027-08-03 2027-08-31 2027-10-05 2027-11-02 2027-12-01' },
+    { key: 'industrie', small: true, title: 'US-Einkaufsmanager der Industrie', at: [10, 0, NY], days: '2027-01-05 2027-02-01 2027-03-01 2027-04-01 2027-05-03 2027-06-01 2027-07-01 2027-08-02 2027-09-01 2027-10-01 2027-11-01 2027-12-01' },
+    { key: 'dienste', small: true, title: 'US-Einkaufsmanager der Dienstleister', at: [10, 0, NY], days: '2027-01-07 2027-02-03 2027-03-03 2027-04-05 2027-05-05 2027-06-03 2027-07-06 2027-08-04 2027-09-03 2027-10-05 2027-11-03 2027-12-03' },
+    { key: 'euro', small: true, title: 'Inflation im Euroraum, erste Schätzung', at: [11, 0, FRA], not: ['GOLD', 'BTCUSD'], days: '2027-01-06 2027-02-02 2027-03-02 2027-04-01 2027-05-03 2027-06-01 2027-07-01 2027-08-03 2027-09-01 2027-10-01 2027-11-04 2027-12-01' },
+    { key: 'zew', small: true, title: 'ZEW-Konjunkturerwartungen', at: [11, 5, FRA], not: ['GOLD', 'BTCUSD'], days: '2027-01-19 2027-02-16 2027-03-16 2027-04-13 2027-05-11 2027-06-15 2027-07-20 2027-08-17 2027-09-14 2027-10-19 2027-11-16 2027-12-14' },
+    { key: 'ifo', small: true, title: 'ifo-Geschäftsklima', at: [10, 30, FRA], not: ['GOLD', 'BTCUSD'], days: '2027-01-25 2027-02-22 2027-03-22 2027-04-26 2027-05-25 2027-06-24 2027-07-26 2027-08-25 2027-09-24 2027-10-25 2027-11-24 2027-12-20' },
   ];
-  const EVENTS = LIST.flatMap(l => l.days.split(' ').map(day => ({ key: `${l.key}/${day}`, title: l.title, ts: TB.zoned(day, ...l.at), not: l.not || [] }))).sort((a, b) => a.ts - b.ts);
+  const EVENTS = LIST.flatMap(l => l.days.split(' ').map(day => ({ key: `${l.key}/${day}`, title: l.title, ts: TB.zoned(day, ...l.at), not: l.not || [], small: !!l.small }))).sort((a, b) => a.ts - b.ts);
   const END = EVENTS[EVENTS.length - 1].ts, BEFORE = [60, 15]; // so viele Minuten vorher kommt eine Meldung
   /** Termine der nächsten Stunden, die einen Markt betreffen. */
   const upcoming = (idx, now, hours = 24) => EVENTS.filter(e => e.ts > now && e.ts <= now + hours * 60 * MIN && !e.not.includes(idx));
@@ -54,8 +63,48 @@
   }
   // l: alle offenen Trades, die es betrifft
   const eventText = (e, l, now) => ({ title: `${e.title} in ${Math.max(1, Math.round((e.ts - now) / MIN))} Minuten`, text: `Um ${clock(e.ts)} Uhr. Offen: ${l.map(where).join(' ')}` });
+  // Termine kommen auch ohne offenen Trade, damit er vor dem Einstieg davon weiß (Marco, 23.12.2026). Bewegungen nicht, die würden zum Hinterherlaufen einladen.
+  const WATCH = ['DE40', 'GOLD', 'BTCUSD'];
+  /** Kernmärkte, die ein Termin betrifft. Mit now nur die, deren Handelszeit gerade läuft. */
+  const affects = (e, now) => WATCH.filter(idx => !e.not.includes(idx) && (now === undefined || TB.tradable(now, idx)));
+  const freeText = (e, idx, now) => ({ title: eventText(e, [], now).title, text: `Um ${clock(e.ts)} Uhr. Betrifft ${idx.map(TB.market).join(', ')}. Dort ist gerade kein Trade offen.` });
+  /** Alle jetzt fälligen Meldungen zu Terminen. l: offene Trades. has und mark merken sich, was schon gemeldet ist. */
+  function eventNews(l, now, has, mark) {
+    const out = [];
+    for (const e of EVENTS) {
+      const b = e.small ? null : due(e, now); if (b === null) continue;
+      const mine = l.filter(o => !e.not.includes(o.idx)), all = `${e.key}/${b}`, key = o => `${all}/${o.idx}/${o.dir}`, free = mine.length ? [] : affects(e, now);
+      if (mine.length ? mine.every(o => has(key(o))) : !free.length || has(all)) continue;
+      mark(all); mine.forEach(o => mark(key(o))); out.push({ e, ...(mine.length ? eventText(e, mine, now) : freeText(e, free, now)) });
+    }
+    return out;
+  }
+  // ── Termine des Tages ──
+  /** Termine an einem Tag in Dubai, und der nächste danach. */
+  const agenda = day => ({ today: EVENTS.filter(e => TB.dayOf(e.ts) === day), next: EVENTS.find(e => TB.dayOf(e.ts) > day) || null });
+  const spoken = l => (l.length < 2 ? l.join('') : `${l.slice(0, -1).join(', ')} und ${l[l.length - 1]}`), date = ts => new Date(ts).toLocaleDateString('de-DE', { timeZone: TB.DUBAI, weekday: 'long', day: 'numeric', month: 'long' });
+  /** Kurze Ansage der Termine, in ganzen Sätzen. Mit Absicht knapp: Jedes Zeichen zählt gegen das Guthaben der Stimme. */
+  function briefing(day, now) {
+    const { today, next } = agenda(day), at = e => { const [h, m] = clock(e.ts).split(':'); return `${+h} Uhr${m === '00' ? '' : ' ' + +m}`; }, open = today.filter(e => e.ts > now), h = TB.parts(now, TB.DUBAI).h;
+    const by = [...open.reduce((m, e) => m.set(e.ts, [...(m.get(e.ts) || []), e]), new Map())].map(([, l]) => `Um ${at(l[0])}: ${spoken(l.map(e => e.title))}${l.every(e => e.not.includes('GOLD')) ? ', wichtig für den DAX' : ''}.`);
+    const later = next ? `Der nächste ist am ${date(next.ts)} um ${at(next)}: ${next.title}.` : 'Die Terminliste ist zu Ende und braucht ein Update.';
+    return [h < 11 ? 'Guten Morgen.' : h < 17 ? 'Guten Tag.' : 'Guten Abend.', ...(by.length ? [`Heute ${today.length > open.length ? 'noch ' : ''}${open.length === 1 ? 'ein Termin' : open.length + ' Termine'}.`, ...by] : [today.length ? 'Die Termine für heute sind vorbei.' : 'Heute steht kein wichtiger Termin an.', later])];
+  }
   const moveText = (m, l) => ({ title: `${TB.market(l[0].idx)} bewegt sich ungewöhnlich stark`, text: `In ${Math.max(1, Math.round((m.ts - m.from) / MIN))} Minuten ${num(m.d, l[0].idx)} Punkte ${m.d < 0 ? 'gefallen' : 'gestiegen'}. Um diese Uhrzeit sind schon ${num(m.limit, l[0].idx)} selten. Offen: ${l.map(where).join(' ')}` });
 
-  TB.wache = { EVENTS, END, BEFORE, SPAN, PAUSE, upcoming, due, swing, closes, norm, unusual, moves, where, eventText, moveText, clock };
+  // ── Grund einer Bewegung, den die KI im Netz sucht ──
+  const NAMES = { DE40: 'Deutscher Aktienindex DAX' };
+  /** Was die KI erfährt: Markt, Richtung, Größe und Uhrzeit, nichts über Konto oder Trades. */
+  const reasonText = ({ idx, d, price, ts }) => `Markt: ${NAMES[idx] || TB.market(idx)}. Der Kurs ist innerhalb von 15 Minuten um ${Math.abs(d / price * 100).toFixed(2)} Prozent ${d < 0 ? 'gefallen' : 'gestiegen'}. Uhrzeit: ${new Date(ts).toISOString().slice(0, 16).replace('T', ' ')} UTC.`;
+  /** Nimmt nur den Text nach der letzten Suche, nur mit Quelle und nur, wenn er keinen Rat enthält. */
+  function pick(content) {
+    const last = content.findLastIndex(b => b.type === 'web_search_tool_result'), l = content.slice(last + 1).filter(b => b.type === 'text'), text = l.map(b => b.text).join('').replace(/\s+/g, ' ').trim();
+    const urls = l.flatMap(b => b.citations || []).map(c => c.url).filter(Boolean);
+    if (last < 0 || !urls.length || !text || text.length > 400 || /UNKLAR/.test(text) || /\b(du|dir|dich|dein\w*|sie sollten|man sollte|solltest|empfehl\w*|stop|stopp|gewinnmitnahme empfohlen)\b/i.test(text)) return null;
+    try { return { text, source: new URL(urls[0]).hostname.replace(/^www\./, '') }; } catch { return null; }
+  }
+  const reasonNote = (idx, r) => ({ title: `Möglicher Grund: ${TB.market(idx)}`, text: `${r.text} Quelle: ${r.source}. Ob das der Auslöser war, ist nicht sicher.` });
+
+  TB.wache = { EVENTS, END, BEFORE, SPAN, PAUSE, upcoming, due, swing, closes, norm, unusual, moves, where, eventText, moveText, affects, eventNews, agenda, briefing, clock, reasonText, pick, reasonNote };
   if (typeof module !== 'undefined') module.exports = TB.wache;
 })(typeof window !== 'undefined' ? window : globalThis);
