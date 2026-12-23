@@ -1,4 +1,4 @@
-// Wie sich ein Markt nach früheren gleichen Terminen bewegt hat, ausgezählt aus den gespeicherten Kursen des PCs. Nur Zählungen, kein Rat.
+// Wie sich ein Markt nach früheren gleichen Terminen bewegt hat, ausgezählt aus den gespeicherten Kursen des PCs. Dazu vier feste Regeln für offene Trades vor einem Termin.
 (function (root) {
   'use strict';
   const TB = root.TB || require('./core.js'), W = TB.wache || require('./wache.js'), NY = 'America/New_York', FRA = 'Europe/Berlin', STEP = 5 * TB.MIN;
@@ -34,11 +34,38 @@
     let l = ((found || {})[idx] || {})[kind(key)]; if (l && only) l = l.filter(x => only.test(x[0])); if (!l || l.length < (only ? only.least : LEAST) || !price) return null;
     const far = l.map(([, u, d]) => Math.max(u, -d)); return { n: l.length, usual: at(far, 0.5) / 100 * price, rare: at(far, 0.9) / 100 * price, up: l.filter(x => x[3] > 0).length, down: l.filter(x => x[3] < 0).length };
   }
-  /** In wie vielen Fällen die Stunde danach bis zum nächsten Stop des offenen Trades gereicht hätte. o wie in wache.js where(). */
-  function toStop(found, key, o) {
-    const l = ((found || {})[o.idx] || {})[kind(key)], s = o.dir === 'long' ? 1 : -1, d = o.price == null ? [] : o.stops.filter(x => x != null).map(x => s * (o.price - x)); if (!l || l.length < LEAST || !d.length || Math.min(...d) <= 0) return null;
-    const need = Math.min(...d) / o.price * 100; return { n: l.length, hit: l.filter(([, u, dn]) => (s > 0 ? -dn : u) >= need).length };
+  /** In wie vielen Fällen die Stunde danach so weit gegen den Trade lief. far: Abstand in Punkten. */
+  function against(found, key, o, far) {
+    const l = ((found || {})[o.idx] || {})[kind(key)], need = far / o.price * 100; if (!l || l.length < LEAST || !(far > 0)) return null;
+    return { n: l.length, hit: l.filter(([, u, dn]) => (o.dir === 'long' ? -dn : u) >= need).length };
   }
+  /** Dasselbe für den nächsten Stop des offenen Trades. o wie in wache.js where(). */
+  function toStop(found, key, o) {
+    const s = o.dir === 'long' ? 1 : -1, d = o.price == null ? [] : o.stops.filter(x => x != null).map(x => s * (o.price - x)); return d.length ? against(found, key, o, Math.min(...d)) : null;
+  }
+  // ── Empfehlung zu einem offenen Trade vor einem Termin ──
+  // Vier feste Regeln, von Marco am 23.12.2026 freigegeben. Die Grenzen sind Annahmen und nicht auf Gewinn getestet. Keine sagt eine Richtung voraus, keine setzt den Stop weiter weg, und das Programm handelt nie selbst.
+  const NEAR = 1 / 4, SAFE = 1 / 10, RULES = {
+    set: { word: 'Stop setzen', when: 'Eine Position hat keinen Stop', why: 'Ohne Stop ist der Verlust nicht begrenzt.', act: true },
+    close: { word: 'Vor dem Termin schließen', when: 'Stop früher in mindestens 1 von 4 Fällen erreicht', why: 'Der Stop liegt zu nah für diesen Termin. Weiter weg setzen wird nie empfohlen.', act: true },
+    entry: { word: 'Stop auf Einstieg', when: 'Einstieg früher in höchstens 1 von 10 Fällen erreicht', why: 'Nur bei Trades im Plus, und nur näher heran.' },
+    keep: { word: 'Nichts ändern', when: 'Alles andere', why: 'Dein Plan bleibt, wie er ist.' },
+  };
+  /** Die erste passende Regel: { rule, word, act, why, hit, n }. o wie in wache.js where(), dazu entry. null, wenn Kurs oder Fälle fehlen oder der Stop schon erreicht ist. */
+  function advice(found, key, o) {
+    const out = (rule, why, r) => ({ rule, word: RULES[rule].word, act: !!RULES[rule].act, why, ...r }), s = o.dir === 'long' ? 1 : -1;
+    if (o.stops.some(x => x == null)) return out('set', o.stops.length > 1 && o.stops.some(x => x != null) ? 'Nicht jede Position hat einen Stop.' : RULES.set.why);
+    const r = toStop(found, key, o); if (!r) return null;
+    const said = `Dein Stop wurde früher ${r.hit ? `in ${r.hit} von ${r.n} Fällen` : `in keinem von ${r.n} Fällen`} erreicht.`; if (r.hit >= NEAR * r.n) return out('close', said, r);
+    const e = o.entry != null && o.stops.some(x => s * (o.entry - x) > 0) ? against(found, key, o, s * (o.price - o.entry)) : null;
+    return e && e.hit <= SAFE * e.n ? out('entry', `Dein Einstieg wurde früher ${e.hit ? `nur in ${e.hit} von ${e.n} Fällen` : `in keinem von ${e.n} Fällen`} wieder erreicht.`, e) : out('keep', said, r);
+  }
+  const adviceText = (a, o) => `${TB.market(o.idx)} ${o.dir === 'long' ? 'Long' : 'Short'}, Empfehlung: ${a.word}. ${a.why}`;
+  /** Wohin es früher ging: 1 eher Long, −1 eher Short, 0 ausgeglichen. Eine Richtung zählt erst außerhalb dessen, was Zufall in 19 von 20 Fällen erklärt, und nie unter zehn Fällen. */
+  const lean = s => { const n = s.up + s.down, d = s.up - s.down; return n >= LEAST && Math.abs(d) >= 1.96 * Math.sqrt(n) ? Math.sign(d) : 0; };
+  /** Für den Dienst unterwegs: nur die Weiten der Termine, zu denen er meldet. { Markt: { Terminart: [[hinauf, hinunter]] } } */
+  const slim = found => { const k = new Set(W.EVENTS.filter(e => e.stars > 2).map(e => kind(e.key))); return Object.fromEntries(Object.entries(found || {}).map(([i, m]) => [i, Object.fromEntries(Object.entries(m).filter(([x, l]) => k.has(x) && l.length).map(([x, l]) => [x, l.map(v => [v[1], v[2]])]))])); };
+  const thick = got => Object.fromEntries(Object.entries(got || {}).map(([i, m]) => [i, Object.fromEntries(Object.entries(m).map(([x, l]) => [x, l.map(([u, d]) => [0, u, d, 0])]))]));
   const num = v => Math.abs(v).toLocaleString('de-DE', { maximumFractionDigits: Math.abs(v) < 100 ? (Math.abs(v) < 10 ? 1 : 0) : 0 });
   const pct = (a, n) => `${Math.round(a / n * 100)} %`;
   const share = s => `${pct(s.up, s.n)} höher, ${pct(s.down, s.n)} tiefer (${s.n} Fälle)`;
@@ -47,6 +74,6 @@
   /** Dieselbe Zählung als Fakten für Fragen an den Assistenten. price: Markt zu Kurs. */
   const facts = (found, now, price) => Object.keys(PAST).flatMap(k => { const e = W.EVENTS.find(x => kind(x.key) === k && x.ts > now) || W.EVENTS.find(x => kind(x.key) === k), p = TB.parts(e.ts, TB.DUBAI); return W.affects(e).map(idx => { const s = stats(found, idx, k, price(idx)); return s && { id: `termin_${k}_${idx}`, label: `Früher nach dem Termin „${e.title}“`, level: 'fakt', text: `In der Stunde nach früheren Terminen, ${usualText(s, idx)}${e.ts > now ? ` Nächster Termin: ${TB.dayOf(e.ts).split('-').reverse().join('.')}, ${p.h}:${String(p.m).padStart(2, '0')} Uhr.` : ''}` }; }).filter(Boolean); });
 
-  TB.frueher = { PAST, SPAN, times, measure, collect, stats, toStop, share, usualText, stopText, facts, num };
+  TB.frueher = { PAST, SPAN, times, measure, collect, stats, toStop, RULES, advice, adviceText, lean, slim, thick, share, usualText, stopText, facts, num };
   if (typeof module !== 'undefined') module.exports = TB.frueher;
 })(typeof window !== 'undefined' ? window : globalThis);

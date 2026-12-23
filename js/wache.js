@@ -1,4 +1,4 @@
-// Wache über offene Trades: wichtige Termine und ungewöhnliche Bewegungen, gerechnet ohne KI. Nur Fakten, nie ein Rat zu schließen oder den Stop zu ändern.
+// Wache über offene Trades: wichtige Termine und ungewöhnliche Bewegungen, gerechnet ohne KI. Fakten, dazu vor einem Termin die Empfehlung nach den vier Regeln in frueher.js.
 // Dieselbe Datei benutzt der Dienst im Internet (dienst/), damit beide dasselbe melden.
 (function (root) {
   'use strict';
@@ -25,10 +25,10 @@
     { key: 'ifo', stars: 2, title: 'ifo-Geschäftsklima', at: [10, 30, FRA], not: ['GOLD', 'BTCUSD'], days: '2027-01-25 2027-02-22 2027-03-22 2027-04-26 2027-05-25 2027-06-24 2027-07-26 2027-08-25 2027-09-24 2027-10-25 2027-11-24 2027-12-20' },
   ];
   const EVENTS = LIST.flatMap(l => l.days.split(' ').map(day => ({ key: `${l.key}/${day}`, title: l.title, ts: TB.zoned(day, ...l.at), not: l.not || [], stars: l.stars || 3 }))).sort((a, b) => a.ts - b.ts);
-  const END = EVENTS[EVENTS.length - 1].ts, BEFORE = [60, 15]; // so viele Minuten vorher kommt eine Meldung
+  const END = EVENTS[EVENTS.length - 1].ts, BEFORE = [15, 5]; // so viele Minuten vorher kommt eine Meldung
   /** Termine der nächsten Stunden, die einen Markt betreffen. */
   const upcoming = (idx, now, hours = 24) => EVENTS.filter(e => e.ts > now && e.ts <= now + hours * 60 * MIN && !e.not.includes(idx));
-  /** Welche Meldung zu einem Termin fällig ist: 60, 15 oder null. Wird ein Trade erst kurz vorher eröffnet, gilt gleich die nähere. */
+  /** Welche Meldung zu einem Termin fällig ist: 15, 5 oder null. Wird ein Trade erst kurz vorher eröffnet, gilt gleich die nähere. */
   const due = (e, now) => { const m = (e.ts - now) / MIN; return m <= 0 ? null : BEFORE.filter(b => m <= b).pop() ?? null; };
 
   // ── Ungewöhnliche Bewegung ──
@@ -63,20 +63,21 @@
     return `${way}${o.net == null ? '' : `, gerade ${o.net < 0 ? '−' : '+'}${Math.abs(Math.round(o.net)).toLocaleString('de-DE')} $`}, ${!l.length ? 'ohne Stop' : near == null ? 'Stop gesetzt' : near <= 0 ? 'Stop erreicht' : `${o.stops.length > 1 && new Set(l).size > 1 ? 'nächster Stop' : 'Stop'} ${num(near, o.idx)} Punkte entfernt`}${some}.`;
   }
   // l: alle offenen Trades, die es betrifft
-  const eventText = (e, l, now) => ({ title: `${e.title} in ${Math.max(1, Math.round((e.ts - now) / MIN))} Minuten`, text: `Um ${clock(e.ts)} Uhr. Offen: ${l.map(where).join(' ')}` });
+  // advise: Empfehlung zu einem Trade als Text oder '' (frueher.js)
+  const eventText = (e, l, now, advise = () => '') => ({ title: `${e.title} in ${Math.max(1, Math.round((e.ts - now) / MIN))} Minuten`, text: [...l.map(o => advise(e, o)), `Um ${clock(e.ts)} Uhr. Offen: ${l.map(where).join(' ')}`].filter(Boolean).join(' ') });
   // Termine kommen auch ohne offenen Trade, damit er vor dem Einstieg davon weiß (Marco, 23.12.2026). Bewegungen nicht, die würden zum Hinterherlaufen einladen.
   const WATCH = ['DE40', 'GOLD', 'BTCUSD'];
   /** Kernmärkte, die ein Termin betrifft. Mit now nur die, deren Handelszeit gerade läuft. */
   const affects = (e, now) => WATCH.filter(idx => !e.not.includes(idx) && (now === undefined || TB.tradable(now, idx)));
   const freeText = (e, idx, now) => ({ title: eventText(e, [], now).title, text: `Um ${clock(e.ts)} Uhr. Betrifft ${idx.map(TB.market).join(', ')}. Dort ist gerade kein Trade offen.` });
   /** Alle jetzt fälligen Meldungen zu Terminen. l: offene Trades. has und mark merken sich, was schon gemeldet ist. */
-  function eventNews(l, now, has, mark) {
+  function eventNews(l, now, has, mark, advise) {
     const out = [];
     for (const e of EVENTS) {
       const b = e.stars < 3 ? null : due(e, now); if (b === null) continue;
       const mine = l.filter(o => !e.not.includes(o.idx)), all = `${e.key}/${b}`, key = o => `${all}/${o.idx}/${o.dir}`, free = mine.length ? [] : affects(e, now);
       if (mine.length ? mine.every(o => has(key(o))) : !free.length || has(all)) continue;
-      mark(all); mine.forEach(o => mark(key(o))); out.push({ e, ...(mine.length ? eventText(e, mine, now) : freeText(e, free, now)) });
+      mark(all); mine.forEach(o => mark(key(o))); out.push({ e, ...(mine.length ? eventText(e, mine, now, advise) : freeText(e, free, now)) });
     }
     return out;
   }
