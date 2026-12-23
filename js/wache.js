@@ -7,23 +7,24 @@
   // ── Termine ──
   // Von den Seiten der Herausgeber, gelesen am 22.12.2026: bls.gov, bea.gov, federalreserve.gov (geänderte Liste vom 12.11.2026) und ecb.europa.eu. Termine können sich noch verschieben.
   // Die Sitzung der US-Notenbank am 26. und 27. Oktober 2027 fehlt mit Absicht, dort fällt kein Zinsentscheid.
+  // stars: Wichtigkeit wie in den üblichen Wirtschaftskalendern, eigene Einstufung. Drei Sterne bewegen den Markt meist am stärksten und lösen Meldungen aus. Termine mit einem Stern stehen nicht in der Liste.
   const LIST = [
     { key: 'jobs', title: 'US-Arbeitsmarktbericht', at: [8, 30, NY], days: '2027-01-08 2027-02-05 2027-03-05 2027-04-02 2027-05-07 2027-06-04 2027-07-02 2027-08-06 2027-09-03 2027-10-08 2027-11-05 2027-12-03' },
     { key: 'cpi', title: 'US-Verbraucherpreise', at: [8, 30, NY], days: '2027-01-13 2027-02-11 2027-03-10 2027-04-13 2027-05-12 2027-06-10 2027-07-14 2027-08-11 2027-09-14 2027-10-14 2027-11-10 2027-12-10' },
     { key: 'bip', title: 'US-Wirtschaftswachstum und Konsumausgaben', at: [8, 30, NY], days: '2026-12-23 2027-01-28 2027-02-25 2027-03-31 2027-04-29 2027-05-27 2027-06-25 2027-07-29 2027-08-25 2027-09-30 2027-10-28 2027-11-24 2027-12-22' },
     { key: 'fed', title: 'US-Zinsentscheid', at: [14, 0, NY], days: '2027-01-27 2027-03-17 2027-04-28 2027-06-09 2027-07-28 2027-09-15 2027-11-17' },
     { key: 'ezb', title: 'EZB-Zinsentscheid', at: [14, 15, FRA], not: ['BTCUSD'], days: '2027-02-04 2027-03-18 2027-04-29 2027-06-10 2027-07-22 2027-09-09 2027-10-28 2027-12-16' },
-    // Kleinere Termine stehen nur in der Tagesübersicht und lösen keine Meldung aus. Quellen: bls.gov, census.gov, ismworld.org, zew.de, ifo.de. Euroraum: Tage aus dem Kalender der EZB, 11 Uhr ist die übliche Uhrzeit von Eurostat
-    { key: 'ppi', small: true, title: 'US-Erzeugerpreise', at: [8, 30, NY], days: '2027-01-14 2027-02-12 2027-03-12 2027-04-14 2027-05-13 2027-06-11 2027-07-15 2027-08-10 2027-09-10 2027-10-15 2027-11-12 2027-12-15' },
-    { key: 'handel', small: true, title: 'US-Einzelhandelsumsätze', at: [8, 30, NY], days: '2027-01-15 2027-02-17 2027-03-16 2027-04-16 2027-05-14 2027-06-16 2027-07-16 2027-08-16 2027-09-16 2027-10-15 2027-11-16 2027-12-15' },
-    { key: 'stellen', small: true, title: 'Offene Stellen in den USA', at: [10, 0, NY], days: '2027-01-05 2027-02-02 2027-03-09 2027-03-30 2027-05-04 2027-06-02 2027-06-29 2027-08-03 2027-08-31 2027-10-05 2027-11-02 2027-12-01' },
-    { key: 'industrie', small: true, title: 'US-Einkaufsmanager der Industrie', at: [10, 0, NY], days: '2027-01-05 2027-02-01 2027-03-01 2027-04-01 2027-05-03 2027-06-01 2027-07-01 2027-08-02 2027-09-01 2027-10-01 2027-11-01 2027-12-01' },
-    { key: 'dienste', small: true, title: 'US-Einkaufsmanager der Dienstleister', at: [10, 0, NY], days: '2027-01-07 2027-02-03 2027-03-03 2027-04-05 2027-05-05 2027-06-03 2027-07-06 2027-08-04 2027-09-03 2027-10-05 2027-11-03 2027-12-03' },
-    { key: 'euro', small: true, title: 'Inflation im Euroraum, erste Schätzung', at: [11, 0, FRA], not: ['GOLD', 'BTCUSD'], days: '2027-01-06 2027-02-02 2027-03-02 2027-04-01 2027-05-03 2027-06-01 2027-07-01 2027-08-03 2027-09-01 2027-10-01 2027-11-04 2027-12-01' },
-    { key: 'zew', small: true, title: 'ZEW-Konjunkturerwartungen', at: [11, 5, FRA], not: ['GOLD', 'BTCUSD'], days: '2027-01-19 2027-02-16 2027-03-16 2027-04-13 2027-05-11 2027-06-15 2027-07-20 2027-08-17 2027-09-14 2027-10-19 2027-11-16 2027-12-14' },
-    { key: 'ifo', small: true, title: 'ifo-Geschäftsklima', at: [10, 30, FRA], not: ['GOLD', 'BTCUSD'], days: '2027-01-25 2027-02-22 2027-03-22 2027-04-26 2027-05-25 2027-06-24 2027-07-26 2027-08-25 2027-09-24 2027-10-25 2027-11-24 2027-12-20' },
+    // Termine mit zwei Sternen stehen nur in der Tagesübersicht und lösen keine Meldung aus. Quellen: bls.gov, census.gov, ismworld.org, zew.de, ifo.de. Euroraum: Tage aus dem Kalender der EZB, 11 Uhr ist die übliche Uhrzeit von Eurostat
+    { key: 'ppi', stars: 2, title: 'US-Erzeugerpreise', at: [8, 30, NY], days: '2027-01-14 2027-02-12 2027-03-12 2027-04-14 2027-05-13 2027-06-11 2027-07-15 2027-08-10 2027-09-10 2027-10-15 2027-11-12 2027-12-15' },
+    { key: 'handel', stars: 2, title: 'US-Einzelhandelsumsätze', at: [8, 30, NY], days: '2027-01-15 2027-02-17 2027-03-16 2027-04-16 2027-05-14 2027-06-16 2027-07-16 2027-08-16 2027-09-16 2027-10-15 2027-11-16 2027-12-15' },
+    { key: 'stellen', stars: 2, title: 'Offene Stellen in den USA', at: [10, 0, NY], days: '2027-01-05 2027-02-02 2027-03-09 2027-03-30 2027-05-04 2027-06-02 2027-06-29 2027-08-03 2027-08-31 2027-10-05 2027-11-02 2027-12-01' },
+    { key: 'industrie', stars: 2, title: 'US-Einkaufsmanager der Industrie', at: [10, 0, NY], days: '2027-01-05 2027-02-01 2027-03-01 2027-04-01 2027-05-03 2027-06-01 2027-07-01 2027-08-02 2027-09-01 2027-10-01 2027-11-01 2027-12-01' },
+    { key: 'dienste', stars: 2, title: 'US-Einkaufsmanager der Dienstleister', at: [10, 0, NY], days: '2027-01-07 2027-02-03 2027-03-03 2027-04-05 2027-05-05 2027-06-03 2027-07-06 2027-08-04 2027-09-03 2027-10-05 2027-11-03 2027-12-03' },
+    { key: 'euro', stars: 2, title: 'Inflation im Euroraum, erste Schätzung', at: [11, 0, FRA], not: ['GOLD', 'BTCUSD'], days: '2027-01-06 2027-02-02 2027-03-02 2027-04-01 2027-05-03 2027-06-01 2027-07-01 2027-08-03 2027-09-01 2027-10-01 2027-11-04 2027-12-01' },
+    { key: 'zew', stars: 2, title: 'ZEW-Konjunkturerwartungen', at: [11, 5, FRA], not: ['GOLD', 'BTCUSD'], days: '2027-01-19 2027-02-16 2027-03-16 2027-04-13 2027-05-11 2027-06-15 2027-07-20 2027-08-17 2027-09-14 2027-10-19 2027-11-16 2027-12-14' },
+    { key: 'ifo', stars: 2, title: 'ifo-Geschäftsklima', at: [10, 30, FRA], not: ['GOLD', 'BTCUSD'], days: '2027-01-25 2027-02-22 2027-03-22 2027-04-26 2027-05-25 2027-06-24 2027-07-26 2027-08-25 2027-09-24 2027-10-25 2027-11-24 2027-12-20' },
   ];
-  const EVENTS = LIST.flatMap(l => l.days.split(' ').map(day => ({ key: `${l.key}/${day}`, title: l.title, ts: TB.zoned(day, ...l.at), not: l.not || [], small: !!l.small }))).sort((a, b) => a.ts - b.ts);
+  const EVENTS = LIST.flatMap(l => l.days.split(' ').map(day => ({ key: `${l.key}/${day}`, title: l.title, ts: TB.zoned(day, ...l.at), not: l.not || [], stars: l.stars || 3 }))).sort((a, b) => a.ts - b.ts);
   const END = EVENTS[EVENTS.length - 1].ts, BEFORE = [60, 15]; // so viele Minuten vorher kommt eine Meldung
   /** Termine der nächsten Stunden, die einen Markt betreffen. */
   const upcoming = (idx, now, hours = 24) => EVENTS.filter(e => e.ts > now && e.ts <= now + hours * 60 * MIN && !e.not.includes(idx));
@@ -72,7 +73,7 @@
   function eventNews(l, now, has, mark) {
     const out = [];
     for (const e of EVENTS) {
-      const b = e.small ? null : due(e, now); if (b === null) continue;
+      const b = e.stars < 3 ? null : due(e, now); if (b === null) continue;
       const mine = l.filter(o => !e.not.includes(o.idx)), all = `${e.key}/${b}`, key = o => `${all}/${o.idx}/${o.dir}`, free = mine.length ? [] : affects(e, now);
       if (mine.length ? mine.every(o => has(key(o))) : !free.length || has(all)) continue;
       mark(all); mine.forEach(o => mark(key(o))); out.push({ e, ...(mine.length ? eventText(e, mine, now) : freeText(e, free, now)) });
