@@ -4,13 +4,14 @@
   const FORMAT = 'tagebuch333.sealed', enc = new TextEncoder();
 
   // ── Eingaben als einzelne Einträge mit Zeitpunkt: { Pfad: [Zeit, Wert] }, Wert null bedeutet gelöscht ──
-  const PATH = /^(mark\/[\w-]{1,60}\/(place|plan|setup|form|signal|join|fix|goal)|note\/[\w-]{1,60}\/(text|tags)|check\/[\w-]{1,60}|bild\/[0-9a-f]{16}|rule\/(maxTrades|maxLoss|maxStops|maxRisk|staleMin|goal))$/;
+  const PATH = /^(mark\/[\w-]{1,60}\/(place|plan|setup|form|signal|join|fix|goal)|note\/[\w-]{1,60}\/(text|tags)|check\/[\w-]{1,60}|bild\/[0-9a-f]{16}|idee\/[\w-]{1,60}|rule\/(maxTrades|maxLoss|maxStops|maxRisk|staleMin|goal))$/;
   function flatten(user) {
     const out = {};
     for (const id in user.marks) for (const k in user.marks[id]) out[`mark/${id}/${k}`] = user.marks[id][k];
     for (const id in user.notes) for (const k in user.notes[id]) out[`note/${id}/${k}`] = user.notes[id][k];
     for (const c of user.checks) out['check/' + c.id] = c;
     for (const id in user.pics) out['bild/' + id] = user.pics[id];
+    for (const id in user.ideas) out['idee/' + id] = user.ideas[id];
     for (const k in user.rules) out['rule/' + k] = user.rules[k];
     return out;
   }
@@ -54,7 +55,7 @@
   }
   /** Baut aus den Einträgen wieder die Eingaben. Was nicht passt, wird ausgelassen. */
   function expand(entries, scene) {
-    const user = { marks: {}, notes: {}, checks: [], rules: {}, pics: {}, scene };
+    const user = { marks: {}, notes: {}, checks: [], rules: {}, pics: {}, ideas: {}, scene };
     for (const p of Object.keys(entries)) {
       const v = entries[p][1], [kind, id, k] = p.split('/');
       if (v === null || !PATH.test(p) || id === '__proto__') continue;
@@ -62,6 +63,7 @@
       if (kind === 'note' && (k === 'text' ? typeof v === 'string' : Array.isArray(v))) (user.notes[id] ||= { text: '', tags: [] })[k] = k === 'text' ? v : v.map(String);
       if (kind === 'check' && typeof v === 'object' && v.id === id) user.checks.push(v);
       if (kind === 'bild' && typeof v === 'object' && /^[\w-]{1,60}$/.test(v.trade) && Number.isFinite(v.ts)) user.pics[id] = { trade: v.trade, ts: v.ts, ...(v.art === 'ein' || v.art === 'aus' ? { art: v.art } : {}), ...(/^[A-Z][A-Z0-9.:!_]{1,24}$/.test(v.sym) ? { sym: v.sym } : {}) };
+      if (kind === 'idee' && (v === 'watch' || v === 'drop')) user.ideas[id] = v;
       if (kind === 'rule' && Number.isInteger(v) && v >= 1 && !(id === 'maxStops' && oldStop(entries[p]))) user.rules[id] = v;
     }
     user.checks.sort((a, b) => a.ts - b.ts || (a.id < b.id ? -1 : 1));
