@@ -23,8 +23,8 @@
     return new Map(trades.map(t => [t, byDay[TB.dayOf(t.entryTs)].filter(x => x !== t && x.exitTs != null && x.exitTs <= t.entryTs).sort((a, b) => b.exitTs - a.exitTs)[0] || null]));
   }
   /** Fakten über die Trades: { n, legs, from, to, facts: [{ id, label, text, level }] }. level: fakt (gezählt), notiz (Marcos Worte), klar, moeglich oder offen (Vergleich). legs zählt die einzelnen Positionen.
-      rules sind die eingestellten Grenzen, breaks die Regelbrüche je Trade, noteOf liefert Notiz und Schlagworte eines Trades. */
-  function read(trades, { rules, breaks, noteOf } = {}) {
+      rules sind die eingestellten Grenzen, breaks die Regelbrüche je Trade, marks die Bewertungen, noteOf liefert Notiz und Schlagworte eines Trades. */
+  function read(trades, { rules, breaks, noteOf, marks } = {}) {
     const all = trades.filter(t => !TB.isOpen(t) && t.net != null).sort((a, b) => a.entryTs - b.entryTs), facts = [];
     if (!all.length) return { n: 0, legs: 0, from: null, to: null, facts };
     const put = (id, label, text, level = 'fakt') => facts.push({ id, label, text, level });
@@ -63,6 +63,8 @@
     const nth = t => byDay[day(t)].indexOf(t);
     versus('spaet', 'Viele Trades am Tag', ...((a, b) => [a, 'Ab dem 6. Trade des Tages', b, 'Die ersten 5'])(...split(t => nth(t) >= 5)));
     versus('richtung', 'Richtung', ...((a, b) => [a, 'Long', b, 'Short'])(...split(t => t.dir === 'long')));
+
+    if (marks) versus('signal', 'Nach einem Signal gehandelt', ...((a, b) => [a, 'Mit Signal', b, 'Kein Signal vermerkt'])(...split(t => (marks[t.id] || {}).signal)));
 
     const stopped = all.filter(t => TB.stopWay(t) !== 'none'), ways = k => all.filter(t => TB.stopWay(t) === k);
     put('stop', 'Umgang mit dem Stop', `Bei ${stopped.length} von ${all.length} Trades ist ein Stop bekannt. Weiter weg gesetzt oder entfernt: ${ways('wide').length}, auf den Einstieg gezogen: ${ways('be').length}, in den Gewinn gezogen: ${ways('trail').length}.`);

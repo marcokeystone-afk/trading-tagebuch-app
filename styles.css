@@ -89,7 +89,7 @@ svg.g text{fill:var(--soft);font-size:11px}svg.g .ink{fill:var(--ink);font-weigh
 .calhead button{width:44px;height:44px;text-align:center;font-size:19px;color:var(--soft)}
 .calhead button:disabled{opacity:.3;cursor:default}
 
-.pair{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:12px}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:12px}.pair [data-k=signal]{grid-column:1/-1}
 .kinds{display:grid;grid-template-columns:repeat(auto-fit,minmax(112px,1fr));gap:7px;margin:10px 0 6px}.kinds .pick{padding:6px 4px}.q .kinds{grid-template-columns:repeat(3,1fr)}
 .pick{min-height:44px;border-radius:12px;background:var(--fill);text-align:center;font-weight:500;font-size:13px;transition:background .15s,color .15s}
 .pick[aria-pressed=true]{background:var(--ink);color:var(--card)}

@@ -18,7 +18,7 @@
     if (x.rule) out.push({ id: 'regel', label: 'Seine Regel diese Woche', text: x.rule, level: 'fakt' });
     done.slice(-LAST).forEach((t, i) => {
       const p = TB.parts(t.entryTs, TB.DUBAI), n = x.noteOf ? x.noteOf(t) : { text: '', tags: [] }, b = (x.breaks[t.id] || []).map(k => TB.BREAKS[k]), said = n.text.trim().replace(/\s+/g, ' ').slice(0, 300);
-      out.push({ id: `trade_${i + 1}`, label: `Trade vom ${date(day(t))}`, level: 'fakt', text: [`${TB.market(t.idx)} ${t.dir === 'long' ? 'Long' : 'Short'}, Einstieg ${two(p.h)}:${two(p.m)} Uhr, ${Math.round((t.exitTs - t.entryTs) / TB.MIN)} Minuten gehalten, Ergebnis ${V.usd(t.net)}`, t.risk != null ? `Risiko ${V.usd(t.risk)}` : '', STOP[TB.stopWay(t)], { desk: 'Am Desk gehandelt', away: 'Unterwegs gehandelt' }[((x.marks || {})[t.id] || {}).place] || '', b.length ? `Regelbrüche: ${b.join(', ')}` : '', n.tags.length ? `Schlagworte: ${n.tags.join(', ')}` : '', said ? `Notiz: „${said}“` : ''].filter(Boolean).join('. ') + '.' });
+      out.push({ id: `trade_${i + 1}`, label: `Trade vom ${date(day(t))}`, level: 'fakt', text: [`${TB.market(t.idx)} ${t.dir === 'long' ? 'Long' : 'Short'}, Einstieg ${two(p.h)}:${two(p.m)} Uhr, ${Math.round((t.exitTs - t.entryTs) / TB.MIN)} Minuten gehalten, Ergebnis ${V.usd(t.net)}`, t.risk != null ? `Risiko ${V.usd(t.risk)}` : '', STOP[TB.stopWay(t)], { desk: 'Am Desk gehandelt', away: 'Unterwegs gehandelt' }[((x.marks || {})[t.id] || {}).place] || '', ((x.marks || {})[t.id] || {}).signal ? 'Nach einem Signal gehandelt' : '', b.length ? `Regelbrüche: ${b.join(', ')}` : '', n.tags.length ? `Schlagworte: ${n.tags.join(', ')}` : '', said ? `Notiz: „${said}“` : ''].filter(Boolean).join('. ') + '.' });
     });
     return out;
   }
