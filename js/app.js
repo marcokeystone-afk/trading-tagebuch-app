@@ -468,7 +468,7 @@
     const f = oldFacts(); if (!host || !ki.login || ki.busy || f.n < 30) return;
     ki.busy = true; ki.error = ''; ki.asked = f; tell({ type: 'kiFrage', art: 'verhalten', facts: f });
   }
-  // ── Neues vom Assistenten: Karte auf „Heute“, Verweis #assistent und Vorlesen mit einer Stimme auf dem Gerät ──
+  // ── Neues vom Assistenten: Karte auf „Heute“, Seite #assistent und Vorlesen mit einer Stimme auf dem Gerät ──
   const SEEN = 'tagebuch333.ki.gelesen'; let seenKi = load(SEEN, 0), speaking = null, speakError = '', speakLines = [];
   /** Das Neueste vom Assistenten: { at, week, r } oder null. week fehlt bei der Auswertung alter Trades. */
   function newest() {
@@ -476,8 +476,6 @@
     return l.sort((a, b) => b.at - a.at)[0] || null;
   }
   const readKi = () => { const n = newest(); if (n && n.at > seenKi) store(SEEN, seenKi = n.at); };
-  /** #assistent und #wissen führen von überall dorthin. */
-  function toKi() { const to = { '#assistent': 'ki', '#wissen': 'wissen' }[location.hash]; if (!to) return; ui.part = to; history.replaceState(null, '', '#auswertung'); }
   function linesOf(key) {
     const r = host ? insight : K && K.insight, [k, i] = key.split(':');
     if (k === 'probe') return ['Hallo. So klinge ich, wenn ich dir deine Auswertung vorlese. Die Zahlen rechnet das Tagebuch, ich lese sie nur vor.'];
@@ -572,7 +570,7 @@
       ${say ? `<p class="note" role="status">${say}</p>` : ''}${chat.error ? `<p class="neg" role="alert">${esc(chat.error)}</p>` : ''}${!host ? '<p class="soft small">Zum Sprechen tippe in das Feld und dann auf das Mikrofon der Tastatur.</p>' : chat.ear || s === 'load' ? '' : '<p class="soft small">Zum Sprechen lädt das Tagebuch einmal eine Datei mit etwa 190 MB. Danach wird deine Stimme nur auf diesem PC zu Text.</p>'}</section>
       ${l.map(([t, i]) => `<section class="card finding"><p class="soft small">${short(TB.dayOf(t.at))}, ${hm(t.at)} Uhr</p><h2>${esc(t.q)}</h2><p>${esc(t.a)}</p><div class="chips" style="margin-top:12px">${ear(`antwort:${i}`, 'Anhören')}</div>${t.facts.length ? `<details class="metric"><summary><span>Worauf sich das stützt</span><b class="num">${t.facts.length}</b></summary><div class="rows proof">${t.facts.map(fact).join('')}</div></details>` : '<p class="soft small">Allgemeines Wissen der KI, nicht aus deinen Trades.</p>'}</section>`).join('')}`;
   }
-  // ── Wissen: Transkripte von Videos, daraus Ideen zum Prüfen (wissen.js). Die Texte liegen nur auf dem PC, das iPhone bekommt die Ideen ──
+  // ── Video-Ideen: Transkripte von Videos, daraus Ideen zum Prüfen (wissen.js). Die Texte liegen nur auf dem PC, das iPhone bekommt die Ideen ──
   const WI = TB.wissen, KNOW = 'tagebuch333.wissen', textKey = id => `${KNOW}.text.${id}`; let know = host ? load(KNOW, null) || { items: [], ideas: [] } : null, draft = { title: '', link: '', text: '', error: '' }, film = null;
   for (const m of host ? know.items : []) if (m.state === 'liest') Object.assign(m, { state: 'fehler', error: 'Das Auswerten wurde unterbrochen.' }); // Nicht von selbst wiederholen, der erste Versuch kann schon Geld gekostet haben
   const knowNow = () => (host ? know : K && K.wissen) || { items: [], ideas: [] }, keepKnow = () => { store(KNOW, know); soon(); }, reading = () => host && know.items.find(m => m.state === 'liest'), ideaState = i => user.ideas[i.id] || null;
@@ -609,7 +607,7 @@
       <details class="metric"><summary><span>Was im Video gesagt wird</span></summary><p>${esc(i.claim)}</p>${src}</details><div class="chips">${b('watch', 'Beobachten')}${b('drop', 'Verwerfen')}</div></section>`;
   }
   function vKnow(parts) {
-    const { items, ideas } = knowNow(), top = (h, x) => `<div class="top"><div><h1>Ideen aus Videos</h1><div class="huge name">${h}</div><div class="soft">${x}</div></div>${parts}</div>`, card = x => `<section class="card">${x}</section>`;
+    const { items, ideas } = knowNow(), top = (h, x) => `<div class="top"><div><h1>Video-Ideen</h1><div class="huge name">${h}</div><div class="soft">${x}</div></div>${parts}</div>`, card = x => `<section class="card">${x}</section>`;
     if (!K) return `${top('Noch nicht bereit', 'Er braucht dein echtes Konto.')}<div class="body">${card('<p class="soft">Ideen werden an deinen echten Trades nachgezählt. Mit den Beispieldaten geht das nicht.</p>')}</div>`;
     const rank = i => (ideaState(i) === 'watch' ? 0 : 1), live = ideas.filter(i => ideaState(i) !== 'drop').sort((a, b) => rank(a) - rank(b) || b.at - a.at), gone = ideas.filter(i => ideaState(i) === 'drop');
     const FILM = { wahl: 'Wähle das Video im geöffneten Fenster.', stopp: 'Wird abgebrochen …', laden: `Die Spracherkennung wird einmal geladen: ${(film || {}).prozent} %`, ton: 'Der Ton wird aus dem Video geholt.', text: `Der Ton wird auf diesem PC zu Text: ${(film || {}).prozent} %. Das kann so lange dauern wie das Video. Du kannst das Tagebuch weiter benutzen.` };
@@ -694,7 +692,7 @@
     if (m.step === 'klemme') return gotClip(m);
     if (m.step === 'bild') { const mine = fresh && fresh.id === m.id; if (m.data) { gotPic(m.id, m.data); if (mine && !fresh.ok) { fresh.ok = true; announce(); } return; } if (!m.error) { setTimeout(() => asked2.delete(m.id), 5000); return; } shown.delete(m.id); delete user.pics[m.id]; save(); picError = m.error; if (mine) { if (fresh.keys) failed(); fresh = null; } return redraw(); }
     if (m.step === 'bilder') { if (m.error) link.error = m.error; if (m.result) { asked2.clear(); redraw(); } return; }
-    if (m.step === 'hin') { location.hash = m.to; return; }
+    if (m.step === 'hin') { if (route()[0] === m.to) { readKi(); draw(true); } else location.hash = m.to; return; }
     if (m.step === 'ohrladen') { chat.load = m.prozent; return redraw(); }
     if (m.step === 'gehoert') return heard(m);
     if (m.step === 'videoteil') { film = { ...film, teil: m.teil, prozent: m.prozent }; return redraw(); }
@@ -814,10 +812,10 @@
   const seg = (id, items, cur, wide) => `<div class="seg${wide ? ' wide' : ''}" role="group">${items.map(([k, l]) => `<button type="button" data-act="${id}" data-v="${k}" aria-pressed="${k === cur}">${l}</button>`).join('')}</div>`;
 
   // ── Navigation ──
-  const NAV = [['heute', 'Heute'], ['uebersicht', 'Übersicht'], ['trades', 'Trades'], ['auswertung', 'Auswertung'], ['mehr', 'Einstellungen']];
+  const NAV = [['heute', 'Heute'], ['uebersicht', 'Übersicht'], ['trades', 'Trades'], ['auswertung', 'Auswertung'], ['assistent', '<i>KI-</i>Assistent'], ['wissen', 'Video-Ideen'], ['mehr', 'Einstellungen']];
   const ICON = '<svg viewBox="0 0 60 60" aria-hidden="true"><rect width="60" height="60" rx="13.5" fill="#1F7FB8"/><rect y="30" width="60" height="16" fill="#14577F"/><path d="M7 40 L16 34 L24 42 L33 35 L49 14" fill="none" stroke="#fff" stroke-width="4.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   const ic = d => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
-  const IC = { bell: ic('<path d="M6 10a6 6 0 0 1 12 0c0 5 2 6 2 7H4c0-1 2-2 2-7M10 20h4"/>'), heute: ic('<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>'), uebersicht: ic('<path d="M3.5 16.5l5-5.5 4 3.5 7.5-8.5"/><path d="M15.5 6H20v4.5"/>'), trades: ic('<path d="M8 4v3M8 15v4M16 5v4M16 17v3"/><rect x="5.5" y="7" width="5" height="8" rx="1.5"/><rect x="13.5" y="9" width="5" height="8" rx="1.5"/>'), auswertung: ic('<path d="M5 19v-6M12 19V5M19 19v-9"/>'), mehr: ic('<path d="M4 8h9M19 8h1M4 16h1M11 16h9"/><circle cx="16" cy="8" r="2.6"/><circle cx="8" cy="16" r="2.6"/>'), check: ic('<path d="M5 12.5l4.5 4.5L19 7.5"/>'), x: ic('<path d="M6 6l12 12M18 6L6 18"/>') };
+  const IC = { bell: ic('<path d="M6 10a6 6 0 0 1 12 0c0 5 2 6 2 7H4c0-1 2-2 2-7M10 20h4"/>'), heute: ic('<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>'), uebersicht: ic('<path d="M3.5 16.5l5-5.5 4 3.5 7.5-8.5"/><path d="M15.5 6H20v4.5"/>'), trades: ic('<path d="M8 4v3M8 15v4M16 5v4M16 17v3"/><rect x="5.5" y="7" width="5" height="8" rx="1.5"/><rect x="13.5" y="9" width="5" height="8" rx="1.5"/>'), auswertung: ic('<path d="M5 19v-6M12 19V5M19 19v-9"/>'), assistent: ic('<path d="M12 4l1.9 5.1L19 11l-5.1 1.9L12 18l-1.9-5.1L5 11l5.1-1.9z"/><path d="M19 16.5v4M17 18.5h4"/>'), wissen: ic('<rect x="3.5" y="5.5" width="17" height="13" rx="3"/><path d="M10.3 9.3v5.4l4.4-2.7z"/>'), mehr: ic('<path d="M4 8h9M19 8h1M4 16h1M11 16h9"/><circle cx="16" cy="8" r="2.6"/><circle cx="8" cy="16" r="2.6"/>'), check: ic('<path d="M5 12.5l4.5 4.5L19 7.5"/>'), x: ic('<path d="M6 6l12 12M18 6L6 18"/>') };
   const months = () => ({ month: today.slice(0, 7), week: TB.addDays(TB.monday(today), -7) });
   const ui = { period: 'd30', filter: 'all', part: 'zahlen', dim: 'setup', ap: 'all', lage: 'DE40', levels: true, ...months(), shown: 40 };
   function resetPeriods() { Object.assign(ui, months(), { day: null }); }
@@ -1034,10 +1032,10 @@
   }
 
   // ── Auswertung ──
+  /** Am iPhone hat die Leiste unten nur Platz für den Assistenten, dort führt ein Umschalter zu den Video-Ideen. */
+  const kiParts = cur => `<div class="narrow">${seg('kipart', [['assistent', 'Assistent'], ['wissen', 'Video-Ideen']], cur)}</div>`;
   function vAnalysis() {
-    const parts = seg('part', [['zahlen', 'Kennzahlen'], ['muster', 'Muster'], ['woche', 'Woche'], ['ki', 'Assistent'], ['wissen', 'Wissen']], ui.part);
-    if (ui.part === 'ki') return vInsight(parts);
-    if (ui.part === 'wissen') return vKnow(parts);
+    const parts = seg('part', [['zahlen', 'Kennzahlen'], ['muster', 'Muster'], ['woche', 'Woche']], ui.part);
     if (ui.part === 'woche') return week(parts);
     const list = inPeriod(ui.ap), s = TB.stats(list, balanceBefore(ui.ap), flowsIn(ui.ap), restIn(ui.ap)), per = seg('ap', [['fresh', phone() ? 'Neu' : 'Neu ab 22. Dez.'], ...PERIODS()], ui.ap);
     return ui.part === 'zahlen' ? numbers(list, s, parts, per) : patterns(list, parts, per);
@@ -1303,10 +1301,10 @@
   function draw(focus) {
     C.dropPrice(); C.hideTip();
     const [r, id] = route(), cur = r === 'trade' ? 'trades' : r;
-    $('#nav').innerHTML = `<div class="brand">${ICON}Tagebuch</div><button class="fab" data-act="check" ${pending() ? 'disabled' : ''}>${IC.check}<span>Check vor dem Trade</span></button><div class="tabs">${NAV.map(([k, l]) => `<a href="#${k}" ${k === cur ? 'aria-current="page"' : ''}>${IC[k]}${l}</a>`).join('')}</div><div class="state">${pending() ? 'Dein Konto bei Capital.com<br><span id="stamp">wird geladen</span>' : `${K ? 'Dein Konto bei Capital.com' : 'Beispieldaten, frei erfunden'}<br><span id="stamp">${stand()}</span>`}</div>`;
+    $('#nav').innerHTML = `<div class="brand">${ICON}Tagebuch</div><button class="fab" data-act="check" ${pending() ? 'disabled' : ''}>${IC.check}<span>Check vor dem Trade</span></button><div class="tabs">${NAV.map(([k, l]) => `<a href="#${k}" ${k === cur ? 'aria-current="page"' : ''}${k === 'assistent' && cur === 'wissen' ? 'class="near"' : ''}>${IC[k]}<span>${l}</span></a>`).join('')}</div><div class="state">${pending() ? 'Dein Konto bei Capital.com<br><span id="stamp">wird geladen</span>' : `${K ? 'Dein Konto bei Capital.com' : 'Beispieldaten, frei erfunden'}<br><span id="stamp">${stand()}</span>`}</div>`;
     const unfolded = focus ? [] : $$('#view details[open] summary span').map(x => x.textContent); // Aufgeklapptes bleibt beim Auffrischen offen
     const v = $('#view'); v.className = focus ? 'enter' : '';
-    v.innerHTML = pending() && r !== 'mehr' ? vPending() : { heute: vToday, uebersicht: vOverview, trades: vTrades, trade: vTrade, auswertung: vAnalysis, mehr: vMore }[r](id);
+    v.innerHTML = pending() && r !== 'mehr' ? vPending() : { heute: vToday, uebersicht: vOverview, trades: vTrades, trade: vTrade, auswertung: vAnalysis, assistent: () => vInsight(kiParts(r)), wissen: () => vKnow(kiParts(r)), mehr: vMore }[r](id);
     for (const d of $$('#view details')) if (unfolded.includes(d.querySelector('summary span').textContent)) d.open = true;
     if (r !== 'mehr' && r !== 'trade') v.querySelector('.top').insertAdjacentHTML('beforeend', `<a class="gear" href="#mehr" aria-label="Einstellungen">${IC.mehr}</a>`);
     if (r !== 'mehr') { const t = trouble(); if (t) v.querySelector('.body')?.insertAdjacentHTML('afterbegin', t); }
@@ -1340,7 +1338,7 @@
 
   // ── Bedienung ──
   const ACT = {
-    period: v => { ui.period = v; }, ap: v => { ui.ap = v; }, part: v => { ui.part = v; hush(); speakError = ''; if (v === 'ki') readKi(); }, say: v => speak(v), ask: () => sendAsk($('#frage').value, false), askloud: () => sendAsk($('#frage').value, true), mic: () => mic(), micoff: () => { const r = rec; rec = null; chat.state = ''; if (r) r.drop(); }, dim: v => { ui.dim = v; }, month: v => { ui.month = v; }, lage: v => { ui.lage = v; }, levels: () => { ui.levels = !ui.levels; }, week: v => { ui.week = v; },
+    period: v => { ui.period = v; }, ap: v => { ui.ap = v; }, part: v => { ui.part = v; hush(); speakError = ''; }, kipart: v => { location.hash = v; }, say: v => speak(v), ask: () => sendAsk($('#frage').value, false), askloud: () => sendAsk($('#frage').value, true), mic: () => mic(), micoff: () => { const r = rec; rec = null; chat.state = ''; if (r) r.drop(); }, dim: v => { ui.dim = v; }, month: v => { ui.month = v; }, lage: v => { ui.lage = v; }, levels: () => { ui.levels = !ui.levels; }, week: v => { ui.week = v; },
     filter: v => { ui.filter = v; ui.shown = 40; }, more: () => { ui.shown += 60; }, allDays: () => { ui.day = null; },
     calday: v => { ui.day = v; location.hash = 'trades'; }, look: v => { look = v; store(LOOK, v); applyLook(); }, scene: v => { user.scene = v; save(); },
     mark: (v, d) => { const cur = (data.marks[d.id] || {})[d.k]; gather(d.id); const m = user.marks[d.id] ||= {}; m[d.k] = cur === v ? null : v; if (d.k === 'setup' && (data.marks[d.id] || {}).form) m.form = null; save(); },
@@ -1402,7 +1400,7 @@
     if (act !== 'reset') ui.sure = false;
     if (act !== 'capitaloff') ui.sureOff = false; if (act !== 'tripoff') ui.sureTrip = false; if (act !== 'goff') ui.sureGuard = false; if (act !== 'kioff') ui.sureKi = false; if (act !== 'pooloff') ui.surePool = false; if (act !== 'knowgone') ui.sureKnow = null; if (act !== 'voiceoff') ui.sureVoice = false;
     ACT[act](v, b.dataset); refresh();
-    if (act !== 'calday' || route()[0] === 'trades') { draw(); refocus(b); }
+    if ((act !== 'calday' && act !== 'kipart') || route()[0] === 'trades') { draw(); refocus(b); }
   });
   const sel = b => Object.entries(b.dataset).map(([k, v]) => `[data-${k}="${CSS.escape(v)}"]`).join('');
   const refocus = b => { const n = $(sel(b)); if (n) n.focus({ preventScroll: true }); }, again = b => { sheet(); refocus(b); };
@@ -1416,7 +1414,7 @@
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && ck) closeSheet(); });
   document.addEventListener('paste', e => { const r = route(), l = [...(e.clipboardData ? e.clipboardData.files : [])].filter(f => f.type.startsWith('image/')); if (!K || ck || !l.length) return; if (r[0] === 'trade' && byId(r[1])) { e.preventDefault(); const id = byId(r[1]).id; addPics(l, id, guessArt(id)); } else if (host) { e.preventDefault(); addPics(l, LOOSE).then(() => tell({ type: 'fresh' })); } });
   document.addEventListener('visibilitychange', () => { if (host && document.visibilityState !== 'visible' && speaking) { hush(); redraw(); } }); if (synth) synth.getVoices(); // Der erste Aufruf lädt die Stimmen
-  addEventListener('hashchange', () => { hush(); speakError = ''; ui.goalError = ''; toKi(); if (route()[0] === 'auswertung' && ui.part === 'ki') readKi(); if (ck) closeSheet(); if (route()[0] !== 'trades' && route()[0] !== 'trade') ui.day = null; draw(true); });
+  addEventListener('hashchange', () => { hush(); speakError = ''; ui.goalError = ''; if (route()[0] === 'assistent') readKi(); if (ck) closeSheet(); if (route()[0] !== 'trades' && route()[0] !== 'trade') ui.day = null; draw(true); });
   let w = innerWidth; addEventListener('resize', () => { if (innerWidth !== w) { w = innerWidth; if (!/TEXTAREA|INPUT/.test(document.activeElement.tagName)) draw(); } });
 
   // Link aus dem QR-Code: Der Schlüssel steht hinter dem # und verlässt das iPhone nicht.

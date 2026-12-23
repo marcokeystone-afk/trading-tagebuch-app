@@ -1,4 +1,4 @@
-// Bereich „Wissen“: Transkripte von Videos lesen, Ideen der KI mit dem Wortlaut belegen und an den eigenen Trades nachzählen. Die KI schlägt nur vor, belegen und zählen tut das Programm.
+// Bereich „Video-Ideen“: Transkripte von Videos lesen, Ideen der KI mit dem Wortlaut belegen und an den eigenen Trades nachzählen. Die KI schlägt nur vor, belegen und zählen tut das Programm.
 (function (root) {
   'use strict';
   const TB = root.TB || require('./core.js'), V = root.TB.verhalten || require('./verhalten.js');
