@@ -10,7 +10,7 @@
   const host = window.TB_HOST && window.chrome && window.chrome.webview, tell = m => host && host.postMessage(m);
   const load = (k, d) => { if (host) return window.TB_HOST.state[k] ?? d; try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
   const store = (k, v) => { if (host) { tell({ type: 'save', key: k, value: v }); return; } try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* Speicher gesperrt: gilt dann nur bis zum Schließen */ } };
-  const blank = () => ({ marks: {}, notes: {}, checks: [], rules: {}, pics: {}, scene: 'normal' });
+  const blank = () => ({ marks: {}, notes: {}, checks: [], rules: {}, pics: {}, ideas: {}, scene: 'normal' });
   let user = Object.assign(blank(), load(KEY, {})), look = load(LOOK, 'auto');
   const Y = TB.sync, hosted = !host && /(^localhost$|github\.io$)/.test(location.hostname);
   const known = load(ENTRIES, {}), renewed = [Y.newRules(user, known), Y.phoneIsPlace(user)].some(Boolean);
@@ -157,7 +157,7 @@
   const spreadOf = idx => (K ? K.spread[idx] : S.IDX[idx].spread);
 
   // ── Abgleich zwischen PC und iPhone ──
-  const ready = () => (host ? link.account && link.paired : hosted && Y.phone.pairing() && Y.phone.signedIn()), mine = () => JSON.stringify({ v: 1, sent: Date.now(), entries, app: TB.VERSION, ...(host ? { login: !!acct.login || !!K } : {}), ...(host && K ? { konto: { ...K.pack(Date.now(), slimLage), test, insight, reports, facts: slimFacts(Date.now()), exits, earlier: earlier && earlier.found, calendar: values } } : {}) });
+  const ready = () => (host ? link.account && link.paired : hosted && Y.phone.pairing() && Y.phone.signedIn()), mine = () => JSON.stringify({ v: 1, sent: Date.now(), entries, app: TB.VERSION, ...(host ? { login: !!acct.login || !!K } : {}), ...(host && K ? { konto: { ...K.pack(Date.now(), slimLage), test, insight, reports, wissen: know, facts: slimFacts(Date.now()), exits, earlier: earlier && earlier.found, calendar: values } } : {}) });
   function take(theirs) {
     const all = Y.merge(entries, theirs.entries), changed = JSON.stringify(Y.flatten(Y.expand(all, ''))) !== JSON.stringify(Y.flatten(Y.expand(entries, '')));
     entries = all; store(ENTRIES, entries);
@@ -468,7 +468,7 @@
     const f = oldFacts(); if (!host || !ki.login || ki.busy || f.n < 30) return;
     ki.busy = true; ki.error = ''; ki.asked = f; tell({ type: 'kiFrage', art: 'verhalten', facts: f });
   }
-  // ── Neues vom Assistenten: Karte auf „Heute“, Verweis #assistent und Vorlesen mit einer Stimme auf dem Gerät ──
+  // ── Neues vom Assistenten: Karte auf „Heute“, Seite #assistent und Vorlesen mit einer Stimme auf dem Gerät ──
   const SEEN = 'tagebuch333.ki.gelesen'; let seenKi = load(SEEN, 0), speaking = null, speakError = '', speakLines = [];
   /** Das Neueste vom Assistenten: { at, week, r } oder null. week fehlt bei der Auswertung alter Trades. */
   function newest() {
@@ -476,8 +476,6 @@
     return l.sort((a, b) => b.at - a.at)[0] || null;
   }
   const readKi = () => { const n = newest(); if (n && n.at > seenKi) store(SEEN, seenKi = n.at); };
-  /** #assistent führt von überall zum Assistenten. */
-  function toKi() { if (location.hash !== '#assistent') return; ui.part = 'ki'; history.replaceState(null, '', '#auswertung'); }
   function linesOf(key) {
     const r = host ? insight : K && K.insight, [k, i] = key.split(':');
     if (k === 'probe') return ['Hallo. So klinge ich, wenn ich dir deine Auswertung vorlese. Die Zahlen rechnet das Tagebuch, ich lese sie nur vor.'];
@@ -535,7 +533,7 @@
   const CHAT = 'tagebuch333.ki.gespraech'; let talk = load(CHAT, []), chat = { state: '', draft: '', error: '', ear: !!(host && window.TB_HOST.ohr), load: 0 }, rec = null;
   function sendAsk(q, loud) {
     q = q.trim(); if (!q || ki.busy || !ki.login) return;
-    const rule = TB.bericht.ruleFor(reportsNow(), TB.bericht.weekOf(data.now)), list = TB.frage.facts(data.trades, data.now, { rules: data.rules, breaks: data.breaks, noteOf, marks: data.marks, rule: rule && TB.bericht.RULES[rule].text, events: K ? [...TB.frueher.facts(earlierFound(), data.now, lastPrice), ...TB.prognose.facts(valuesNow(), earlierFound(), data.now, lastPrice)] : [] });
+    const rule = TB.bericht.ruleFor(reportsNow(), TB.bericht.weekOf(data.now)), list = TB.frage.facts(data.trades, data.now, { rules: data.rules, breaks: data.breaks, noteOf, marks: data.marks, rule: rule && TB.bericht.RULES[rule].text, events: K ? [...WI.facts(knowNow(), ideaState, counted), ...TB.frueher.facts(earlierFound(), data.now, lastPrice), ...TB.prognose.facts(valuesNow(), earlierFound(), data.now, lastPrice)] : [] });
     Object.assign(chat, { state: 'think', draft: '', error: '', q, list, loud }); ki.busy = true; hush();
     const facts = TB.frage.ask(q, talk, list); if (host) { tell({ type: 'kiFrage', art: 'frage', facts }); return; }
     if (loud && natural()) TB.stimme.unlock(); else if (loud && synth) { const u = new SpeechSynthesisUtterance(' '); u.volume = 0; synth.speak(u); } // Das iPhone spricht später nur, wenn schon das Antippen etwas gesprochen hat
@@ -572,6 +570,57 @@
       ${say ? `<p class="note" role="status">${say}</p>` : ''}${chat.error ? `<p class="neg" role="alert">${esc(chat.error)}</p>` : ''}${!host ? '<p class="soft small">Zum Sprechen tippe in das Feld und dann auf das Mikrofon der Tastatur.</p>' : chat.ear || s === 'load' ? '' : '<p class="soft small">Zum Sprechen lädt das Tagebuch einmal eine Datei mit etwa 190 MB. Danach wird deine Stimme nur auf diesem PC zu Text.</p>'}</section>
       ${l.map(([t, i]) => `<section class="card finding"><p class="soft small">${short(TB.dayOf(t.at))}, ${hm(t.at)} Uhr</p><h2>${esc(t.q)}</h2><p>${esc(t.a)}</p><div class="chips" style="margin-top:12px">${ear(`antwort:${i}`, 'Anhören')}</div>${t.facts.length ? `<details class="metric"><summary><span>Worauf sich das stützt</span><b class="num">${t.facts.length}</b></summary><div class="rows proof">${t.facts.map(fact).join('')}</div></details>` : '<p class="soft small">Allgemeines Wissen der KI, nicht aus deinen Trades.</p>'}</section>`).join('')}`;
   }
+  // ── Video-Ideen: Transkripte von Videos, daraus Ideen zum Prüfen (wissen.js). Die Texte liegen nur auf dem PC, das iPhone bekommt die Ideen ──
+  const WI = TB.wissen, KNOW = 'tagebuch333.wissen', textKey = id => `${KNOW}.text.${id}`; let know = host ? load(KNOW, null) || { items: [], ideas: [] } : null, draft = { title: '', link: '', text: '', error: '' }, film = null;
+  for (const m of host ? know.items : []) if (m.state === 'liest') Object.assign(m, { state: 'fehler', error: 'Das Auswerten wurde unterbrochen.' }); // Nicht von selbst wiederholen, der erste Versuch kann schon Geld gekostet haben
+  const knowNow = () => (host ? know : K && K.wissen) || { items: [], ideas: [] }, keepKnow = () => { store(KNOW, know); soon(); }, reading = () => host && know.items.find(m => m.state === 'liest'), ideaState = i => user.ideas[i.id] || null;
+  const counted = i => WI.count(i, data.trades, { marks: data.marks, factsOf, exits: Object.fromEntries(freshTrades().map(t => [t.id, exitOf(t)])) });
+  const texts = {}, textOf = id => texts[id] ?? load(textKey(id), null);
+  function addKnow(title, address, raw) {
+    const l = WI.parse(raw), yt = WI.video(address), bad = WI.flaw(l); draft.error = bad || (address.trim() && !yt ? 'Das ist kein Link zu einem YouTube-Video. Lass das Feld sonst leer.' : ''); if (draft.error) return false;
+    const id = 'v' + Date.now().toString(36), end = l[l.length - 1].t; texts[id] = WI.written(l); store(textKey(id), texts[id]);
+    know.items.push({ id, title: title.trim().slice(0, 120) || `Video vom ${short(today)}`, yt, at: Date.now(), end, state: 'neu', error: '' }); draft = { title: '', link: '', text: '', error: '' };
+    keepKnow(); askKnow(); return true;
+  }
+  function dropKnow(id) { texts[id] = null; store(textKey(id), null); know = { items: know.items.filter(m => m.id !== id), ideas: WI.without(know.ideas, id) }; keepKnow(); }
+  /** Lässt die KI das nächste wartende Video lesen, immer nur eines. */
+  function askKnow() {
+    if (!host || !ki.login || ki.busy) return; const m = know.items.find(x => x.state === 'neu'); if (!m) return;
+    const l = WI.parse(textOf(m.id) || ''); if (WI.flaw(l)) { Object.assign(m, { state: 'fehler', error: 'Der Text zu diesem Video fehlt.' }); return keepKnow(); }
+    m.state = 'liest'; ki.busy = true; keepKnow(); tell({ type: 'kiFrage', art: 'wissen', facts: WI.ask(m.title, l, know.ideas) });
+  }
+  function gotKnow(m) {
+    Object.assign(ki, m.ki); const x = reading();
+    if (x) {
+      if (m.result) { const r = WI.merge(know.ideas, JSON.parse(m.result), x.id, WI.parse(textOf(x.id)), Date.now()); know.ideas = r.ideas; Object.assign(x, { state: 'fertig', error: '', dropped: r.dropped }); tell({ type: 'remind', to: 'wissen', title: r.added ? `${pl(r.added, 'neue Idee', 'neue Ideen')} zum Prüfen` : 'Video ausgewertet', text: r.added ? `Aus „${x.title}“.` : 'Darin war keine neue Idee.' }); }
+      else Object.assign(x, { state: 'fehler', error: m.error || 'Das hat nicht geklappt.' });
+      keepKnow();
+    }
+    askKnow(); redraw();
+  }
+  function gotFilm(m) { film = null; chat.ear = m.ohr; if (m.error) draft.error = m.error; else if (m.text) { const was = draft; if (addKnow(was.title || m.name, was.link, m.text)) Object.assign(draft, { text: was.text }); else Object.assign(draft, { title: was.title || m.name, text: m.text }); } draw(); }
+  const TONE = { dafuer: 'ok', eher: 'ok', dagegen: 'no', kaum: 'no' };
+  function vIdea(i, items) {
+    const c = counted(i), st = ideaState(i), b = (v, l) => `<button type="button" class="pick" data-act="idea" data-id="${esc(i.id)}" data-v="${v}" aria-pressed="${st === v}">${l}</button>`;
+    const src = i.src.map(s => { const m = items.find(x => x.id === s.m) || { title: 'Video' }, t = s.t == null ? '' : WI.at(s.t); return `<div class="quote"><p lang="en">„${esc(s.q)}“</p><p class="soft small">${esc(m.title)}${t ? `, ${m.yt ? `<a class="where" href="${WI.link(m.yt, s.t)}" target="_blank" rel="noopener">bei ${t} ansehen</a>` : `bei ${t}`}` : ''}</p></div>`; }).join('');
+    return `<section class="card idea"><h2>${esc(i.title)}</h2><p class="ask">${esc(i.rule)}</p><div class="count ${TONE[c.state] || ''}"><b>${WI.SAY[c.state]}</b><span>${esc(c.text)}</span></div>
+      <details class="metric"><summary><span>Was im Video gesagt wird</span></summary><p>${esc(i.claim)}</p>${src}</details><div class="chips">${b('watch', 'Beobachten')}${b('drop', 'Verwerfen')}</div></section>`;
+  }
+  function vKnow(parts) {
+    const { items, ideas } = knowNow(), top = (h, x) => `<div class="top"><div><h1>Video-Ideen</h1><div class="huge name">${h}</div><div class="soft">${x}</div></div>${parts}</div>`, card = x => `<section class="card">${x}</section>`;
+    if (!K) return `${top('Noch nicht bereit', 'Er braucht dein echtes Konto.')}<div class="body">${card('<p class="soft">Ideen werden an deinen echten Trades nachgezählt. Mit den Beispieldaten geht das nicht.</p>')}</div>`;
+    const rank = i => (ideaState(i) === 'watch' ? 0 : 1), live = ideas.filter(i => ideaState(i) !== 'drop').sort((a, b) => rank(a) - rank(b) || b.at - a.at), gone = ideas.filter(i => ideaState(i) === 'drop');
+    const FILM = { wahl: 'Wähle das Video im geöffneten Fenster.', stopp: 'Wird abgebrochen …', laden: `Die Spracherkennung wird einmal geladen: ${(film || {}).prozent} %`, ton: 'Der Ton wird aus dem Video geholt.', text: `Der Ton wird auf diesem PC zu Text: ${(film || {}).prozent} %. Das kann so lange dauern wie das Video. Du kannst das Tagebuch weiter benutzen.` };
+    const input = (k, l, x = '') => `<input type="text" data-know="${k}" aria-label="${l}" placeholder="${l}" autocomplete="off" spellcheck="false" maxlength="300" value="${esc(draft[k])}" ${x}>`;
+    const add = !host ? card('<p class="soft">Neue Videos gibst du am PC hinein. Die Ideen daraus erscheinen auch hier.</p>') : `<section class="card abgleich" id="neuesvideo"><h2>Video hinzufügen</h2>${film ? `<p class="note" role="status">${FILM[film.teil]}</p>${['laden', 'ton', 'text'].includes(film.teil) ? '<div class="chips"><button type="button" class="btn second" data-act="filmstop">Abbrechen</button></div>' : ''}` : `${input('title', 'Titel, zum Beispiel Stream vom 20. Dezember')}${input('link', 'Link zu YouTube, wenn es einen gibt')}<textarea data-know="text" rows="4" aria-label="Transkript" placeholder="Transkript hier einfügen" spellcheck="false">${esc(draft.text)}</textarea>
+      <div class="chips"><button type="button" class="btn" data-act="knowadd">Ideen suchen</button><button type="button" class="btn second" data-act="film">Videodatei wählen</button></div>${draft.error ? `<p class="neg" role="alert">${esc(draft.error)}</p>` : ''}
+      <p class="soft small"><b>YouTube:</b> Klappe unter dem Video die Beschreibung auf und klicke auf „Transkript anzeigen“. Markiere den Text von der ersten bis zur letzten Zeile, kopiere ihn und füge ihn hier ein.<br><b>Discord:</b> Lade das Video herunter und wähle die Datei. Sie bleibt auf diesem PC, nur der Text geht an die KI.</p>`}${ki.login ? '' : '<p class="note">Dafür fehlt noch dein Schlüssel von Anthropic. <a class="where" href="#mehr">Zu den Einstellungen</a></p>'}</section>`;
+    const STATE = { neu: ki.login ? 'wartet' : 'wartet auf den Schlüssel', liest: 'wird gelesen', fehler: 'nicht geklappt' }, n = m => ideas.filter(i => i.src.some(s => s.m === m.id)).length;
+    const list = items.length ? `<section class="card" id="videos"><h2>Videos</h2>${[...items].reverse().map(m => `<details class="metric"><summary><span>${esc(m.title)}</span><b class="num">${STATE[m.state] || pl(n(m), 'Idee', 'Ideen')}</b></summary><p>Vom ${short(TB.dayOf(m.at))}${m.end ? `, ${WI.at(m.end)} lang` : ''}.${m.error ? ` ${esc(m.error)}` : ''}${m.dropped ? ` ${pl(m.dropped, 'Idee wurde', 'Ideen wurden')} weggelassen, weil sich das Zitat oder eine Zahl nicht im Text fand.` : ''}</p>${host ? `<div class="chips" style="padding-bottom:14px">${m.state === 'fertig' || m.state === 'fehler' ? `<button type="button" class="btn second" data-act="knowagain" data-v="${m.id}">${m.state === 'fehler' ? 'Noch einmal versuchen' : 'Neu auswerten'}</button>` : ''}${m.state === 'liest' ? '' : `<button type="button" class="btn second" data-act="knowgone" data-v="${m.id}">${ui.sureKnow === m.id ? 'Mit seinen Ideen löschen?' : 'Löschen'}</button>`}</div>` : ''}</details>`).join('')}</section>` : '';
+    const busy = reading() ? `<p class="note" role="status">Die KI liest „${esc(reading().title)}“. Das dauert meist ein bis drei Minuten.</p>` : '';
+    return `${top(live.length ? `${pl(live.length, 'Idee', 'Ideen')} zum Prüfen` : 'Noch keine Ideen', live.length ? `aus ${pl(items.length, 'Video', 'Videos')}, gezählt an deinen Trades seit dem 22. Dezember` : host ? 'Gib ein Video hinein, der Assistent sucht darin nach Regeln.' : 'Sie kommen vom PC.')}<div class="body">${busy}<div class="two know"><div class="col">${live.map(i => vIdea(i, items)).join('')}${gone.length ? `<details class="card metric"><summary><span>Verworfen</span><b class="num">${gone.length}</b></summary><div class="rows">${gone.map(i => `<div><span>${esc(i.title)}</span><button type="button" class="link" data-act="idea" data-id="${esc(i.id)}" data-v="drop">Zurückholen</button></div>`).join('')}</div></details>` : ''}</div><div class="col">${add}${list}</div></div>
+      ${ideas.length ? '<p class="soft small" style="padding:0 4px">Was im Video gesagt wird, ist eine Behauptung. Zitat und Stelle hat das Programm im Text gesucht, gezählt hat es selbst. Die Zuordnung zur Zählung stammt von der KI.</p>' : ''}</div>`;
+  }
   const freshTrades = () => data.trades.filter(t => t.entryTs >= TB.FRESH);
   /** Wochenbericht: ab Montag für die Woche davor. War der PC aus, kommt er beim nächsten Start in derselben Woche. */
   function askReport(byHand) {
@@ -579,9 +628,10 @@
     tries[w] = (tries[w] || 0) + 1; ki.busy = true; ki.error = ''; ki.asked = TB.bericht.read(l, w, data.breaks, data.marks, TB.bericht.ruleFor(reports, w), Object.fromEntries(l.map(t => [t.id, exitOf(t)])), { rules: data.rules, noteOf }); tell({ type: 'kiFrage', art: 'woche', facts: { facts: ki.asked.facts } });
   }
   /** Fragt von selbst, erst wenn der Verlauf vollständig geladen ist. Nach einem Fehler wartet er zwölf Stunden, von Hand geht es sofort. */
-  function autoKi() { if (!host || !K || !ki.login || ki.busy || Date.now() < kiNext || acct.busy || acct.progress || acct.error) return; if (!insight || insight.v !== TB.verhalten.V) askKi(); if (!ki.busy) askReport(); }
+  function autoKi() { if (!host || !K || !ki.login || ki.busy || Date.now() < kiNext || acct.busy || acct.progress || acct.error) return; if (!insight || insight.v !== TB.verhalten.V) askKi(); if (!ki.busy) askReport(); if (!ki.busy) askKnow(); }
   function gotInsight(m) {
-    if (m.art === 'frage') { Object.assign(ki, m.ki); return gotAnswer(m); }
+    if (m.art === 'frage') { Object.assign(ki, m.ki); gotAnswer(m); return askKnow(); }
+    if (m.art === 'wissen') return gotKnow(m);
     const f = ki.asked; Object.assign(ki, m.ki, { error: m.error || '', asked: null });
     if (m.art === 'woche') {
       const r = m.result && f && TB.bericht.check(JSON.parse(m.result), f.facts);
@@ -642,9 +692,11 @@
     if (m.step === 'klemme') return gotClip(m);
     if (m.step === 'bild') { const mine = fresh && fresh.id === m.id; if (m.data) { gotPic(m.id, m.data); if (mine && !fresh.ok) { fresh.ok = true; announce(); } return; } if (!m.error) { setTimeout(() => asked2.delete(m.id), 5000); return; } shown.delete(m.id); delete user.pics[m.id]; save(); picError = m.error; if (mine) { if (fresh.keys) failed(); fresh = null; } return redraw(); }
     if (m.step === 'bilder') { if (m.error) link.error = m.error; if (m.result) { asked2.clear(); redraw(); } return; }
-    if (m.step === 'hin') { location.hash = m.to; return; }
+    if (m.step === 'hin') { if (route()[0] === m.to) { readKi(); draw(true); } else location.hash = m.to; return; }
     if (m.step === 'ohrladen') { chat.load = m.prozent; return redraw(); }
     if (m.step === 'gehoert') return heard(m);
+    if (m.step === 'videoteil') { film = { ...film, teil: m.teil, prozent: m.prozent }; return redraw(); }
+    if (m.step === 'video') return gotFilm(m);
     if (m.step === 'ki') { Object.assign(ki, m.ki); return redraw(); }
     if (m.step === 'grund') return gotReason(m);
     if (m.step === 'frueher') return gotEarlier(m);
@@ -760,10 +812,10 @@
   const seg = (id, items, cur, wide) => `<div class="seg${wide ? ' wide' : ''}" role="group">${items.map(([k, l]) => `<button type="button" data-act="${id}" data-v="${k}" aria-pressed="${k === cur}">${l}</button>`).join('')}</div>`;
 
   // ── Navigation ──
-  const NAV = [['heute', 'Heute'], ['uebersicht', 'Übersicht'], ['trades', 'Trades'], ['auswertung', 'Auswertung'], ['mehr', 'Einstellungen']];
+  const NAV = [['heute', 'Heute'], ['uebersicht', 'Übersicht'], ['trades', 'Trades'], ['auswertung', 'Auswertung'], ['assistent', '<i>KI-</i>Assistent'], ['wissen', 'Video-Ideen'], ['mehr', 'Einstellungen']];
   const ICON = '<svg viewBox="0 0 60 60" aria-hidden="true"><rect width="60" height="60" rx="13.5" fill="#1F7FB8"/><rect y="30" width="60" height="16" fill="#14577F"/><path d="M7 40 L16 34 L24 42 L33 35 L49 14" fill="none" stroke="#fff" stroke-width="4.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   const ic = d => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
-  const IC = { bell: ic('<path d="M6 10a6 6 0 0 1 12 0c0 5 2 6 2 7H4c0-1 2-2 2-7M10 20h4"/>'), heute: ic('<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>'), uebersicht: ic('<path d="M3.5 16.5l5-5.5 4 3.5 7.5-8.5"/><path d="M15.5 6H20v4.5"/>'), trades: ic('<path d="M8 4v3M8 15v4M16 5v4M16 17v3"/><rect x="5.5" y="7" width="5" height="8" rx="1.5"/><rect x="13.5" y="9" width="5" height="8" rx="1.5"/>'), auswertung: ic('<path d="M5 19v-6M12 19V5M19 19v-9"/>'), mehr: ic('<path d="M4 8h9M19 8h1M4 16h1M11 16h9"/><circle cx="16" cy="8" r="2.6"/><circle cx="8" cy="16" r="2.6"/>'), check: ic('<path d="M5 12.5l4.5 4.5L19 7.5"/>'), x: ic('<path d="M6 6l12 12M18 6L6 18"/>') };
+  const IC = { bell: ic('<path d="M6 10a6 6 0 0 1 12 0c0 5 2 6 2 7H4c0-1 2-2 2-7M10 20h4"/>'), heute: ic('<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>'), uebersicht: ic('<path d="M3.5 16.5l5-5.5 4 3.5 7.5-8.5"/><path d="M15.5 6H20v4.5"/>'), trades: ic('<path d="M8 4v3M8 15v4M16 5v4M16 17v3"/><rect x="5.5" y="7" width="5" height="8" rx="1.5"/><rect x="13.5" y="9" width="5" height="8" rx="1.5"/>'), auswertung: ic('<path d="M5 19v-6M12 19V5M19 19v-9"/>'), assistent: ic('<path d="M12 4l1.9 5.1L19 11l-5.1 1.9L12 18l-1.9-5.1L5 11l5.1-1.9z"/><path d="M19 16.5v4M17 18.5h4"/>'), wissen: ic('<rect x="3.5" y="5.5" width="17" height="13" rx="3"/><path d="M10.3 9.3v5.4l4.4-2.7z"/>'), mehr: ic('<path d="M4 8h9M19 8h1M4 16h1M11 16h9"/><circle cx="16" cy="8" r="2.6"/><circle cx="8" cy="16" r="2.6"/>'), check: ic('<path d="M5 12.5l4.5 4.5L19 7.5"/>'), x: ic('<path d="M6 6l12 12M18 6L6 18"/>') };
   const months = () => ({ month: today.slice(0, 7), week: TB.addDays(TB.monday(today), -7) });
   const ui = { period: 'd30', filter: 'all', part: 'zahlen', dim: 'setup', ap: 'all', lage: 'DE40', levels: true, ...months(), shown: 40 };
   function resetPeriods() { Object.assign(ui, months(), { day: null }); }
@@ -980,9 +1032,10 @@
   }
 
   // ── Auswertung ──
+  /** Am iPhone hat die Leiste unten nur Platz für den Assistenten, dort führt ein Umschalter zu den Video-Ideen. */
+  const kiParts = cur => `<div class="narrow">${seg('kipart', [['assistent', 'Assistent'], ['wissen', 'Video-Ideen']], cur)}</div>`;
   function vAnalysis() {
-    const parts = seg('part', [['zahlen', 'Kennzahlen'], ['muster', 'Muster'], ['woche', 'Woche'], ['ki', 'Assistent']], ui.part);
-    if (ui.part === 'ki') return vInsight(parts);
+    const parts = seg('part', [['zahlen', 'Kennzahlen'], ['muster', 'Muster'], ['woche', 'Woche']], ui.part);
     if (ui.part === 'woche') return week(parts);
     const list = inPeriod(ui.ap), s = TB.stats(list, balanceBefore(ui.ap), flowsIn(ui.ap), restIn(ui.ap)), per = seg('ap', [['fresh', phone() ? 'Neu' : 'Neu ab 22. Dez.'], ...PERIODS()], ui.ap);
     return ui.part === 'zahlen' ? numbers(list, s, parts, per) : patterns(list, parts, per);
@@ -1001,11 +1054,11 @@
     const c = TB.bericht.count(k, freshTrades().filter(t => TB.bericht.weekOf(t.entryTs) === w), data.breaks, data.marks);
     return `<section class="card" id="regel"><h2>Deine Regel diese Woche</h2><p>${esc(TB.bericht.RULES[k].text)}</p><p class="soft small">${c.broken ? `Bisher ${c.broken} Mal nicht eingehalten.` : c.chance ? 'Bisher eingehalten.' : 'Bisher kam sie noch nicht zum Tragen.'}</p></section>`;
   }
-  const LEVEL = { fakt: ['ok', 'gezählt'], notiz: ['ok', 'deine Notiz'], klar: ['ok', 'deutlich'], moeglich: ['', 'Hinweis, nicht sicher'], offen: ['', 'offen'] };
+  const LEVEL = { fakt: ['ok', 'gezählt'], notiz: ['ok', 'deine Notiz'], quelle: ['', 'aus einem Video, nicht belegt'], klar: ['ok', 'deutlich'], moeglich: ['', 'Hinweis, nicht sicher'], offen: ['', 'offen'] };
   const fact = f => `<div><span>${esc(f.label)}<br><span class="soft small">${esc(f.text)}</span></span><span class="tag ${LEVEL[f.level][0]}">${LEVEL[f.level][1]}</span></div>`;
   function vInsight(parts) {
     const r = host ? insight : K && K.insight, top = (h, x) => `<div class="top"><div><h1>Dein Assistent</h1><div class="huge name">${h}</div><div class="soft">${x}</div></div>${parts}</div>`, card = x => `<section class="card">${x}</section>`;
-    const state = `${ki.busy && !chat.state ? '<p class="note" role="status">Die KI liest gerade deine Zusammenfassung. Das dauert meist ein bis drei Minuten.</p>' : ''}${ki.error ? `<p class="neg" role="alert">${esc(ki.error)}</p>` : ''}`;
+    const state = `${reading() ? '<p class="note" role="status">Die KI liest gerade ein Video. Danach kannst du wieder fragen.</p>' : ki.busy && !chat.state ? '<p class="note" role="status">Die KI liest gerade deine Zusammenfassung. Das dauert meist ein bis drei Minuten.</p>' : ''}${ki.error ? `<p class="neg" role="alert">${esc(ki.error)}</p>` : ''}`;
     if (!K) return `${top('Noch nicht bereit', 'Er braucht dein echtes Konto.')}<div class="body">${card('<p class="soft">Mit den Beispieldaten arbeitet der Assistent nicht.</p>')}</div>`;
     const rs = reportsNow(), w = Object.keys(rs).sort().pop(), open = host && ki.login && !ki.busy && TB.bericht.due(freshTrades(), data.now, reports);
     const weekly = `${w ? vReport(w, rs[w]) : ''}${open ? `<section class="card"><h2>Wochenbericht fehlt noch</h2><p class="soft">Er kommt von selbst. Du kannst ihn auch gleich anfordern.</p><div class="chips"><button type="button" class="btn second" data-act="kiweek">Jetzt schreiben</button></div></section>` : ''}${w && r ? '<h2 style="padding:0 4px">Aus deinen alten Trades</h2>' : ''}`;
@@ -1248,10 +1301,10 @@
   function draw(focus) {
     C.dropPrice(); C.hideTip();
     const [r, id] = route(), cur = r === 'trade' ? 'trades' : r;
-    $('#nav').innerHTML = `<div class="brand">${ICON}Tagebuch</div><button class="fab" data-act="check" ${pending() ? 'disabled' : ''}>${IC.check}<span>Check vor dem Trade</span></button><div class="tabs">${NAV.map(([k, l]) => `<a href="#${k}" ${k === cur ? 'aria-current="page"' : ''}>${IC[k]}${l}</a>`).join('')}</div><div class="state">${pending() ? 'Dein Konto bei Capital.com<br><span id="stamp">wird geladen</span>' : `${K ? 'Dein Konto bei Capital.com' : 'Beispieldaten, frei erfunden'}<br><span id="stamp">${stand()}</span>`}</div>`;
+    $('#nav').innerHTML = `<div class="brand">${ICON}Tagebuch</div><button class="fab" data-act="check" ${pending() ? 'disabled' : ''}>${IC.check}<span>Check vor dem Trade</span></button><div class="tabs">${NAV.map(([k, l]) => `<a href="#${k}" ${k === cur ? 'aria-current="page"' : ''}${k === 'assistent' && cur === 'wissen' ? 'class="near"' : ''}>${IC[k]}<span>${l}</span></a>`).join('')}</div><div class="state">${pending() ? 'Dein Konto bei Capital.com<br><span id="stamp">wird geladen</span>' : `${K ? 'Dein Konto bei Capital.com' : 'Beispieldaten, frei erfunden'}<br><span id="stamp">${stand()}</span>`}</div>`;
     const unfolded = focus ? [] : $$('#view details[open] summary span').map(x => x.textContent); // Aufgeklapptes bleibt beim Auffrischen offen
     const v = $('#view'); v.className = focus ? 'enter' : '';
-    v.innerHTML = pending() && r !== 'mehr' ? vPending() : { heute: vToday, uebersicht: vOverview, trades: vTrades, trade: vTrade, auswertung: vAnalysis, mehr: vMore }[r](id);
+    v.innerHTML = pending() && r !== 'mehr' ? vPending() : { heute: vToday, uebersicht: vOverview, trades: vTrades, trade: vTrade, auswertung: vAnalysis, assistent: () => vInsight(kiParts(r)), wissen: () => vKnow(kiParts(r)), mehr: vMore }[r](id);
     for (const d of $$('#view details')) if (unfolded.includes(d.querySelector('summary span').textContent)) d.open = true;
     if (r !== 'mehr' && r !== 'trade') v.querySelector('.top').insertAdjacentHTML('beforeend', `<a class="gear" href="#mehr" aria-label="Einstellungen">${IC.mehr}</a>`);
     if (r !== 'mehr') { const t = trouble(); if (t) v.querySelector('.body')?.insertAdjacentHTML('afterbegin', t); }
@@ -1285,7 +1338,7 @@
 
   // ── Bedienung ──
   const ACT = {
-    period: v => { ui.period = v; }, ap: v => { ui.ap = v; }, part: v => { ui.part = v; hush(); speakError = ''; if (v === 'ki') readKi(); }, say: v => speak(v), ask: () => sendAsk($('#frage').value, false), askloud: () => sendAsk($('#frage').value, true), mic: () => mic(), micoff: () => { const r = rec; rec = null; chat.state = ''; if (r) r.drop(); }, dim: v => { ui.dim = v; }, month: v => { ui.month = v; }, lage: v => { ui.lage = v; }, levels: () => { ui.levels = !ui.levels; }, week: v => { ui.week = v; },
+    period: v => { ui.period = v; }, ap: v => { ui.ap = v; }, part: v => { ui.part = v; hush(); speakError = ''; }, kipart: v => { location.hash = v; }, say: v => speak(v), ask: () => sendAsk($('#frage').value, false), askloud: () => sendAsk($('#frage').value, true), mic: () => mic(), micoff: () => { const r = rec; rec = null; chat.state = ''; if (r) r.drop(); }, dim: v => { ui.dim = v; }, month: v => { ui.month = v; }, lage: v => { ui.lage = v; }, levels: () => { ui.levels = !ui.levels; }, week: v => { ui.week = v; },
     filter: v => { ui.filter = v; ui.shown = 40; }, more: () => { ui.shown += 60; }, allDays: () => { ui.day = null; },
     calday: v => { ui.day = v; location.hash = 'trades'; }, look: v => { look = v; store(LOOK, v); applyLook(); }, scene: v => { user.scene = v; save(); },
     mark: (v, d) => { const cur = (data.marks[d.id] || {})[d.k]; gather(d.id); const m = user.marks[d.id] ||= {}; m[d.k] = cur === v ? null : v; if (d.k === 'setup' && (data.marks[d.id] || {}).form) m.form = null; save(); },
@@ -1315,7 +1368,9 @@
     scan: () => { link.error = ''; setTimeout(() => TB.scan(t => { const bad = pairWith(t); if (!bad) { refresh(); draw(); } return bad; })); },
     copypair: () => { navigator.clipboard.writeText(Y.phone.code()).then(() => { link.done = 'Kopiert'; draw(); }, () => { link.error = 'Kopieren ging nicht. Bitte erlaube es in Safari.'; draw(); }); },
     ki: () => { ki.wait = true; ki.formError = ''; const key = $('#kikey').value; if (host) { tell({ type: 'ki', key }); return; } TB.direkt.connect(key).then(() => '', e => e.message).then(formError => { Object.assign(ki, TB.direkt.status(), { wait: false, formError }); draw(); }); }, voice: () => askVoices($('#voicekey').value), voicelist: () => askVoices(''), voicepick: v => { hush(); vox.id = v; keepVoice(); }, voiceoff: () => { if (!ui.sureVoice) { ui.sureVoice = true; return; } ui.sureVoice = false; hush(); Object.assign(vox, { id: null, list: [], formError: '' }); keepVoice(); if (host) tell({ type: 'stimmeOff' }); else { TB.stimme.off(); Object.assign(vox, TB.stimme.status()); } },
-    kirun: () => askKi(), kiweek: () => askReport(true), kioff: () => { if (!ui.sureKi) { ui.sureKi = true; return; } ui.sureKi = false; ki.error = ''; if (host) tell({ type: 'kiOff' }); else { TB.direkt.off(); Object.assign(ki, TB.direkt.status()); } },
+    kirun: () => askKi(), knowadd: () => addKnow(draft.title, draft.link, draft.text), film: () => { film = { teil: 'wahl' }; draft.error = ''; tell({ type: 'video' }); }, filmstop: () => { film = { teil: 'stopp' }; tell({ type: 'videoStopp' }); },
+    knowagain: v => { const m = know.items.find(x => x.id === v); if (m) { Object.assign(m, { state: 'neu', error: '' }); keepKnow(); askKnow(); } }, knowgone: v => { if (ui.sureKnow !== v) { ui.sureKnow = v; return; } ui.sureKnow = null; dropKnow(v); },
+    idea: (v, d) => { const on = user.ideas[d.id] === v; if (on) user.ideas[d.id] = null; else user.ideas[d.id] = v; save(); }, kiweek: () => askReport(true), kioff: () => { if (!ui.sureKi) { ui.sureKi = true; return; } ui.sureKi = false; ki.error = ''; if (host) tell({ type: 'kiOff' }); else { TB.direkt.off(); Object.assign(ki, TB.direkt.status()); } },
     trip: () => {
       const v = id => $(id).value, login = { apiKey: v('#capkey'), user: v('#capuser'), password: v('#cappass') }; trip.wait = true; trip.formError = '';
       TB.unterwegs.connect(login).then(() => '', e => e.message).then(formError => { if (!formError) trip.typed = null; Object.assign(trip, TB.unterwegs.status(), { wait: false, formError, halted: false, error: '' }); draw(); travel(); });
@@ -1343,9 +1398,9 @@
     if (act === 'ck') { const k = b.dataset.k; ck[k] = k === 'risk' ? +v : v === 'true' ? true : v === 'false' ? false : v; return again(b); }
     if (act === 'done') { user.checks.push({ ...ck, id: 'c' + Date.now() + Math.random().toString(36).slice(2, 6), scene: K ? 'real' : user.scene, result: v, ts: data.now }); save(); closeSheet(); refresh(); draw(); return; }
     if (act !== 'reset') ui.sure = false;
-    if (act !== 'capitaloff') ui.sureOff = false; if (act !== 'tripoff') ui.sureTrip = false; if (act !== 'goff') ui.sureGuard = false; if (act !== 'kioff') ui.sureKi = false; if (act !== 'pooloff') ui.surePool = false; if (act !== 'voiceoff') ui.sureVoice = false;
+    if (act !== 'capitaloff') ui.sureOff = false; if (act !== 'tripoff') ui.sureTrip = false; if (act !== 'goff') ui.sureGuard = false; if (act !== 'kioff') ui.sureKi = false; if (act !== 'pooloff') ui.surePool = false; if (act !== 'knowgone') ui.sureKnow = null; if (act !== 'voiceoff') ui.sureVoice = false;
     ACT[act](v, b.dataset); refresh();
-    if (act !== 'calday' || route()[0] === 'trades') { draw(); refocus(b); }
+    if ((act !== 'calday' && act !== 'kipart') || route()[0] === 'trades') { draw(); refocus(b); }
   });
   const sel = b => Object.entries(b.dataset).map(([k, v]) => `[data-${k}="${CSS.escape(v)}"]`).join('');
   const refocus = b => { const n = $(sel(b)); if (n) n.focus({ preventScroll: true }); }, again = b => { sheet(); refocus(b); };
@@ -1355,11 +1410,11 @@
     if (t.id === 'ckrisk' && ck) { ck.risk = +t.value > 0 ? +t.value : null; setTimeout(() => ck && sheet()); }
     if (t.dataset.rule) { const n = Math.floor(+t.value); if (n >= 1) { user.rules[t.dataset.rule] = n; save(); refresh(); } t.value = data.rules[t.dataset.rule]; }
   });
-  document.addEventListener('input', e => { if (e.target.closest('#dienst')) (guard.typed ||= {})[e.target.id] = e.target.value; if (e.target.closest('#unterwegs')) (trip.typed ||= {})[e.target.id] = e.target.value; /* Den Schlüssel holt man aus Safari, dazwischen zeichnet sich die Seite neu */ if (e.target.id === 'frage') chat.draft = e.target.value; if (e.target.id === 'note') { gather(e.target.dataset.id); (user.notes[e.target.dataset.id] ||= { text: '', tags: [] }).text = e.target.value; save(); } });
+  document.addEventListener('input', e => { if (e.target.closest('#dienst')) (guard.typed ||= {})[e.target.id] = e.target.value; if (e.target.closest('#unterwegs')) (trip.typed ||= {})[e.target.id] = e.target.value; /* Den Schlüssel holt man aus Safari, dazwischen zeichnet sich die Seite neu */ if (e.target.id === 'frage') chat.draft = e.target.value; if (e.target.dataset.know) draft[e.target.dataset.know] = e.target.value; if (e.target.id === 'note') { gather(e.target.dataset.id); (user.notes[e.target.dataset.id] ||= { text: '', tags: [] }).text = e.target.value; save(); } });
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && ck) closeSheet(); });
   document.addEventListener('paste', e => { const r = route(), l = [...(e.clipboardData ? e.clipboardData.files : [])].filter(f => f.type.startsWith('image/')); if (!K || ck || !l.length) return; if (r[0] === 'trade' && byId(r[1])) { e.preventDefault(); const id = byId(r[1]).id; addPics(l, id, guessArt(id)); } else if (host) { e.preventDefault(); addPics(l, LOOSE).then(() => tell({ type: 'fresh' })); } });
   document.addEventListener('visibilitychange', () => { if (host && document.visibilityState !== 'visible' && speaking) { hush(); redraw(); } }); if (synth) synth.getVoices(); // Der erste Aufruf lädt die Stimmen
-  addEventListener('hashchange', () => { hush(); speakError = ''; ui.goalError = ''; toKi(); if (route()[0] === 'auswertung' && ui.part === 'ki') readKi(); if (ck) closeSheet(); if (route()[0] !== 'trades' && route()[0] !== 'trade') ui.day = null; draw(true); });
+  addEventListener('hashchange', () => { hush(); speakError = ''; ui.goalError = ''; if (route()[0] === 'assistent') readKi(); if (ck) closeSheet(); if (route()[0] !== 'trades' && route()[0] !== 'trade') ui.day = null; draw(true); });
   let w = innerWidth; addEventListener('resize', () => { if (innerWidth !== w) { w = innerWidth; if (!/TEXTAREA|INPUT/.test(document.activeElement.tagName)) draw(); } });
 
   // Link aus dem QR-Code: Der Schlüssel steht hinter dem # und verlässt das iPhone nicht.
