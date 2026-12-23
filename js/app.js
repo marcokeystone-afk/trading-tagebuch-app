@@ -342,30 +342,33 @@
     let found; try { found = TB.frueher.collect(JSON.parse(m.text), Date.now()); } catch { return; } // Unlesbar: der alte Stand bleibt, morgen neu
     earlier = { key: earlierAsked, found }; store(EARLIER, earlier); soon(); if (route()[0] === 'heute') redraw();
   }
-  // Prognose, Vorwert und Ergebnis (prognose.js): Der PC liest sie aus dem Kalender von MetaTrader 5, das iPhone bekommt sie mit dem Abgleich
-  const META = 'tagebuch333.kalender'; let values = host ? load(META, null) : null, metaAsked = 0; const meta = { found: false, placed: false, at: null, wait: false, error: '' };
-  function askCalendar(now) { if (!host || (!now && Date.now() - metaAsked < 2 * TB.MIN)) return; metaAsked = Date.now(); tell({ type: 'kalender', codes: TB.prognose.CODES }); }
-  function gotCalendar(m) {
-    let r, next; try { r = JSON.parse(m.text); next = r.rows.length ? TB.prognose.build(r.rows, Date.now()) : null; } catch { return; } // Unlesbar: der alte Stand bleibt
-    const state = () => JSON.stringify([meta.found, meta.placed, !!meta.at, quiet()]), was = state(); Object.assign(meta, { found: r.found, placed: r.placed, at: r.at }); const moved = was !== state(); if (moved) meta.error = '';
-    if (next && JSON.stringify(next) !== JSON.stringify(values)) { values = next; store(META, values); soon(); if (route()[0] === 'heute') redraw(); } if (moved && route()[0] === 'mehr') redraw();
+  // Prognose, Vorwert und Ergebnis (prognose.js, eulerpool.js): PC und iPhone fragen je mit eigenem Schlüssel. Ohne Schlüssel zeigt das iPhone, was der PC zuletzt mitgegeben hat
+  const EP = TB.eulerpool, VALUES = 'tagebuch333.werte'; let pool = { ...EP.empty(), ...load(VALUES, {}) }, values = null;
+  const fore = { login: host ? !!(window.TB_HOST.werte || {}).login : hosted && EP.linked(), wait: false, busy: null, error: '', formError: '' }, buildValues = () => { values = fore.login && pool.rows.length ? TB.prognose.build(pool.rows, Date.now()) : null; }, valuesNow = () => values || (!host && K && K.calendar) || null; buildValues();
+  /** Holt den nächsten Zeitraum, wenn einer ansteht. key: gerade eingegebener Schlüssel, er gilt erst, wenn Eulerpool ihn annimmt. */
+  function askValues(key) {
+    if (fore.busy || (!host && !hosted) || (!key && !fore.login)) return; const span = EP.plan(key ? { ...pool, at: 0, wait: 0, day: '' } : pool, Date.now()); if (!span) return;
+    fore.busy = span; pool = EP.count(pool, Date.now()); store(VALUES, pool);
+    if (host) return tell({ type: 'werte', key: key || '', from: span[0], to: span[1] }); EP.fetchText(span, key).then(text => gotValues({ text, login: true }), e => gotValues({ error: e.message, login: EP.linked() }));
   }
-  const quiet = () => !!meta.at && Date.now() - meta.at > 30 * TB.MIN;
-  const calendarNow = () => (host ? values : K && K.calendar) || null;
-  /** Einrichtung der Prognosewerte, nur am PC. */
-  function vCalendar() {
-    if (!host) return ''; const p = t => `<p class="soft">${t}</p>`, btn = (l, second) => `<div class="chips"><button type="button" class="btn ${second ? 'second' : ''}" data-act="kalender" ${meta.wait ? 'disabled' : ''}>${meta.wait ? 'Einen Moment …' : l}</button></div>`;
-    const body = !meta.found ? `${p('Prognose, Vorwert und Ergebnis zu den Terminen kommen kostenlos aus dem Kalender von MetaTrader 5. Installiere es, öffne es einmal und nimm das Demokonto, das es anbietet. Dein echtes Konto brauchst du dort nicht.')}<p><a href="https://www.metatrader5.com/de/download" target="_blank" rel="noopener">MetaTrader 5 herunterladen</a></p>${btn('Erneut suchen')}`
-      : !meta.placed ? `${p('MetaTrader 5 ist da. Das Tagebuch legt dort jetzt einen kleinen Helfer ab, der nur den Kalender liest.')}${btn('Einrichten')}`
-      : !meta.at ? `${p('Noch ein Schritt in MetaTrader 5:')}<ol class="soft"><li>Schließ MetaTrader 5 und öffne es wieder.</li><li>Links im „Navigator“ klickst du auf das Plus vor „Dienste“. Fehlt der Navigator, drück Strg+N.</li><li>Klick mit rechts auf „TagebuchKalender“ und wähle „Dienst hinzufügen“. Lass den Handel ausgeschaltet und bestätige mit OK.</li></ol>${p('Danach startet er mit MetaTrader von selbst. Die ersten Werte brauchen ein paar Minuten.')}${btn('Neu prüfen')}`
-      : `${quiet() ? `<p class="note">Seit ${when(meta.at)} kamen keine neuen Werte. Öffne MetaTrader 5 und lass es im Hintergrund laufen.</p>` : p(`Läuft. Zuletzt gelesen: ${when(meta.at)}.`)}${btn('Helfer neu ablegen', true)}`;
-    return `<section class="card abgleich" id="kalender"><h2>Prognosewerte</h2>${body}${meta.error ? `<p class="neg" role="alert">${esc(meta.error)}</p>` : ''}</section>`;
+  function gotValues(m) {
+    const span = fore.busy, typed = fore.wait; fore.busy = null; fore.wait = false; fore.login = !!m.login; if (!span) return; let error = m.error || '';
+    if (!error) try { pool = EP.merge(pool, span, EP.rows(m.text), Date.now()); } catch { error = 'Die Antwort von Eulerpool ist nicht lesbar. Das Tagebuch versucht es später noch einmal.'; }
+    if (error) pool = EP.later(pool, Date.now()); fore[typed && !fore.login ? 'formError' : 'error'] = error; store(VALUES, pool); buildValues(); soon(); if (typed) draw(); else if (['heute', 'mehr'].includes(route()[0])) redraw();
+    if (!error) askValues(); // Der Rückblick kommt in mehreren Schritten
+  }
+  function dropValues() { if (host) tell({ type: 'werteOff' }); else EP.off(); pool = EP.empty(); store(VALUES, pool); Object.assign(fore, { login: false, busy: null, error: '', formError: '' }); buildValues(); soon(); }
+  /** Zugang zu den Prognosewerten, am PC und am iPhone mit demselben kostenlosen Konto. */
+  function vValues() {
+    if (host ? !window.TB_HOST.werte : !hosted) return ''; const p = t => `<p class="soft">${t}</p>`, bad = t => (t ? `<p class="neg" role="alert">${esc(t)}</p>` : ''), head = '<section class="card abgleich" id="werte"><h2>Prognosewerte</h2>';
+    if (!fore.login) return `${head}${p('Prognose, Vorwert und Ergebnis zu den Terminen kommen kostenlos von Eulerpool, für die USA und Deutschland. Nimm deinen Schlüssel von dort oder leg dir einen an.')}<p><a href="https://eulerpool.com/developers" target="_blank" rel="noopener">Zu Eulerpool</a></p><input type="password" id="poolkey" aria-label="Schlüssel von Eulerpool" placeholder="Schlüssel von Eulerpool" autocomplete="off" spellcheck="false"><div class="chips"><button type="button" class="btn" data-act="pool" ${fore.wait ? 'disabled' : ''}>${fore.wait ? 'Prüft den Schlüssel …' : 'Verbinden'}</button></div>${p(`Er liegt nur auf diesem ${host ? 'PC' : 'iPhone'}. Eulerpool erfährt nichts über dich und deine Trades, nur welche Tage gefragt sind.`)}${bad(fore.formError)}</section>`;
+    return `${head}${p(pool.at ? `Verbunden. Zuletzt geholt: ${when(pool.at)}.` : 'Verbunden. Die ersten Werte werden geladen …')}${p('Den Euroraum führt Eulerpool nicht. Bei EZB und Euro-Inflation steht deshalb „fehlt“.')}<div class="chips"><button type="button" class="btn second" data-act="pooloff">${ui.surePool ? 'Schlüssel wirklich löschen?' : 'Schlüssel löschen'}</button></div>${bad(fore.error)}</section>`;
   }
   const earlierFound = () => (host ? earlier && earlier.found : K.earlier), lastPrice = idx => { const l = K.candles(idx, data.now - 4 * TB.DAY, data.now, false); return l && l.length ? l[l.length - 1].c : null; };
   /** Was die Märkte in der Stunde nach früheren gleichen Terminen taten, und bei offenem Trade, wie oft das bis zum Stop reichte. */
   function vEarlier(e, open) {
     const F = TB.frueher, found = earlierFound();
-    const numbers = TB.prognose.lines(calendarNow(), e.key), t = TB.prognose.table(calendarNow(), found, e, lastPrice); if (!t && !numbers.length) return '';
+    const v = valuesNow(), numbers = [...TB.prognose.lines(v, e.key), TB.prognose.missing(v, e.key, data.now)].filter(Boolean), t = TB.prognose.table(v, found, e, lastPrice); if (!t && !numbers.length) return '';
     const stops = e.ts > data.now ? open.filter(o => !e.not.includes(o.idx)).map(o => { const r = F.toStop(found, e.key, o); return r && F.stopText(r, o); }).filter(Boolean) : [];
     return `<div class="earlier small">${[...numbers, ...stops].map(x => `<p>${esc(x)}</p>`).join('')}${t ? `<table><caption>Die Stunde nach früheren Terminen, in Klammern die Zahl der Fälle</caption><tr><td></td>${t.head.map(h => `<th scope="col">${esc(h)}</th>`).join('')}</tr>${t.rows.map(([n, c]) => `<tr><th scope="row">${esc(n)}</th>${c.map(x => `<td>${esc(x)}</td>`).join('')}</tr>`).join('')}</table>` : ''}</div>`;
   }
@@ -373,7 +376,7 @@
   function vDay() {
     if (!K) return '';
     const { today: l, next } = W.agenda(today), open = openNow(), names = e => (e.not.includes('GOLD') ? 'DAX' : W.affects(e).map(TB.market).join(', '));
-    return `<section class="card" id="termine"><h2>Termine heute</h2>${l.length ? `<div class="rows">${l.map(e => watchRow(e.title, names(e), `${hm(e.ts)}${e.ts <= data.now ? '<br>vorbei' : ''}`, e.stars) + vEarlier(e, open)).join('')}</div>` : `<p class="soft">${next ? `Heute steht kein wichtiger Termin an. Der nächste ist am ${full(TB.dayOf(next.ts))} um ${hm(next.ts)} Uhr: ${esc(next.title)}.` : 'Die Terminliste ist abgelaufen und braucht ein Update.'}</p>`}<div class="chips" style="margin-top:12px">${ear('termine', 'Anhören')}</div>${speaking || !speakError ? '' : earError()}</section>`;
+    return `<section class="card" id="termine"><h2>Termine heute</h2>${l.length ? `<div class="rows">${l.map(e => watchRow(e.title, names(e), `${hm(e.ts)}${e.ts <= data.now ? '<br>vorbei' : ''}`, e.stars) + vEarlier(e, open)).join('')}</div>` : `<p class="soft">${next ? `Heute steht kein wichtiger Termin an. Der nächste ist am ${full(TB.dayOf(next.ts))} um ${hm(next.ts)} Uhr: ${esc(next.title)}.` : 'Die Terminliste ist abgelaufen und braucht ein Update.'}</p>`}<div class="chips" style="margin-top:12px">${ear('termine', 'Anhören')}</div>${valuesNow() && l.length ? '<p class="soft small" style="margin-top:12px">Prognosewerte: <a href="https://eulerpool.com" target="_blank" rel="noopener">Data by Eulerpool</a></p>' : ''}${speaking || !speakError ? '' : earError()}</section>`;
   }
   function vWatch() {
     if (!K) return '';
@@ -403,7 +406,7 @@
   function linesOf(key) {
     const r = host ? insight : K && K.insight, [k, i] = key.split(':');
     if (k === 'probe') return ['Hallo. So klinge ich, wenn ich dir deine Auswertung vorlese. Die Zahlen rechnet das Tagebuch, ich lese sie nur vor.'];
-    if (k === 'termine') return TB.vorlesen.answer(W.briefing(today, data.now, e => TB.prognose.said(calendarNow(), e.key)).join(' '));
+    if (k === 'termine') return TB.vorlesen.answer(W.briefing(today, data.now, e => TB.prognose.said(valuesNow(), e.key)).join(' '));
     if (k === 'antwort') return TB.vorlesen.answer(talk[i].a);
     if (k === 'woche') { const x = reportsNow()[i], R = TB.bericht.RULES; return TB.vorlesen.week(x, R[x.rule].text, x.kept && R[x.kept.rule] ? `${R[x.kept.rule].text} ${TB.bericht.said(x.kept)}` : null); }
     return k === 'punkt' ? TB.vorlesen.finding(r.findings[i]) : TB.vorlesen[k === 'kurz' ? 'brief' : 'insight'](r);
@@ -457,7 +460,7 @@
   const CHAT = 'tagebuch333.ki.gespraech'; let talk = load(CHAT, []), chat = { state: '', draft: '', error: '', ear: !!(host && window.TB_HOST.ohr), load: 0 }, rec = null;
   function sendAsk(q, loud) {
     q = q.trim(); if (!q || ki.busy || !ki.login) return;
-    const rule = TB.bericht.ruleFor(reportsNow(), TB.bericht.weekOf(data.now)), list = TB.frage.facts(data.trades, data.now, { rules: data.rules, breaks: data.breaks, noteOf, marks: data.marks, rule: rule && TB.bericht.RULES[rule].text, events: K ? [...TB.frueher.facts(earlierFound(), data.now, lastPrice), ...TB.prognose.facts(calendarNow(), earlierFound(), data.now, lastPrice)] : [] });
+    const rule = TB.bericht.ruleFor(reportsNow(), TB.bericht.weekOf(data.now)), list = TB.frage.facts(data.trades, data.now, { rules: data.rules, breaks: data.breaks, noteOf, marks: data.marks, rule: rule && TB.bericht.RULES[rule].text, events: K ? [...TB.frueher.facts(earlierFound(), data.now, lastPrice), ...TB.prognose.facts(valuesNow(), earlierFound(), data.now, lastPrice)] : [] });
     Object.assign(chat, { state: 'think', draft: '', error: '', q, list, loud }); ki.busy = true; hush();
     const facts = TB.frage.ask(q, talk, list); if (host) { tell({ type: 'kiFrage', art: 'frage', facts }); return; }
     if (loud && natural()) TB.stimme.unlock(); else if (loud && synth) { const u = new SpeechSynthesisUtterance(' '); u.volume = 0; synth.speak(u); } // Das iPhone spricht später nur, wenn schon das Antippen etwas gesprochen hat
@@ -570,8 +573,7 @@
     if (m.step === 'ki') { Object.assign(ki, m.ki); return redraw(); }
     if (m.step === 'grund') return gotReason(m);
     if (m.step === 'frueher') return gotEarlier(m);
-    if (m.step === 'kalender') return gotCalendar(m);
-    if (m.step === 'kalenderAn') { meta.wait = false; meta.error = m.error || ''; askCalendar(true); return draw(); }
+    if (m.step === 'werte') return gotValues(m);
     if (m.step === 'kiantwort') return gotInsight(m);
     if (m.step === 'ton') return gotTone(m);
     if (m.step === 'stimme') { Object.assign(vox, m.stimme); return draw(); }
@@ -588,7 +590,7 @@
   async function opened() {
     const at = Date.now(), idle = () => document.visibilityState === 'visible' && Date.now() - at < 15000 && !ck && !$('.scan') && !/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName);
     await sync(); if (hosted && !link.busy && await Y.phone.renew(idle)) return;
-    travel(); watchNow();
+    travel(); watchNow(); askValues();
   }
   // ── Unterwegs: Meldet sich der PC nicht, holt das iPhone neue Trades selbst (unterwegs.js) ──
   const PC_AWAY = 6 * TB.MIN; let trip = { ...(hosted ? TB.unterwegs.status() : {}), busy: false, error: '', progress: '', halted: false };
@@ -614,12 +616,13 @@
   function tookKonto(m) {
     const was = data, had = !!K, r = route(), one = () => r[0] === 'trade' && JSON.stringify([byId(r[1]), data.marks[(byId(r[1]) || {}).id]]), before = one();
     if (m.snapshot) { takeSnapshot(JSON.parse(m.snapshot)); refresh(); record(); replay(); placePics(); if (!remindWarn() && !remindWatch()) remindPics(); soon(); } // Eine Meldung nach der anderen, die Erinnerung ans Bild kommt sonst mit dem nächsten Stand
-    autoKi(); askEarlier(); askCalendar();
+    autoKi(); askEarlier(); askValues();
     if (!had && K) { resetPeriods(); refresh(); return ck ? closeSheet() || draw() : draw(); }
     if (r[0] !== 'trade' || before !== one() || $('#price.wait')) redraw(); else stamp();
     announce();
   }
   setInterval(() => { if (K && document.visibilityState === 'visible') { refresh(); if (route()[0] !== 'trade') redraw(); else stamp(); } }, 60000);
+  setInterval(() => { if (document.visibilityState === 'visible' || host) askValues(); }, 60000);
   setInterval(() => { if (document.visibilityState === 'visible' || host) sync().then(() => travel()); }, 120000);
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') opened(); });
   addEventListener('online', () => sync().then(() => travel())); addEventListener('pageshow', e => { if (e.persisted) opened(); });
@@ -1112,7 +1115,7 @@
     const r = data.rules, f = (k, l, h) => `<label class="f"><span>${l}<br><span class="soft small">${h}</span></span><input type="number" inputmode="numeric" min="1" id="r-${k}" data-rule="${k}" value="${r[k]}"></label>`;
     return `<div class="top"><div class="huge name" style="margin:0">Einstellungen</div></div><div class="body"><div class="two"><div class="col">
       <section class="card"><h2>Ansicht</h2>${seg('look', [['light', 'Hell'], ['dark', 'Dunkel'], ['auto', 'Automatisch']], look, true)}<p class="soft small" style="margin-top:10px">PC und iPhone merken sich ihre Wahl getrennt.</p></section>
-      ${vBack()}${vKonto()}${host ? vKi() + vCalendar() + vVoice() : ''}${K || pending() ? '' : `<section class="card"><h2>Beispielsituation</h2><div class="chips">${Object.entries(S.SCENES).map(([k, v]) => `<button type="button" class="pick" data-act="scene" data-v="${k}" aria-pressed="${k === user.scene}">${v.label}</button>`).join('')}</div><p class="soft small" style="margin-top:10px">Zum Ausprobieren: So reagieren „Heute“ und der Check in jeder Lage. Alle Kurse und Trades sind erfunden.</p></section>`}${vLink()}${vTrip()}${vGuard()}${!host && K ? vKi() + vVoice() : ''}</div>
+      ${vBack()}${vKonto()}${host ? vKi() + vValues() + vVoice() : ''}${K || pending() ? '' : `<section class="card"><h2>Beispielsituation</h2><div class="chips">${Object.entries(S.SCENES).map(([k, v]) => `<button type="button" class="pick" data-act="scene" data-v="${k}" aria-pressed="${k === user.scene}">${v.label}</button>`).join('')}</div><p class="soft small" style="margin-top:10px">Zum Ausprobieren: So reagieren „Heute“ und der Check in jeder Lage. Alle Kurse und Trades sind erfunden.</p></section>`}${vLink()}${vTrip()}${vGuard()}${!host && K ? vKi() + vValues() + vVoice() : ''}</div>
       <section class="card"><h2>Deine Regeln</h2><div class="rows">${f('maxTrades', 'Trades pro Tag', 'höchstens')}${f('maxLoss', 'Tagesverlust in $', 'danach ist Schluss')}${f('maxStops', 'Stop-Losses pro Tag', 'danach ist Schluss')}${f('maxRisk', 'Risiko pro Trade in $', 'höchstens')}</div></section></div>
       <div class="chips">${host ? '<button class="btn second" data-act="csv">Trades als CSV speichern</button><button class="btn second" data-act="backups">Sicherungen öffnen</button>' : ''}<button class="btn second" data-act="reset">${ui.sure ? (ready() ? 'Wirklich auf PC und iPhone zurücksetzen?' : 'Wirklich alles zurücksetzen?') : 'Meine Eingaben zurücksetzen'}</button></div><p class="soft small" style="padding:0 4px">Version ${TB.VERSION}</p></div>`;
   }
@@ -1235,9 +1238,10 @@
       TB.unterwegs.connect(login).then(() => '', e => e.message).then(formError => { if (!formError) trip.typed = null; Object.assign(trip, TB.unterwegs.status(), { wait: false, formError, halted: false, error: '' }); draw(); travel(); });
     },
     tripnow: () => { travel(true); }, tripoff: () => { if (!ui.sureTrip) { ui.sureTrip = true; return; } ui.sureTrip = false; TB.unterwegs.off(); Object.assign(trip, TB.unterwegs.status(), { error: '', formError: '' }); if (pcStand) takeSnapshot(pcStand); },
+    pool: () => { fore.wait = true; fore.formError = ''; const key = $('#poolkey').value.trim(); draw(); if (key) askValues(key); if (!fore.busy) { fore.wait = false; if (!key) fore.formError = 'Das Feld ist leer.'; draw(); } },
+    pooloff: () => { if (!ui.surePool) { ui.surePool = true; return; } ui.surePool = false; dropValues(); },
     glink: () => { const url = $('#gurl').value, pass = $('#gpass').value; guarded(async () => { await TB.dienst.connect(url, pass); guard.typed = null; }, 'formError'); },
     gon: () => { const s = guard.state; guarded(() => TB.dienst.on(s)); }, glook: () => { watchNow(); },
-    kalender: () => { if (!meta.found || (meta.placed && !meta.at)) { meta.error = ''; return askCalendar(true); } meta.wait = true; meta.error = ''; tell({ type: 'kalenderAn' }); draw(); },
     gprobe: () => { guarded(async () => { const r = await TB.dienst.probe(); if (r.sent !== 'ok') throw new Error('Die Probe kam nicht durch. Schalte die Meldungen neu ein.'); }).then(() => { if (!guard.error) { guard.said = 'Die Probe ist unterwegs und sollte gleich erscheinen.'; redraw(); } }); },
     goff: () => { if (!ui.sureGuard) { ui.sureGuard = true; return; } ui.sureGuard = false; guarded(() => TB.dienst.off()); },
     capital: () => { const v = id => $(id).value, login = { apiKey: v('#capkey'), user: v('#capuser'), password: v('#cappass') }; acct.wait = true; acct.formError = ''; tell({ type: 'capital', login }); },
@@ -1256,7 +1260,7 @@
     if (act === 'ck') { const k = b.dataset.k; ck[k] = k === 'risk' ? +v : v === 'true' ? true : v === 'false' ? false : v; return again(b); }
     if (act === 'done') { user.checks.push({ ...ck, id: 'c' + Date.now() + Math.random().toString(36).slice(2, 6), scene: K ? 'real' : user.scene, result: v, ts: data.now }); save(); closeSheet(); refresh(); draw(); return; }
     if (act !== 'reset') ui.sure = false;
-    if (act !== 'capitaloff') ui.sureOff = false; if (act !== 'tripoff') ui.sureTrip = false; if (act !== 'goff') ui.sureGuard = false; if (act !== 'kioff') ui.sureKi = false; if (act !== 'voiceoff') ui.sureVoice = false;
+    if (act !== 'capitaloff') ui.sureOff = false; if (act !== 'tripoff') ui.sureTrip = false; if (act !== 'goff') ui.sureGuard = false; if (act !== 'kioff') ui.sureKi = false; if (act !== 'pooloff') ui.surePool = false; if (act !== 'voiceoff') ui.sureVoice = false;
     ACT[act](v, b.dataset); refresh();
     if (act !== 'calday' || route()[0] === 'trades') { draw(); refocus(b); }
   });
