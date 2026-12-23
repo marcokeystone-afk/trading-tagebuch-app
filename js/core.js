@@ -56,6 +56,7 @@
   const FRESH = zoned('2026-12-22', 0, 0, DUBAI);
 
   // ── Einstiegsarten, von Marco am 22.12.2026 bestätigt. Sie beschreiben einen Trade, sie erlauben oder verbieten ihn nicht. ──
+  const WHERE = { desk: 'Am Desk', away: 'Unterwegs', phone: 'iPhone' };
   const ENTRIES = { break: 'Range-Ausbruch', zone: 'Zone', sweep: 'Fehlausbruch', retest: 'Rücktest', pattern: 'Chartmuster', none: 'Keine davon' };
   /** Was der Check je Einstiegsart fragt. */
   const ASK = { break: ['breakout', 'stop'], zone: ['trend', 'zone', 'confirm', 'stop'], sweep: ['sweep', 'confirm', 'stop'], retest: ['retest', 'confirm', 'stop'], pattern: ['neck', 'stop'], none: [] };
@@ -282,13 +283,13 @@
     const rows = [...trades].sort((a, b) => a.entryTs - b.entryTs).map(t => {
       const m = (marks || {})[t.id] || {}, n = (notes || {})[t.id] || {}, f = (lage || {})[t.id];
       return [text(market(t.idx)), t.dir === 'long' ? 'Long' : 'Short', time(t.entryTs), time(t.exitTs), t.size == null ? '' : String(+t.size.toFixed(4)).replace('.', ','), legs(t).length, kurs(t.entry), kurs(t.stop), kurs(t.exit), num(t.net), num(t.risk), num(rOf(t)),
-        { desk: 'Am Desk', away: 'Unterwegs' }[m.place] || '', ENTRIES[m.setup] || '', m.signal ? 'Ja' : '', STOPS[stopWay(t)], partial(t) ? 'Ja' : 'Nein', num(t.mfe), num(t.mae), f ? TREND[trendOf(f, t.dir)] : '', f ? PLACE[placeOf(f)] : '', { x: '', none: 'Keine Zone' }[seenOf(f)] ?? f.zone.seen, SPOT[spotOf(f)] || '', ...['full', 'part', 'be'].map(k => num(((exits || {})[t.id] || {}).r?.[k])), text((breaks[t.id] || []).map(b => BREAKS[b]).join(', ')), text((n.tags || []).join(', ')), text(n.text)].join(';');
+        WHERE[m.place] || '', ENTRIES[m.setup] || '', m.signal ? 'Ja' : '', STOPS[stopWay(t)], partial(t) ? 'Ja' : 'Nein', num(t.mfe), num(t.mae), f ? TREND[trendOf(f, t.dir)] : '', f ? PLACE[placeOf(f)] : '', { x: '', none: 'Keine Zone' }[seenOf(f)] ?? f.zone.seen, SPOT[spotOf(f)] || '', ...['full', 'part', 'be'].map(k => num(((exits || {})[t.id] || {}).r?.[k])), text((breaks[t.id] || []).map(b => BREAKS[b]).join(', ')), text((n.tags || []).join(', ')), text(n.text)].join(';');
     });
     return [head.join(';'), ...rows].join('\r\n') + '\r\n';
   }
 
-  const VERSION = '0.23.0'; // Gleich in Directory.Build.props und sw.js, ein Test prüft das
+  const VERSION = '0.26.0'; // Gleich in Directory.Build.props und sw.js, ein Test prüft das
   root.TB = root.TB || {};
-  Object.assign(root.TB, { VERSION, market, DUBAI, AMS, MIN, DAY, DEFAULT_RULES, BREAKS, ENTRIES, ASK, early, asks, TIMED, FRESH, steps, stopWay, partial, STOPS, TREND, PLACE, SEEN, SPOT, trendOf, placeOf, seenOf, spotOf, TIMES, HOURS, hours, session, tradable, parts, dayOf, zoned, asiaRange, addDays, weekday, monday, isOpen, rOf, findBreaks, stats, t95, drawdown, roi, confidence, groupBy, periodFrom, dayState, check, csv, sum, mean });
+  Object.assign(root.TB, { VERSION, market, DUBAI, AMS, MIN, DAY, DEFAULT_RULES, BREAKS, WHERE, ENTRIES, ASK, early, asks, TIMED, FRESH, steps, stopWay, partial, STOPS, TREND, PLACE, SEEN, SPOT, trendOf, placeOf, seenOf, spotOf, TIMES, HOURS, hours, session, tradable, parts, dayOf, zoned, asiaRange, addDays, weekday, monday, isOpen, rOf, findBreaks, stats, t95, drawdown, roi, confidence, groupBy, periodFrom, dayState, check, csv, sum, mean });
   if (typeof module !== 'undefined') module.exports = root.TB;
 })(typeof window !== 'undefined' ? window : globalThis);
