@@ -64,7 +64,7 @@
       if (kind === 'mark' && typeof v === 'string') (user.marks[id] ||= {})[k] = v;
       if (kind === 'note' && (k === 'text' || k === 'exit' ? typeof v === 'string' : k === 'outs' ? Number.isInteger(v) : Array.isArray(v))) (user.notes[id] ||= { text: '', tags: [] })[k] = Array.isArray(v) ? v.map(String) : v;
       if (kind === 'check' && typeof v === 'object' && v.id === id) user.checks.push(v);
-      if (kind === 'bild' && typeof v === 'object' && /^[\w-]{1,60}$/.test(v.trade) && Number.isFinite(v.ts)) user.pics[id] = { trade: v.trade, ts: v.ts, ...(v.art === 'ein' || v.art === 'aus' ? { art: v.art } : {}), ...(/^[A-Z][A-Z0-9.:!_]{1,24}$/.test(v.sym) ? { sym: v.sym } : {}) };
+      if (kind === 'bild' && typeof v === 'object' && /^[\w-]{1,60}$/.test(v.trade) && Number.isFinite(v.ts)) user.pics[id] = { trade: v.trade, ts: v.ts, ...(['ein', 'auf', 'ab', 'aus'].includes(v.art) ? { art: v.art } : {}), ...(/^[A-Z][A-Z0-9.:!_]{1,24}$/.test(v.sym) ? { sym: v.sym } : {}) };
       if (kind === 'ton' && typeof v === 'object' && /^[\w-]{1,60}$/.test(v.trade) && Number.isFinite(v.ts)) user.tones[id] = { trade: v.trade, ts: v.ts, sec: Number.isFinite(v.sec) ? v.sec : 0, ...(v.art === 'aus' ? { art: v.art } : {}), ...(typeof v.said === 'string' ? { said: v.said } : {}), ...(v.used === true ? { used: true } : {}) };
       if (kind === 'nach' && typeof v === 'object' && Number.isFinite(v.at) && ['title', 'good', 'seen', 'next', 'key'].every(k => typeof v[k] === 'string')) user.reviews[id] = { title: v.title, good: v.good, seen: v.seen, next: v.next, at: v.at, key: v.key, pics: Number.isInteger(v.pics) ? v.pics : 0 };
       if (kind === 'idee' && v === 'on') user.ideas[id] = v;

@@ -73,6 +73,8 @@
   const legs = t => t.legs || [t];
   /** Größe, die noch offen ist. Nach einem Teilausstieg weniger als beim Einstieg. */
   const rest = t => sum(legs(t).map(l => (isOpen(l) ? l.left ?? Math.max(0, l.size - sum((l.exits || []).map(x => x.size))) : 0)));
+  /** Durchschnittlicher Einstieg der Größe, die noch offen ist. */
+  const openEntry = t => { const n = rest(t); return n > 0 ? sum(legs(t).filter(isOpen).map(l => l.entry * rest(l))) / n : null; };
   /** Ergebnis bis jetzt: schon Gebuchtes und Schwebendes zusammen. Fehlt das Schwebende, fehlt es ganz. */
   const total = t => { const l = legs(t).map(x => (!isOpen(x) ? x.net : x.openNet == null ? null : x.openNet + (x.booked || 0))); return l.some(v => v == null) ? null : Math.round(sum(l) * 100) / 100; };
   /** Was bei einem offenen Trade für geschlossene Teile schon gebucht ist. Null, wenn noch alles offen ist oder eine Buchung fehlt. */
@@ -80,8 +82,16 @@
     const l = legs(t).filter(x => !isOpen(x) || x.booked != null || rest(x) < x.size * 0.999).map(x => (isOpen(x) ? x.booked : x.net));
     return !l.length || l.some(v => v == null) ? null : Math.round(sum(l) * 100) / 100;
   }
-  /** Risiko, das noch läuft: der Anteil des geplanten, der zur offenen Größe gehört. */
-  const riskLeft = t => { const l = legs(t).filter(isOpen); return l.some(x => x.risk == null) ? null : sum(l.map(x => (x.size > 0 ? x.risk * Math.min(1, rest(x) / x.size) : x.risk))); };
+  /** Der Stop, der jetzt gilt. Null, wenn keiner gesetzt ist. */
+  const stopOf = l => (l.stops && l.stops.length ? l.stops[l.stops.length - 1].level : l.stop) ?? null;
+  const share = l => (l.risk == null ? null : l.size > 0 ? l.risk * Math.min(1, rest(l) / l.size) : l.risk);
+  /** Risiko einer offenen Position bis zum jetzigen Stop, für die Größe, die noch läuft. Im Gewinn abgesichert ist es null Dollar, ohne Stop unbekannt. */
+  function legRisk(l) {
+    const s = l.dir === 'long' ? 1 : -1, first = l.stop == null ? 0 : s * (l.entry - l.stop), now = stopOf(l), part = share(l);
+    return part == null || now == null || !(first > 0) ? null : part * Math.max(0, s * (l.entry - now)) / first;
+  }
+  /** Risiko, das jetzt noch läuft. Fehlt es bei einer Position, fehlt es ganz. */
+  const riskLeft = t => { const l = legs(t).filter(isOpen).map(legRisk); return l.some(v => v == null) ? null : sum(l); };
 
   // ── Regelbrüche ──
   const BREAKS = {
@@ -265,15 +275,17 @@
   // ── Tagesstand und Check vor dem Trade ──
   /** counted: am iPhone als „eröffnet“ bestätigte Trades, die der PC noch nicht kennt: [{ risk }] */
   function dayState(trades, day, rules, counted) {
-    const list = trades.filter(t => dayOf(t.entryTs) === day), closed = list.filter(t => !isOpen(t)), open = list.filter(isOpen), extra = counted || [];
-    const net = sum(list.flatMap(legs).map(t => ((isOpen(t) ? t.booked : t.net) || 0))), stops = closed.filter(t => t.exitReason === 'stop').length;
-    const openRisk = sum(open.flatMap(legs).filter(isOpen).map(t => riskLeft(t) || 0)) + sum(extra.map(c => c.risk || 0));
+    const list = trades.filter(t => dayOf(t.entryTs) === day), closed = list.filter(t => !isOpen(t)), extra = counted || [];
+    // Ein späterer Einstieg gehört zum laufenden Trade, sein Ergebnis und Risiko zählen aber an dem Tag, an dem er gemacht wurde.
+    const mine = trades.flatMap(legs).filter(l => dayOf(l.entryTs) === day), net = sum(mine.map(t => ((isOpen(t) ? t.booked : t.net) || 0))), stops = closed.filter(t => t.exitReason === 'stop').length;
+    // Für die Tagesgrenze zählt das größere von geplantem und jetzigem Risiko: Ein nachgezogener Stop gibt nichts frei, ein weiter weg gesetzter kostet.
+    const openRisk = sum(mine.filter(isOpen).map(t => Math.max(share(t) || 0, legRisk(t) || 0))) + sum(extra.map(c => c.risk || 0));
     const count = list.length + extra.length;
     let stopReason = null;
     if (stops >= rules.maxStops) stopReason = 'stop';
     else if (-net >= rules.maxLoss) stopReason = 'loss';
     else if (count >= rules.maxTrades) stopReason = 'count';
-    const unknown = open.filter(t => legs(t).some(l => (isOpen(l) ? l.risk : l.net) == null)).length + closed.filter(t => t.net == null).length; // Risiko oder Ergebnis fehlt: Das Limit lässt sich nicht sicher prüfen
+    const unknown = trades.filter(t => legs(t).some(l => dayOf(l.entryTs) === day && (isOpen(l) ? l.risk : l.net) == null)).length; // Risiko oder Ergebnis fehlt: Das Limit lässt sich nicht sicher prüfen
     return { count, net, stops, openRisk, unknown, left: stopReason ? 0 : rules.maxTrades - count, stopReason,
       budget: Math.max(0, rules.maxLoss + Math.min(0, net) - openRisk) };
   }
@@ -320,8 +332,8 @@
     return [head.join(';'), ...rows].join('\r\n') + '\r\n';
   }
 
-  const VERSION = '0.40.0'; // Gleich in Directory.Build.props und sw.js, ein Test prüft das
+  const VERSION = '0.41.0'; // Gleich in Directory.Build.props und sw.js, ein Test prüft das
   root.TB = root.TB || {};
-  Object.assign(root.TB, { VERSION, market, DUBAI, AMS, MIN, DAY, DEFAULT_RULES, BREAKS, WHERE, ENTRIES, ASK, early, asks, TIMED, FRESH, rest, total, booked, riskLeft, steps, planned, stopsOf, stopWay, partial, STOPS, TREND, PLACE, SEEN, SPOT, trendOf, placeOf, seenOf, spotOf, TIMES, HOURS, hours, session, tradable, parts, dayOf, zoned, asiaRange, addDays, weekday, monday, isOpen, rOf, findBreaks, stats, t95, drawdown, roi, confidence, groupBy, periodFrom, dayState, check, csv, sum, mean });
+  Object.assign(root.TB, { VERSION, market, DUBAI, AMS, MIN, DAY, DEFAULT_RULES, BREAKS, WHERE, ENTRIES, ASK, early, asks, TIMED, FRESH, rest, total, booked, riskLeft, stopOf, openEntry, steps, planned, stopsOf, stopWay, partial, STOPS, TREND, PLACE, SEEN, SPOT, trendOf, placeOf, seenOf, spotOf, TIMES, HOURS, hours, session, tradable, parts, dayOf, zoned, asiaRange, addDays, weekday, monday, isOpen, rOf, findBreaks, stats, t95, drawdown, roi, confidence, groupBy, periodFrom, dayState, check, csv, sum, mean });
   if (typeof module !== 'undefined') module.exports = root.TB;
 })(typeof window !== 'undefined' ? window : globalThis);
