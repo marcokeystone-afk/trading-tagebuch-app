@@ -33,6 +33,15 @@
     delete user.rules.reentryMin;
     return old;
   }
+  /** „iPhone“ war in 0.23.0 ein Schlagwort und ist seitdem ein Ort. Wo schon ein Ort steht, bleibt beides, wie es ist. */
+  function phoneIsPlace(user) {
+    let moved = false;
+    for (const [id, n] of Object.entries(user.notes)) {
+      if (!(n.tags || []).includes('iPhone') || (user.marks[id] || {}).place) continue;
+      (user.marks[id] ||= {}).place = 'phone'; n.tags = n.tags.filter(x => x !== 'iPhone'); moved = true;
+    }
+    return moved;
+  }
   /** Der neuere Eintrag gewinnt. Bei gleicher Zeit entscheidet der Inhalt, damit beide Geräte gleich ausgehen. */
   function merge(a, b) {
     const out = { ...a };
@@ -162,6 +171,6 @@
   const phone = { pairing: () => get(PAIR), signedIn: () => !!get(AUTH), signIn, returned, exchange, putPic, getPic, renew, pair: p => { set(PAIR, p); set(AUTH, null); }, unpair: () => { set(PAIR, null); set(AUTH, null); set(KONTO, null); }, code: () => url64(enc.encode(JSON.stringify({ v: 1, ...get(PAIR) }))) };
 
   root.TB = root.TB || {};
-  root.TB.sync = { newRules, track, merge, expand, flatten, seal, open, parsePairing, unurl64, phone };
+  root.TB.sync = { newRules, phoneIsPlace, track, merge, expand, flatten, seal, open, parsePairing, unurl64, phone };
   if (typeof module !== 'undefined') module.exports = root.TB.sync;
 })(typeof window !== 'undefined' ? window : globalThis);

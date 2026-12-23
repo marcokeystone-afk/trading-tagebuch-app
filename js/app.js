@@ -13,7 +13,7 @@
   const blank = () => ({ marks: {}, notes: {}, checks: [], rules: {}, pics: {}, scene: 'normal' });
   let user = Object.assign(blank(), load(KEY, {})), look = load(LOOK, 'auto');
   const Y = TB.sync, hosted = !host && /(^localhost$|github\.io$)/.test(location.hostname);
-  const known = load(ENTRIES, {}), renewed = Y.newRules(user, known);
+  const known = load(ENTRIES, {}), renewed = [Y.newRules(user, known), Y.phoneIsPlace(user)].some(Boolean);
   let entries = Y.track(known, user, Date.now()), link = { busy: false, error: '', last: null, qr: '', done: '', ...(host ? window.TB_HOST.sync : {}) };
   const save = () => { store(KEY, user); entries = Y.track(entries, user, Date.now()); store(ENTRIES, entries); soon(); };
   if (renewed) { store(KEY, user); store(ENTRIES, entries); }
@@ -731,7 +731,7 @@
       </div></div>
     </div>`;
   }
-  const rating = t => { const m = data.marks[t.id] || {}, b = (k, v, l) => `<button type="button" class="pick" data-act="mark" data-id="${t.id}" data-k="${k}" data-v="${v}" aria-pressed="${m[k] === v}">${l}</button>`; return `<div class="pair">${b('place', 'desk', 'Am Desk')}${b('place', 'away', 'Unterwegs')}${b('plan', 'plan', 'Nach Plan')}${b('plan', 'broken', 'Regel gebrochen')}${b('signal', 'yes', 'Signal')}</div>`; };
+  const rating = t => { const m = data.marks[t.id] || {}, b = (k, v, l) => `<button type="button" class="pick" data-act="mark" data-id="${t.id}" data-k="${k}" data-v="${v}" aria-pressed="${m[k] === v}">${l}</button>`; return `<div class="pair rate">${Object.entries(TB.WHERE).map(([k, l]) => b('place', k, l)).join('')}${b('plan', 'plan', 'Nach Plan')}${b('plan', 'broken', 'Regel gebrochen')}</div>`; };
   const FORMS_OF = { long: ['bottom', 'inverse', 'inverseEarly'], short: ['top', 'shoulders', 'shouldersEarly'] };
   const kinds = (items, attr, cur) => `<div class="kinds">${items.map(([k, l]) => `<button type="button" class="pick" ${attr} data-v="${k}" aria-pressed="${cur === k}">${l}</button>`).join('')}</div>`;
   const formsOf = dir => FORMS_OF[dir].map(k => [k, TB.lage.FORMS[k].replace('Schulter-Kopf-Schulter', 'SKS')]);
@@ -741,7 +741,7 @@
   };
   function row(t) {
     const b = data.breaks[t.id], m = data.marks[t.id] || {};
-    const sub = b.length ? b.filter(x => x !== 'manual' || b.length === 1).slice(0, 2).map(x => `<span class="tag">${TB.BREAKS[x]}</span>`).join('') : `<span class="soft small">${m.place && m.plan ? `${m.place === 'away' ? 'Unterwegs' : 'Am Desk'}, nach Plan` : 'Noch nicht bewertet'}</span>`, pics = picsOf(t.id).length;
+    const sub = b.length ? b.filter(x => x !== 'manual' || b.length === 1).slice(0, 2).map(x => `<span class="tag">${TB.BREAKS[x]}</span>`).join('') : `<span class="soft small">${m.place && m.plan ? `${TB.WHERE[m.place]}, nach Plan` : 'Noch nicht bewertet'}</span>`, pics = picsOf(t.id).length;
     return `<a href="#trade-${t.id}"><span><b>${name(t)}</b> <span class="soft">${hm(t.entryTs)}, ${lots(t)}${t.legs ? ` (${lotsOf(t)})` : ''}</span><br>${sub}${pics ? `<span class="soft small">${b.length ? ' ' : ', '}${pl(pics, 'Bild', 'Bilder')}</span>` : ''}</span><span class="r"><b class="num">${usds(TB.isOpen(t) ? t.openNet : t.net)}</b><br><span class="soft small num">${TB.isOpen(t) ? 'offen' : t.risk ? rr(TB.rOf(t)) : t.stop != null ? 'Risiko fehlt' : 'Stop fehlt'}</span></span></a>`;
   }
 
@@ -851,7 +851,7 @@
       <p class="soft small" style="margin-top:10px">Eigene Rechnung, Stand ${hm(f.at)} Uhr, aus den Kursen von Capital.com. Einzelne Zonen können vom TradingView-Bild abweichen. Liquidität mit Punkten lässt sich nicht nachrechnen, dafür ist das Bild da.</p>`;
   }
   const TFN = { m5: '5m', m15: '15m', h1: '1H', h4: '4H', d: 'D' };
-  const TAGS = ['Ausbruch sauber', 'Zu spät rein', 'Nachrichten', 'Ungeduld', 'Frust', 'Müde', 'iPhone'];
+  const TAGS = ['Ausbruch sauber', 'Zu spät rein', 'Nachrichten', 'Ungeduld', 'Frust', 'Müde'];
   function vTrade(id) {
     const t = byId(id); if (!t) return `<div class="top"><h1>${K ? 'Diesen Trade gibt es hier nicht.' : 'Diesen Trade gibt es in der gewählten Beispielsituation nicht.'}</h1></div><div class="body"><a class="back" href="#trades">Zu den Trades</a></div>`;
     id = t.id;
@@ -862,7 +862,7 @@
       ${K ? vPics(id) : ''}
       <div class="three"><section class="card"><h2>Bewertung</h2>${rating(t)}<p class="soft small" style="margin-top:12px">Welcher Einstieg war es?</p>${setupPick(t)}<div style="margin-top:12px">${b.length ? b.map(x => `<span class="tag">${TB.BREAKS[x]}</span>`).join('') : '<span class="tag ok">Alle Regeln eingehalten</span>'}</div></section>
       <section class="card"><h2>Kurse</h2><div class="rows"><div><span>Einstieg${t.legs ? ' im Schnitt' : ''}</span><b class="num">${px(t.entry)}</b></div><div><span>Stop${t.legs ? ' im Schnitt' : ''}</span><b class="num">${px(t.stop)}</b></div><div><span>Ausstieg${t.legs ? ' im Schnitt' : ''}</span><b class="num">${op ? 'offen' : px(t.exit)}</b></div><div><span>Spread, geschätzt</span><b class="num">${usd(neg(t.spreadCost))}</b></div></div></section>
-      <section class="card"><h2>Notiz</h2><div class="chips" style="margin:12px 0">${TAGS.map(x => `<button type="button" class="pick" data-act="tag" data-id="${id}" data-v="${x}" aria-pressed="${n.tags.includes(x)}">${x}</button>`).join('')}</div><textarea id="note" data-id="${id}" aria-label="Notiz" placeholder="Was hast du gesehen, was hast du gefühlt?">${esc(n.text)}</textarea></section></div>
+      <section class="card"><h2>Notiz</h2><div class="chips" style="margin:12px 0"><button type="button" class="pick" data-act="mark" data-id="${id}" data-k="signal" data-v="yes" aria-pressed="${!!(data.marks[id] || {}).signal}">Signal</button>${[...new Set([...TAGS, ...n.tags])].map(x => `<button type="button" class="pick" data-act="tag" data-id="${id}" data-v="${esc(x)}" aria-pressed="${n.tags.includes(x)}">${esc(x)}</button>`).join('')}</div><textarea id="note" data-id="${id}" aria-label="Notiz" placeholder="Was hast du gesehen, was hast du gefühlt?">${esc(n.text)}</textarea></section></div>
       ${K ? `<div class="two">${vCourse(t)}${vFacts(t)}</div>${vExits(t)}${vLegs(t)}` : ''}
     </div>`;
   }
@@ -955,7 +955,7 @@
     hour: ['Uhrzeit', t => TB.parts(t.entryTs, TB.DUBAI).h, k => `${k}–${+k + 1} Uhr`],
     weekday: ['Wochentag', t => TB.weekday(TB.dayOf(t.entryTs)), k => ['Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag', 'Sonntag'][k]],
     idx: ['Markt', t => t.idx, k => esc(TB.market(k))], dir: ['Richtung', t => t.dir, k => (k === 'long' ? 'Long' : 'Short')],
-    place: ['Ort', t => (data.marks[t.id] || {}).place || 'x', k => ({ desk: 'Am Desk', away: 'Unterwegs', x: 'Unbewertet' }[k])],
+    place: ['Ort', t => (data.marks[t.id] || {}).place || 'x', k => TB.WHERE[k] || 'Unbewertet'],
     signal: ['Signal', t => ((data.marks[t.id] || {}).signal ? 'a' : 'b'), k => (k === 'a' ? 'Mit Signal' : 'Kein Signal vermerkt')],
     stop: ['Stop', t => TB.stopWay(t), k => TB.STOPS[k]], parts: ['Teilgewinne', t => (TB.partial(t) ? 'a' : 'b'), k => (k === 'a' ? 'Mit Teilgewinn' : 'Ohne Teilgewinn')],
     trend: ['Trend', t => { const f = factsOf(t); return f ? TB.trendOf(f, t.dir) : 'x'; }, k => TB.TREND[k] || 'Nicht festgehalten'], range: ['Asia-Range', t => { const f = factsOf(t); return f ? TB.placeOf(f) : 'x'; }, k => TB.PLACE[k] || 'Nicht festgehalten'],
@@ -1103,7 +1103,7 @@
     const V = { no: ['no', 'Nicht handeln'], open: ['', `Noch ${pl(res.open.length, 'Antwort', 'Antworten')} offen`], unchecked: ['', 'Limit nicht geprüft'], ok: ['ok', 'Limit ist frei'] }[res.verdict];
     const why = res.verdict === 'no' ? res.no.map(k => WHY[k]()).join(' ') : res.verdict === 'unchecked' ? !res.stale ? 'Bei einem heutigen Trade fehlt der Stop oder das Ergebnis. Prüfe dein Limit selbst, bevor du handelst.' : `Der letzte Stand ist von ${TB.dayOf(data.synced) === today ? 'heute' : K ? short(TB.dayOf(data.synced)) : 'gestern'}, ${hm(data.synced)} Uhr. Zähl deine heutigen Trades selbst nach, bevor du handelst.` : res.verdict === 'ok' ? `Trade ${st.count + 1} von ${data.rules.maxTrades}, Risiko ${usd(ck.risk)}.` : `Es ${res.open.length > 1 ? 'fehlen' : 'fehlt'} noch: ${res.open.map(k => ({ risk: 'dein Risiko', place: 'wo du bist' }[k])).join(' und ')}.`;
     const seenToo = res.hints.length ? `<div class="w">Zum Einstieg notiert: ${res.hints.map(k => WHY[k]()).join(' ')}</div>` : '';
-    const q = (st, t, sub, right) => `<div class="q">${mark(st)}<div class="t">${t}<span class="soft">${sub}</span></div>${right || ''}</div>`, two = (k, a, b) => `<div class="yes">${pick(k, a[0], a[1])}${pick(k, b[0], b[1])}</div>`, yn = k => two(k, [true, 'Ja'], [false, 'Nein']);
+    const q = (st, t, sub, right) => `<div class="q">${mark(st)}<div class="t">${t}<span class="soft">${sub}</span></div>${right || ''}</div>`, two = (k, ...l) => `<div class="yes">${l.map(([v, t]) => pick(k, v, t)).join('')}</div>`, yn = k => two(k, [true, 'Ja'], [false, 'Nein']);
     const when = ts => `${TB.dayOf(ts) === today ? 'heute' : short(TB.dayOf(ts))} ${hm(ts)} Uhr`, ask = (k, t, sub) => q(stat(k), t, sub, yn(k));
     const seen = (e, none) => L(() => (e() && e().dir === ck.dir ? `Zuletzt ${e().name || TB.lage.FORMS[e().form]} bei ${p0(e().v ?? e().line, ck.idx)}, ${when(e().ts)}` : none));
     const far = sp ? `Mindestens ${p0(sp / TB.lage.RULE.maxCost, ck.idx)} Punkte weg, Ziel doppelt so weit` : 'Ziel doppelt so weit';
@@ -1125,7 +1125,7 @@
       ${timed ? q(stat('session'), 'Handelszeit', shut(m) ? 'Dieser Markt ist gerade zu' : sessionLine(data.now, ck.idx).join(', ')) : kind !== 'break' ? '' : q(stat('range'), 'Range abgeschlossen', `${hm(rg.start)} bis ${hm(rg.end)} Uhr in Dubai`)}
       ${q(lim, 'Tageslimit frei', st.stopReason ? LIMIT[st.stopReason] : `${st.count} von ${data.rules.maxTrades} Trades, noch ${usd(st.budget)} riskierbar`)}
       ${kind === 'pattern' ? Q.form() : ''}${TB.asks(kind, ck.form).map(k => Q[k]()).join('')}
-      ${q(stat('place'), 'Wo bist du?', 'Wird nur vermerkt', two('place', ['desk', 'Desk'], ['away', 'Unterwegs']))}
+      ${q(stat('place'), 'Wo bist du?', 'Wird nur vermerkt', two('place', ['desk', 'Desk'], ['away', 'Unterwegs'], ['phone', 'iPhone']))}
       <div class="q" style="border:0">${mark(rk)}<div class="t" style="grid-column:2/4">Wie viel riskierst du?</div><div class="wide">${[500, 1000, 1500, 2000].map(v => pick('risk', v, nf(v, 0))).join('')}<input type="number" inputmode="numeric" min="1" id="ckrisk" aria-label="Eigener Betrag in Dollar" placeholder="Betrag" value="${[500, 1000, 1500, 2000].includes(ck.risk) ? '' : ck.risk || ''}"></div></div>
       <div class="foot ${V[0]}"><div role="status"><div class="v">${V[1]}</div><div class="w">${why}</div>${seenToo}</div><div class="pair"><button class="btn ${res.verdict === 'ok' ? 'second' : ''}" data-act="done" data-v="skipped">Ausgelassen</button><button class="btn ${res.verdict === 'ok' ? '' : 'second'}" data-act="done" data-v="opened" ${ck.risk > 0 ? '' : 'disabled'}>${res.verdict === 'ok' ? 'Trade eröffnet' : 'Trotzdem eröffnet'}</button></div></div></div>`;
     el.hidden = false; el.scrollTop = top; $('#app').inert = true; ck.verdict = res.verdict; ck.why = res.no; ck.hints = res.hints;
