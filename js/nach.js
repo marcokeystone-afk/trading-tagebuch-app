@@ -6,7 +6,7 @@
   const WHYS = ['Wenig Volumen', 'Trade lief nicht an', 'Auf Break-Even raus', 'News stehen an', 'Gewinn gesichert', 'Risiko begrenzt', 'Setup nicht mehr gültig', 'Bauchgefühl'];
   /** Ausstiege, deren Grund das Tagebuch selbst kennt. */
   const KNOWN = { stop: 'Stop-Loss erreicht', trail: 'Nachgezogener Stop erreicht', target: 'Ziel erreicht', closeout: 'Von Capital.com geschlossen' };
-  const NAMES = { ein: 'Einstieg', aus: 'Ausstieg' }, MAX_PICS = 8; // Ein Bild kostet höchstens etwa 0,02 $
+  const NAMES = { ein: 'Einstieg', auf: 'Aufstocken', ab: 'Reduzieren', aus: 'Ausstieg' }, MAX_PICS = 8; // Ein Bild kostet höchstens etwa 0,02 $
   /** Wie oft von Hand geschlossen wurde, auch nur ein Teil. Bei Teilen nennt Capital.com keinen Grund, sie gelten als von Hand. */
   const hands = t => TB.sum((t.legs || [t]).map(l => (TB.isOpen(l) ? (l.exits || []).length : Math.max(0, (l.exits || []).length - 1) + (KNOWN[l.exitReason] ? 0 : 1))));
   const asks = t => hands(t) > 0;
