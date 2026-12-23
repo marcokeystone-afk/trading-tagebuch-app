@@ -56,8 +56,8 @@
   /** Der Trade davor am selben Tag, mit dem sich dieser von Hand zusammenfassen lässt. */
   const before = (t, trades) => trades.filter(x => x !== t && x.idx === t.idx && x.dir === t.dir && x.entryTs <= t.entryTs && TB.dayOf(x.entryTs) === TB.dayOf(t.entryTs)).pop() || null;
 
-  /** Lässt sich der erste Stop von Hand als Versehen markieren? Nur, wenn danach ein näherer kam und die Frist nicht schon gegriffen hat. */
-  const fixable = t => legsOf(t).some(l => !l.planTs && TB.planned(l, true) !== l);
+  /** Lässt sich der erste Stop von Hand als Versehen markieren? Nur, wenn dann ein anderer zählt als ohne Markierung. */
+  const fixable = t => legsOf(t).some(l => TB.planned(l, true).planTs !== l.planTs);
   TB.group = { fixable, build, marksOf, noteOf, gather, before, legsOf };
   if (typeof module !== 'undefined') module.exports = TB.group;
 })(typeof window !== 'undefined' ? window : globalThis);
