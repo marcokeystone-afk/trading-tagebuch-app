@@ -120,14 +120,15 @@
   }
   /** Korrekturfrist (Marco, 23.12.2026): Wird der Stop in den ersten 5 Minuten nach dem Einstieg näher gesetzt, zählt der neue als geplanter Stop, und das Risiko schrumpft im selben Verhältnis.
       Ab dem ersten Schritt weiter weg oder ohne Stop gilt die Frist nicht mehr. Ein Stop fast am Einstieg ist keine Korrektur, sondern Absicherung (eigene Annahme: unter 0,05 % des Kurses).
-      stops bleibt vollständig, planTs nennt den Zeitpunkt der Korrektur. */
+      stops bleibt vollständig, planTs nennt den Zeitpunkt der Korrektur. mistake: Marco hat den ersten Stop von Hand als Versehen markiert, dann zählt der erste nähere ohne Frist. */
   const FIX = 5 * MIN, FIX_NEAR = 0.0005;
-  function planned(t) {
+  function planned(t, mistake) {
     if (t.stop == null || t.planTs || !(t.stops && t.stops.length > 1)) return t;
-    const s = t.dir === 'long' ? 1 : -1, first = s * (t.entry - t.stop); let dist = first, hit = null;
+    const s = t.dir === 'long' ? 1 : -1, first = s * (t.entry - t.stop), gap = x => (x.level == null ? Infinity : s * (t.entry - x.level)); let dist = first, hit = null, until = t.entryTs + FIX;
+    if (mistake === true) { const x = t.stops.find(x => gap(x) < first && gap(x) >= t.entry * FIX_NEAR); if (x) until = Math.max(until, x.ts + FIX); }
     for (const x of t.stops) {
-      const d = x.level == null ? Infinity : s * (t.entry - x.level);
-      if (x.ts > t.entryTs + FIX || d > dist || d < t.entry * FIX_NEAR) break;
+      const d = gap(x);
+      if (x.ts > until || d > dist || d < t.entry * FIX_NEAR) break;
       if (d < dist) { dist = d; hit = x; }
     }
     return hit ? { ...t, stop: hit.level, risk: t.risk == null ? t.risk : Math.round(t.risk * dist / first * 100) / 100, planTs: hit.ts } : t;
@@ -304,7 +305,7 @@
     return [head.join(';'), ...rows].join('\r\n') + '\r\n';
   }
 
-  const VERSION = '0.28.0'; // Gleich in Directory.Build.props und sw.js, ein Test prüft das
+  const VERSION = '0.29.0'; // Gleich in Directory.Build.props und sw.js, ein Test prüft das
   root.TB = root.TB || {};
   Object.assign(root.TB, { VERSION, market, DUBAI, AMS, MIN, DAY, DEFAULT_RULES, BREAKS, WHERE, ENTRIES, ASK, early, asks, TIMED, FRESH, steps, planned, stopsOf, stopWay, partial, STOPS, TREND, PLACE, SEEN, SPOT, trendOf, placeOf, seenOf, spotOf, TIMES, HOURS, hours, session, tradable, parts, dayOf, zoned, asiaRange, addDays, weekday, monday, isOpen, rOf, findBreaks, stats, t95, drawdown, roi, confidence, groupBy, periodFrom, dayState, check, csv, sum, mean });
   if (typeof module !== 'undefined') module.exports = root.TB;

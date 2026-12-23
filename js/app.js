@@ -821,6 +821,17 @@
     const leg = (l, i) => `<div><span><b>${lots(l)}</b> um ${hm(l.entryTs)} Uhr zu ${px(l.entry)}<br><span class="soft small">${TB.isOpen(l) ? 'noch offen' : `Ausstieg ${hm(l.exitTs)} Uhr zu ${px(l.exit)}`}, Stop ${px(l.stop)}${parts(l)}</span></span><span class="r"><b class="num">${usds(TB.isOpen(l) ? l.openNet : l.net)}</b>${i ? `<br><button type="button" class="link" data-act="split" data-v="${esc(l.id)}">Abtrennen</button>` : ''}</span></div>`;
     return `<section class="card"><h2>${many ? `Ein Trade aus ${legs.length} Positionen` : 'Position'}</h2><div class="rows">${legs.map(leg).join('')}</div>${prev ? `<div class="chips" style="margin-top:12px"><button type="button" class="btn second" data-act="join" data-id="${esc(t.id)}" data-v="${esc(prev.id)}">Mit dem Trade von ${hm(prev.entryTs)} Uhr zusammenfassen</button></div>` : ''}</section>`;
   }
+  /** Der Stop, der jetzt gilt, wenn er vom geplanten abweicht. */
+  function stopNow(t) {
+    const l = TB.group.legsOf(t).filter(TB.isOpen), v = l.map(x => (x.stops && x.stops.length ? x.stops[x.stops.length - 1].level : x.stop)); if (!l.length || (l.every((x, i) => x.stop === v[i]) && !t.legs)) return '';
+    const n = v.includes(null) || v.includes(undefined) ? null : TB.sum(l.map((x, i) => v[i] * x.size)) / TB.sum(l.map(x => x.size)); if (n !== null && t.stop != null && Math.abs(n - t.stop) < 1e-6) return '';
+    return `<div><span>Stop jetzt${l.length > 1 ? ' im Schnitt' : ''}</span><b class="num">${n === null ? 'nicht überall gesetzt' : px(n)}</b></div>`;
+  }
+  /** Rückfall, wenn die Korrekturfrist nicht greift, etwa weil der neue Stop erst später gesehen wurde. */
+  function stopFix(t) {
+    const on = !!(data.marks[t.id] || {}).fix; if (!on && !TB.group.fixable(t)) return '';
+    return `<div class="chips" style="margin-top:12px"><button type="button" class="pick" data-act="stopfix" data-id="${esc(t.id)}" aria-pressed="${on}">Erster Stop war ein Versehen</button></div><p class="soft small" style="margin-top:8px">${on ? 'Risiko und Regeln rechnen mit dem korrigierten Stop.' : 'Tippe darauf, wenn du ihn nur falsch eingegeben hattest. Dann zählt der erste nähere Stop danach.'}</p>`;
+  }
   /** Was während des Trades geschah: Einstiege, Stop, Ziel, Teilausstiege. */
   function vCourse(t) {
     const day = TB.dayOf(t.entryTs), l = TB.steps(t), at = ts => `${TB.dayOf(ts) === day ? '' : `${short(TB.dayOf(ts))} `}${hm(ts)}`, s = t.dir === 'long' ? 1 : -1, tol = t.stop == null ? 0 : Math.abs(t.entry - t.stop) * 0.1;
@@ -882,7 +893,7 @@
       <dl class="kpis card">${cell('Ergebnis in R', op ? 'offen' : rr(TB.rOf(t)), t.risk || op ? '' : t.stop != null ? 'Das Risiko ließ sich nicht berechnen' : 'Capital.com nennt keinen Stop')}${cell('Größe', lots(t), lotsOf(t))}${cell('Risiko', usd(t.risk))}${cell('Zwischendurch im Plus', op ? 'offen' : usds(t.mfe), t.legs && t.mfe != null ? 'höchstens, Positionen addiert' : '')}${cell('Zwischendurch im Minus', op ? 'offen' : usd(neg(t.mae)), t.legs && t.mae != null ? 'höchstens, Positionen addiert' : '')}${cell('Dauer', op ? 'offen' : dur((t.exitTs - t.entryTs) / TB.MIN))}</dl>
       ${K ? vPics(id) : ''}
       <div class="three"><section class="card"><h2>Bewertung</h2>${rating(t)}<p class="soft small" style="margin-top:12px">Welcher Einstieg war es?</p>${setupPick(t)}<div style="margin-top:12px">${b.length ? b.map(x => `<span class="tag">${TB.BREAKS[x]}</span>`).join('') : '<span class="tag ok">Alle Regeln eingehalten</span>'}</div></section>
-      <section class="card"><h2>Kurse</h2><div class="rows"><div><span>Einstieg${t.legs ? ' im Schnitt' : ''}</span><b class="num">${px(t.entry)}</b></div><div><span>Stop${t.legs ? ' im Schnitt' : ''}</span><b class="num">${px(t.stop)}</b></div><div><span>Ausstieg${t.legs ? ' im Schnitt' : ''}</span><b class="num">${op ? 'offen' : px(t.exit)}</b></div><div><span>Spread, geschätzt</span><b class="num">${usd(neg(t.spreadCost))}</b></div></div></section>
+      <section class="card"><h2>Kurse</h2><div class="rows"><div><span>Einstieg${t.legs ? ' im Schnitt' : ''}</span><b class="num">${px(t.entry)}</b></div><div><span>Stop${t.legs ? ' im Schnitt' : ''}</span><b class="num">${px(t.stop)}</b></div>${stopNow(t)}<div><span>Ausstieg${t.legs ? ' im Schnitt' : ''}</span><b class="num">${op ? 'offen' : px(t.exit)}</b></div><div><span>Spread, geschätzt</span><b class="num">${usd(neg(t.spreadCost))}</b></div></div>${stopFix(t)}</section>
       <section class="card"><h2>Notiz</h2><div class="chips" style="margin:12px 0"><button type="button" class="pick" data-act="mark" data-id="${id}" data-k="signal" data-v="yes" aria-pressed="${!!(data.marks[id] || {}).signal}">Signal</button>${[...new Set([...TAGS, ...n.tags])].map(x => `<button type="button" class="pick" data-act="tag" data-id="${id}" data-v="${esc(x)}" aria-pressed="${n.tags.includes(x)}">${esc(x)}</button>`).join('')}</div><textarea id="note" data-id="${id}" aria-label="Notiz" placeholder="Was hast du gesehen, was hast du gefühlt?">${esc(n.text)}</textarea></section></div>
       ${K ? `<div class="two">${vCourse(t)}${vFacts(t)}</div>${vExits(t)}${vLegs(t)}` : ''}
     </div>`;
@@ -1206,6 +1217,7 @@
     picart: v => { const p = user.pics[v]; if (!p) return; if (p.art === 'ein') p.art = 'aus'; else if (p.art === 'aus') delete p.art; else p.art = 'ein'; save(); },
     // Von Hand zusammenfassen gilt für jede Position des späteren Trades, trennen nur für die eine
     join: (v, d) => { for (const l of TB.group.legsOf(byId(d.id))) (user.marks[l.id] ||= {}).join = v; save(); refresh(); location.replace('#trade-' + byId(v).id); },
+    stopfix: (v, d) => { const t = byId(d.id), on = !!(data.marks[d.id] || {}).fix; for (const l of TB.group.legsOf(t)) (user.marks[l.id] ||= {}).fix = on ? null : 'yes'; save(); },
     split: v => { (user.marks[v] ||= {}).join = v; save(); },
     assign: (v, d) => { gather(d.id); (user.marks[d.id] ||= {}).setup = v; ui.assigned = d.id; save(); },
     tag: (v, d) => { gather(d.id); const n = user.notes[d.id] ||= { text: '', tags: [] }; n.tags = n.tags.includes(v) ? n.tags.filter(x => x !== v) : [...n.tags, v]; save(); },
