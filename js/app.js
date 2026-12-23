@@ -157,7 +157,7 @@
   const spreadOf = idx => (K ? K.spread[idx] : S.IDX[idx].spread);
 
   // ── Abgleich zwischen PC und iPhone ──
-  const ready = () => (host ? link.account && link.paired : hosted && Y.phone.pairing() && Y.phone.signedIn()), mine = () => JSON.stringify({ v: 1, sent: Date.now(), entries, app: TB.VERSION, ...(host ? { login: !!acct.login || !!K } : {}), ...(host && K ? { konto: { ...K.pack(Date.now(), slimLage), test, insight, reports, facts: slimFacts(Date.now()), exits } } : {}) });
+  const ready = () => (host ? link.account && link.paired : hosted && Y.phone.pairing() && Y.phone.signedIn()), mine = () => JSON.stringify({ v: 1, sent: Date.now(), entries, app: TB.VERSION, ...(host ? { login: !!acct.login || !!K } : {}), ...(host && K ? { konto: { ...K.pack(Date.now(), slimLage), test, insight, reports, facts: slimFacts(Date.now()), exits, earlier: earlier && earlier.found } } : {}) });
   function take(theirs) {
     const all = Y.merge(entries, theirs.entries), changed = JSON.stringify(Y.flatten(Y.expand(all, ''))) !== JSON.stringify(Y.flatten(Y.expand(entries, '')));
     entries = all; store(ENTRIES, entries);
@@ -310,7 +310,6 @@
     const legs = TB.group.legsOf(t).filter(TB.isOpen), l = K.candles(t.idx, data.now - 6 * 60 * TB.MIN, data.now, false), last = l && l[l.length - 1];
     return { t, idx: t.idx, dir: t.dir, stops: legs.map(x => (x.stops && x.stops.length ? x.stops[x.stops.length - 1].level : x.stop) ?? null), net: t.openNet, price: last && data.now - last.ts < 15 * TB.MIN ? last.c + (t.dir === 'short' ? K.spread[t.idx] || 0 : 0) : null };
   });
-  const comingUp = l => { const m = new Map(); for (const o of l) for (const e of W.upcoming(o.idx, data.now)) m.set(e.key, { e, l: [...((m.get(e.key) || {}).l || []), o] }); return [...m.values()].sort((a, b) => a.e.ts - b.e.ts); };
   /** Bewegungen der letzten 24 Stunden, seit der Trade offen ist. Nur fertige Kerzen zählen. */
   const strong = l => [...new Set(l.map(o => o.idx))].flatMap(idx => {
     const mine = l.filter(o => o.idx === idx), from = Math.max(data.now - TB.DAY, Math.min(...mine.map(o => o.t.entryTs))), b = K.candles(idx, from - W.SPAN, data.now, false), lim = b && b.length ? limitsOf(idx) : null;
@@ -319,19 +318,47 @@
   /** Meldet am PC über Windows, was gerade ansteht oder geschieht. */
   function remindWatch() {
     if (!host || !K) return false;
-    const l = openNow(), news = []; if (!l.length) return false;
-    for (const x of comingUp(l)) { const b = W.due(x.e, data.now), k = `${x.e.key}/${b}`; if (b !== null && !told.has(k)) { told.add(k); news.push(W.eventText(x.e, x.l, data.now)); } }
-    for (const x of strong(l)) { const k = `bewegung/${x.l[0].idx}`; if (data.now - x.m.ts < NEAR && !(data.now - (movedAt[k] || 0) < W.PAUSE)) { movedAt[k] = x.m.ts; news.push(W.moveText(x.m, x.l)); } }
-    if (news.length) tell({ type: 'remind', title: news.length > 1 ? `${news.length} Hinweise zu offenen Trades` : news[0].title, text: news.map(n => (news.length > 1 ? n.title + '. ' : '') + n.text).join('\n') });
+    const l = openNow(), news = W.eventNews(l, data.now, k => told.has(k), k => told.add(k));
+    for (const x of strong(l)) { const k = `bewegung/${x.l[0].idx}`; if (data.now - x.m.ts < NEAR && !(data.now - (movedAt[k] || 0) < W.PAUSE)) { movedAt[k] = x.m.ts; news.push(W.moveText(x.m, x.l)); if (ki.login) { const o = x.l[0], id = `${o.idx}/${x.m.ts}`; reasons.set(id, null); tell({ type: 'grund', id, text: W.reasonText({ idx: o.idx, d: x.m.d, price: K.candles(o.idx, data.now - TB.DAY, data.now, false).at(-1).c, ts: x.m.ts }) }); } } }
+    if (news.length) tell({ type: 'remind', title: news.length > 1 ? `${news.length} Hinweise` : news[0].title, text: news.map(n => (news.length > 1 ? n.title + '. ' : '') + n.text).join('\n') });
     return news.length > 0;
   }
-  const movedAt = {};
+  const movedAt = {}, reasons = new Map();
+  /** Antwort der KI auf die Suche nach dem Grund. Gilt nur mit Quelle und ohne Rat. */
+  function gotReason(m) {
+    Object.assign(ki, m.ki); let r = null; try { r = m.result && W.pick(JSON.parse(m.result)); } catch { /* unlesbar: ohne Grund */ }
+    if (!r || !reasons.has(m.id)) return; const n = W.reasonNote(m.id.split('/')[0], r); reasons.set(m.id, n); tell({ type: 'remind', ...n }); if (route()[0] === 'heute') redraw();
+  }
+  const watchRow = (a, b, c) => `<div><span><b>${esc(a)}</b><br><span class="soft small">${esc(b)}</span></span><span class="soft small num">${c}</span></div>`;
+  // Bewegungen nach früheren gleichen Terminen (frueher.js): Der PC zählt sie einmal am Tag aus seinen Kursen aus, das iPhone bekommt das Ergebnis mit dem Abgleich
+  const EARLIER = 'tagebuch333.frueher'; let earlier = host ? load(EARLIER, null) : null, earlierAsked = '';
+  function askEarlier() {
+    if (!host || !K) return; const key = `${TB.VERSION}/${today}/${IDXS.map(i => (K.history[i] ? K.history[i].from : 0)).join('/')}`;
+    if (earlierAsked === key || (earlier && earlier.key === key)) return;
+    earlierAsked = key; tell({ type: 'frueher', times: [...new Set(Object.values(TB.frueher.times(Date.now())).flat())] });
+  }
+  function gotEarlier(m) {
+    let found; try { found = TB.frueher.collect(JSON.parse(m.text), Date.now()); } catch { return; } // Unlesbar: der alte Stand bleibt, morgen neu
+    earlier = { key: earlierAsked, found }; store(EARLIER, earlier); soon(); if (route()[0] === 'heute') redraw();
+  }
+  /** Was die Märkte in der Stunde nach früheren gleichen Terminen taten, und bei offenem Trade, wie oft das bis zum Stop reichte. */
+  function vEarlier(e, open) {
+    const F = TB.frueher, found = host ? earlier && earlier.found : K.earlier, last = idx => { const l = K.candles(idx, data.now - 4 * TB.DAY, data.now, false); return l && l.length ? l[l.length - 1].c : null; };
+    const l = W.affects(e).map(idx => { const s = F.stats(found, idx, e.key, last(idx)); return s && F.usualText(s, idx); }).filter(Boolean); if (!l.length) return '';
+    const stops = e.ts > data.now ? open.filter(o => !e.not.includes(o.idx)).map(o => { const r = F.toStop(found, e.key, o); return r && F.stopText(r, o); }).filter(Boolean) : [];
+    return `<div class="earlier"><span class="soft small">${stops.map(x => `<b>${esc(x)}</b><br>`).join('')}In der Stunde danach, bei früheren Terminen:<br>${l.map(esc).join('<br>')}</span></div>`;
+  }
+  /** Termine des Tages, jeden Morgen neu, auch zum Anhören. */
+  function vDay() {
+    if (!K) return '';
+    const { today: l, next } = W.agenda(today), open = openNow(), names = e => (e.not.includes('GOLD') ? 'DAX' : W.affects(e).map(TB.market).join(', '));
+    return `<section class="card" id="termine"><h2>Termine heute</h2>${l.length ? `<div class="rows">${l.map(e => watchRow(e.title, names(e), `${hm(e.ts)}${e.ts <= data.now ? '<br>vorbei' : ''}`) + vEarlier(e, open)).join('')}</div>` : `<p class="soft">${next ? `Heute steht kein wichtiger Termin an. Der nächste ist am ${full(TB.dayOf(next.ts))} um ${hm(next.ts)} Uhr: ${esc(next.title)}.` : 'Die Terminliste ist abgelaufen und braucht ein Update.'}</p>`}<div class="chips" style="margin-top:12px">${ear('termine', 'Anhören')}</div>${speaking || !speakError ? '' : earError()}</section>`;
+  }
   function vWatch() {
     if (!K) return '';
-    const l = openNow(), sent = ((guard.state || {}).log || []).filter(x => data.now - x.ts < TB.DAY); if (!l.length && !sent.length) return '';
-    const names = x => [...new Set(x.map(o => TB.market(o.idx)))].join(', '), line = (a, b, c) => `<div><span><b>${esc(a)}</b><br><span class="soft small">${esc(b)}</span></span><span class="soft small num">${c}</span></div>`;
-    const events = comingUp(l).map(x => line(x.e.title, names(x.l), `${TB.dayOf(x.e.ts) === today ? '' : 'morgen '}${hm(x.e.ts)}`)), moves = sent.length ? [] : strong(l).reverse().map(x => { const t = W.moveText(x.m, x.l); return line(t.title, t.text.split(' Offen:')[0], hm(x.m.ts)); });
-    return `<section class="card" id="wache"><h2>Zu deinen offenen Trades</h2><div class="rows">${events.join('')}${sent.map(x => line(x.title, x.text, hm(x.ts))).join('')}${moves.join('')}</div>${events.length || !l.length ? '' : `<p class="soft small">${data.now > W.END ? 'Die Terminliste ist abgelaufen und braucht ein Update.' : 'In den nächsten 24 Stunden steht kein großer Termin an.'}</p>`}</section>`;
+    const l = openNow(), sent = ((guard.state || {}).log || []).filter(x => data.now - x.ts < TB.DAY), moves = sent.length ? [] : strong(l).reverse().map(x => { const t = W.moveText(x.m, x.l), r = reasons.get(`${x.l[0].idx}/${x.m.ts}`); return watchRow(t.title, t.text.split(' Offen:')[0], hm(x.m.ts)) + (r ? watchRow(r.title, r.text, hm(x.m.ts)) : ''); });
+    if (!sent.length && !moves.length) return '';
+    return `<section class="card" id="wache"><h2>${l.length ? 'Zu deinen offenen Trades' : 'Letzte Meldungen'}</h2><div class="rows">${sent.map(x => watchRow(x.title, x.text, hm(x.ts))).join('')}${moves.join('')}</div></section>`;
   }
   // ── KI-Assistent: Das Programm rechnet, die KI liest nur die Zusammenfassung. Er läuft auf dem PC, das iPhone zeigt das Ergebnis und stellt nur eigene Fragen (direkt.js) ──
   const KI = 'tagebuch333.ki.verhalten'; let ki = { ...(host ? window.TB_HOST.ki || {} : hosted ? TB.direkt.status() : {}) }, insight = host ? load(KI, null) : null, kiNext = 0;
@@ -355,6 +382,7 @@
   function linesOf(key) {
     const r = host ? insight : K && K.insight, [k, i] = key.split(':');
     if (k === 'probe') return ['Hallo. So klinge ich, wenn ich dir deine Auswertung vorlese. Die Zahlen rechnet das Tagebuch, ich lese sie nur vor.'];
+    if (k === 'termine') return TB.vorlesen.answer(W.briefing(today, data.now).join(' '));
     if (k === 'antwort') return TB.vorlesen.answer(talk[i].a);
     if (k === 'woche') { const x = reportsNow()[i], R = TB.bericht.RULES; return TB.vorlesen.week(x, R[x.rule].text, x.kept && R[x.kept.rule] ? `${R[x.kept.rule].text} ${TB.bericht.said(x.kept)}` : null); }
     return k === 'punkt' ? TB.vorlesen.finding(r.findings[i]) : TB.vorlesen[k === 'kurz' ? 'brief' : 'insight'](r);
@@ -519,6 +547,8 @@
     if (m.step === 'ohrladen') { chat.load = m.prozent; return redraw(); }
     if (m.step === 'gehoert') return heard(m);
     if (m.step === 'ki') { Object.assign(ki, m.ki); return redraw(); }
+    if (m.step === 'grund') return gotReason(m);
+    if (m.step === 'frueher') return gotEarlier(m);
     if (m.step === 'kiantwort') return gotInsight(m);
     if (m.step === 'ton') return gotTone(m);
     if (m.step === 'stimme') { Object.assign(vox, m.stimme); return draw(); }
@@ -561,7 +591,7 @@
   function tookKonto(m) {
     const was = data, had = !!K, r = route(), one = () => r[0] === 'trade' && JSON.stringify([byId(r[1]), data.marks[(byId(r[1]) || {}).id]]), before = one();
     if (m.snapshot) { takeSnapshot(JSON.parse(m.snapshot)); refresh(); record(); replay(); placePics(); if (!remindWarn() && !remindWatch()) remindPics(); soon(); } // Eine Meldung nach der anderen, die Erinnerung ans Bild kommt sonst mit dem nächsten Stand
-    autoKi();
+    autoKi(); askEarlier();
     if (!had && K) { resetPeriods(); refresh(); return ck ? closeSheet() || draw() : draw(); }
     if (r[0] !== 'trade' || before !== one() || $('#price.wait')) redraw(); else stamp();
     announce();
@@ -691,7 +721,7 @@
         <section class="card"><svg id="day" class="g" role="img" aria-label="Tagesverlauf mit Asia-Range und Ergebnissen"></svg></section>
         <div class="late">${vLage()}</div>
       </div><div class="col">
-        ${vWarn()}${vWatch()}${vNews(true)}${vRule()}${vPicBox()}${rate.map(t => `<section class="card"><div class="bar-top" style="margin-bottom:2px"><h2 style="margin:0">Wie lief dieser Trade?</h2>${unrated.length > 1 ? `<span class="soft small">danach noch ${unrated.length - 1}</span>` : ''}</div><div class="bar-top"><a class="soft" href="#trade-${t.id}">${name(t)}, ${hm(t.entryTs)} Uhr, ${lots(t)}</a><b class="num">${usds(t.net)}</b></div>${rating(t)}</section>`).join('')}
+        ${vDay()}${vWarn()}${vWatch()}${vNews(true)}${vRule()}${vPicBox()}${rate.map(t => `<section class="card"><div class="bar-top" style="margin-bottom:2px"><h2 style="margin:0">Wie lief dieser Trade?</h2>${unrated.length > 1 ? `<span class="soft small">danach noch ${unrated.length - 1}</span>` : ''}</div><div class="bar-top"><a class="soft" href="#trade-${t.id}">${name(t)}, ${hm(t.entryTs)} Uhr, ${lots(t)}</a><b class="num">${usds(t.net)}</b></div>${rating(t)}</section>`).join('')}
         ${open.length ? `<section class="card"><h2>Offen</h2><div class="rows">${open.map(t => `<a href="#trade-${t.id}"><span><b>${name(t)}</b><br><span class="soft small">${lots(t)} seit ${hm(t.entryTs)} Uhr, Risiko ${usd(t.risk)}</span></span><b class="num">${usds(t.openNet)}</b></a>`).join('')}</div></section>` : ''}
         ${data.opened.length ? `<section class="card"><h2>Von dir bestätigt</h2><div class="rows">${data.opened.map(c => `<div><span><b>${esc(TB.market(c.idx))} ${c.dir === 'long' ? 'Long' : 'Short'}</b><br><span class="soft small">Risiko ${usd(c.risk)}, wartet auf ${trip.login ? 'Capital.com' : 'den PC'}</span></span><button class="link" data-act="undo" data-v="${esc(c.id)}">Entfernen</button></div>`).join('')}</div></section>` : ''}
         ${others.length ? `<section class="card"><h2>${rate.length ? 'Weitere Trades heute' : 'Trades heute'}</h2><div class="rows">${others.map(row).join('')}</div></section>` : ''}
@@ -1008,7 +1038,7 @@
   function vGuard() {
     if (!hosted || !Y.phone.pairing()) return '';
     const p = t => `<p class="soft">${t}</p>`, bad = t => (t ? `<p class="neg" role="alert">${esc(t)}</p>` : ''), btn = (a, l, second) => `<button type="button" class="btn ${second ? 'second' : ''}" data-act="${a}" ${guard.busy ? 'disabled' : ''}>${l}</button>`, s = guard.state, typed = guard.typed || {}, head = '<section class="card abgleich" id="dienst"><h2>Meldungen unterwegs</h2>';
-    if (!guard.linked) return `${head}${p('Dein eigener Dienst im Internet prüft jede Minute deine offenen Trades. Er meldet große Termine und ungewöhnliche Bewegungen, auch wenn das Tagebuch geschlossen und der PC aus ist.')}<input type="text" id="gurl" aria-label="Adresse des Dienstes" placeholder="Adresse des Dienstes" autocomplete="off" autocapitalize="off" spellcheck="false" value="${esc(typed.gurl)}"><input type="password" id="gpass" aria-label="Kennwort des Dienstes" placeholder="Kennwort des Dienstes" autocomplete="off" value="${esc(typed.gpass)}"><div class="chips">${btn('glink', guard.busy ? 'Verbindet …' : 'Verbinden')}</div>${bad(guard.formError)}</section>`;
+    if (!guard.linked) return `${head}${p('Dein eigener Dienst im Internet prüft jede Minute deine offenen Trades. Er meldet dazu ungewöhnliche Bewegungen und vor großen Terminen auch ohne offenen Trade, selbst wenn das Tagebuch geschlossen und der PC aus ist.')}<input type="text" id="gurl" aria-label="Adresse des Dienstes" placeholder="Adresse des Dienstes" autocomplete="off" autocapitalize="off" spellcheck="false" value="${esc(typed.gurl)}"><input type="password" id="gpass" aria-label="Kennwort des Dienstes" placeholder="Kennwort des Dienstes" autocomplete="off" value="${esc(typed.gpass)}"><div class="chips">${btn('glink', guard.busy ? 'Verbindet …' : 'Verbinden')}</div>${bad(guard.formError)}</section>`;
     const lost = s && !s.here, old = s && s.ok && Date.now() - s.ok > 10 * TB.MIN;
     return `${head}${!s ? p(guard.busy ? 'Fragt den Dienst …' : 'Verbunden.') : s.missing.length ? `<p class="note">Bei Cloudflare fehlt noch: ${s.missing.map(esc).join(', ')}.</p>` : lost ? '<p class="note">Meldungen kommen auf diesem iPhone noch nicht an. Schalte sie ein.</p>' : s.error ? `<p class="note">${esc(s.error)}${s.ok ? ` Zuletzt geprüft: ${when(s.ok)}.` : ''}</p>` : old ? `<p class="note">Der Dienst hat seit ${when(s.ok)} nichts mehr geprüft.</p>` : p(s.ok ? `Läuft. Zuletzt geprüft: ${when(s.ok)}, ${pl(s.open.length, 'offener Trade', 'offene Trades')}.` : 'Eingeschaltet. Die erste Prüfung kommt in der nächsten Minute.')}
       ${s && !s.missing.length ? p(s.ki ? `Den Grund einer Bewegung sucht die KI. Diesen Monat verbraucht: ${n1(s.spent)} $ von ${nf(s.limit, 0)} $.` : 'Den Grund einer Bewegung sucht die KI erst, wenn du bei Cloudflare KI_SCHLUESSEL einträgst.') : ''}
