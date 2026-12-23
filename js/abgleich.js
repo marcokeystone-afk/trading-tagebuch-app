@@ -63,7 +63,7 @@
       if (kind === 'note' && (k === 'text' ? typeof v === 'string' : Array.isArray(v))) (user.notes[id] ||= { text: '', tags: [] })[k] = k === 'text' ? v : v.map(String);
       if (kind === 'check' && typeof v === 'object' && v.id === id) user.checks.push(v);
       if (kind === 'bild' && typeof v === 'object' && /^[\w-]{1,60}$/.test(v.trade) && Number.isFinite(v.ts)) user.pics[id] = { trade: v.trade, ts: v.ts, ...(v.art === 'ein' || v.art === 'aus' ? { art: v.art } : {}), ...(/^[A-Z][A-Z0-9.:!_]{1,24}$/.test(v.sym) ? { sym: v.sym } : {}) };
-      if (kind === 'idee' && (v === 'watch' || v === 'drop')) user.ideas[id] = v;
+      if (kind === 'idee' && v === 'on') user.ideas[id] = v;
       if (kind === 'rule' && Number.isInteger(v) && v >= 1 && !(id === 'maxStops' && oldStop(entries[p]))) user.rules[id] = v;
     }
     user.checks.sort((a, b) => a.ts - b.ts || (a.id < b.id ? -1 : 1));
