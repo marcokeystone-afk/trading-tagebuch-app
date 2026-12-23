@@ -110,7 +110,7 @@
     }, raw = [];
     for (const l of legs(t)) {
       raw.push([l.entryTs, 'in', { level: l.entry, size: l.size }]);
-      for (const [k, list] of [['stop', l.stops], ['target', l.targets]]) (list || []).forEach((x, i) => raw.push([x.ts, k, { level: x.level, was: i ? list[i - 1].level : undefined }]));
+      for (const [k, list] of [['stop', l.stops], ['target', l.targets]]) (list || []).forEach((x, i) => raw.push([x.ts, k, { level: x.level, was: i ? list[i - 1].level : undefined, fixed: k === 'stop' && !!l.planTs && i > 0 && x.ts === l.planTs }]));
       for (const x of l.exits || (l.exitTs == null ? [] : [{ ts: l.exitTs, level: l.exit, size: l.size }])) raw.push([x.ts, 'out', { level: x.level, size: x.size }]);
     }
     const rank = { in: 0, stop: 1, target: 2, out: 3 };
@@ -118,11 +118,27 @@
     const outs = all.filter(e => e.kind === 'out'); outs.slice(0, isOpen(t) ? undefined : -1).forEach(e => { e.kind = 'part'; });
     return all;
   }
+  /** Korrekturfrist (Marco, 23.12.2026): Wird der Stop in den ersten 5 Minuten nach dem Einstieg näher gesetzt, zählt der neue als geplanter Stop, und das Risiko schrumpft im selben Verhältnis.
+      Ab dem ersten Schritt weiter weg oder ohne Stop gilt die Frist nicht mehr. Ein Stop fast am Einstieg ist keine Korrektur, sondern Absicherung (eigene Annahme: unter 0,05 % des Kurses).
+      stops bleibt vollständig, planTs nennt den Zeitpunkt der Korrektur. */
+  const FIX = 5 * MIN, FIX_NEAR = 0.0005;
+  function planned(t) {
+    if (t.stop == null || t.planTs || !(t.stops && t.stops.length > 1)) return t;
+    const s = t.dir === 'long' ? 1 : -1, first = s * (t.entry - t.stop); let dist = first, hit = null;
+    for (const x of t.stops) {
+      const d = x.level == null ? Infinity : s * (t.entry - x.level);
+      if (x.ts > t.entryTs + FIX || d > dist || d < t.entry * FIX_NEAR) break;
+      if (d < dist) { dist = d; hit = x; }
+    }
+    return hit ? { ...t, stop: hit.level, risk: t.risk == null ? t.risk : Math.round(t.risk * dist / first * 100) / 100, planTs: hit.ts } : t;
+  }
+  /** Der Verlauf des Stops ab dem geplanten Stop, ohne den korrigierten Irrtum davor. */
+  const stopsOf = l => (l.stops || []).filter(x => !l.planTs || x.ts >= l.planTs);
   /** Umgang mit dem Stop. be: Einstieg erreicht, trail: in den Gewinn gezogen, wide: vom Einstieg weiter weg gesetzt, tight: näher heran, same: unverändert, none: nie einer bekannt.
       Bei mehreren Positionen zählt der Schritt, der am weitesten ging. Weiter weg geht vor, weil es das Risiko erhöht hat. */
   function stopWay(t) {
     const way = legs(t).map(l => {
-      const s = l.dir === 'long' ? 1 : -1, v = (l.stops || []).map(x => x.level);
+      const s = l.dir === 'long' ? 1 : -1, v = stopsOf(l).map(x => x.level);
       if (!v.length) return l.stop == null ? 'none' : 'same';
       const d = v.map(x => (x == null ? -Infinity : s * (x - l.entry))), first = Math.abs(l.entry - (l.stop ?? v[0])), tol = first * 0.1, best = Math.max(...d);
       if (d.some((x, i) => i && x < Math.min(...d.slice(0, i)) - tol)) return 'wide';
@@ -288,8 +304,8 @@
     return [head.join(';'), ...rows].join('\r\n') + '\r\n';
   }
 
-  const VERSION = '0.26.0'; // Gleich in Directory.Build.props und sw.js, ein Test prüft das
+  const VERSION = '0.27.0'; // Gleich in Directory.Build.props und sw.js, ein Test prüft das
   root.TB = root.TB || {};
-  Object.assign(root.TB, { VERSION, market, DUBAI, AMS, MIN, DAY, DEFAULT_RULES, BREAKS, WHERE, ENTRIES, ASK, early, asks, TIMED, FRESH, steps, stopWay, partial, STOPS, TREND, PLACE, SEEN, SPOT, trendOf, placeOf, seenOf, spotOf, TIMES, HOURS, hours, session, tradable, parts, dayOf, zoned, asiaRange, addDays, weekday, monday, isOpen, rOf, findBreaks, stats, t95, drawdown, roi, confidence, groupBy, periodFrom, dayState, check, csv, sum, mean });
+  Object.assign(root.TB, { VERSION, market, DUBAI, AMS, MIN, DAY, DEFAULT_RULES, BREAKS, WHERE, ENTRIES, ASK, early, asks, TIMED, FRESH, steps, planned, stopsOf, stopWay, partial, STOPS, TREND, PLACE, SEEN, SPOT, trendOf, placeOf, seenOf, spotOf, TIMES, HOURS, hours, session, tradable, parts, dayOf, zoned, asiaRange, addDays, weekday, monday, isOpen, rOf, findBreaks, stats, t95, drawdown, roi, confidence, groupBy, periodFrom, dayState, check, csv, sum, mean });
   if (typeof module !== 'undefined') module.exports = root.TB;
 })(typeof window !== 'undefined' ? window : globalThis);

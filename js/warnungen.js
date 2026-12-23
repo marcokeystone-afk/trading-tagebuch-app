@@ -10,7 +10,7 @@
   function widened(t) {
     const out = [];
     for (const l of legsOf(t)) {
-      const s = l.dir === 'long' ? 1 : -1, v = l.stops || [], d = v.map(x => (x.level == null ? -Infinity : s * (x.level - l.entry)));
+      const s = l.dir === 'long' ? 1 : -1, v = TB.stopsOf(l), d = v.map(x => (x.level == null ? -Infinity : s * (x.level - l.entry)));
       if (!v.length) continue;
       const tol = Math.abs(l.entry - (l.stop ?? v[0].level ?? l.entry)) * 0.1;
       d.forEach((x, i) => { if (i && x < Math.min(...d.slice(0, i)) - tol) out.push({ ts: v[i].ts, gone: v[i].level == null }); });
