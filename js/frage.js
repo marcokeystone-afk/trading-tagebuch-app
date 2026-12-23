@@ -6,7 +6,7 @@
   const STOP = { wide: 'Stop weiter weg gesetzt oder entfernt', trail: 'Stop in den Gewinn gezogen', be: 'Stop auf den Einstieg gezogen', tight: 'Stop näher herangezogen', same: 'Stop unverändert', none: 'kein Stop bekannt' };
   const two = n => String(n).padStart(2, '0'), date = d => d.split('-').reverse().join('.');
 
-  /** x: { rules, breaks, noteOf } wie in verhalten.js, dazu marks mit dem Ort und rule: die Regel dieser Woche in Worten oder null. */
+  /** x: { rules, breaks, noteOf } wie in verhalten.js, dazu marks mit dem Ort, rule: die Regel dieser Woche in Worten oder null, events: Fakten zu früheren Terminen (frueher.js). */
   function facts(trades, now, x) {
     const done = trades.filter(t => !TB.isOpen(t) && t.net != null).sort((a, b) => a.entryTs - b.entryTs), out = [], day = t => TB.dayOf(t.entryTs), today = TB.dayOf(now), week = TB.monday(today), before = TB.addDays(week, -7);
     out.push({ id: 'jetzt', label: 'Heute', text: `Heute ist der ${date(today)}. Die Woche begann am ${date(week)}. Uhrzeiten gelten für Dubai.`, level: 'fakt' });
@@ -16,6 +16,7 @@
     span('woche', 'Diese Woche', done.filter(t => day(t) >= week));
     span('vorwoche', 'Letzte Woche', done.filter(t => day(t) >= before && day(t) < week));
     if (x.rule) out.push({ id: 'regel', label: 'Seine Regel diese Woche', text: x.rule, level: 'fakt' });
+    out.push(...(x.events || []));
     done.slice(-LAST).forEach((t, i) => {
       const p = TB.parts(t.entryTs, TB.DUBAI), n = x.noteOf ? x.noteOf(t) : { text: '', tags: [] }, b = (x.breaks[t.id] || []).map(k => TB.BREAKS[k]), said = n.text.trim().replace(/\s+/g, ' ').slice(0, 300);
       out.push({ id: `trade_${i + 1}`, label: `Trade vom ${date(day(t))}`, level: 'fakt', text: [`${TB.market(t.idx)} ${t.dir === 'long' ? 'Long' : 'Short'}, Einstieg ${two(p.h)}:${two(p.m)} Uhr, ${Math.round((t.exitTs - t.entryTs) / TB.MIN)} Minuten gehalten, Ergebnis ${V.usd(t.net)}`, t.risk != null ? `Risiko ${V.usd(t.risk)}` : '', STOP[TB.stopWay(t)], { desk: 'Am Desk gehandelt', away: 'Unterwegs gehandelt' }[((x.marks || {})[t.id] || {}).place] || '', ((x.marks || {})[t.id] || {}).signal ? 'Nach einem Signal gehandelt' : '', b.length ? `Regelbrüche: ${b.join(', ')}` : '', n.tags.length ? `Schlagworte: ${n.tags.join(', ')}` : '', said ? `Notiz: „${said}“` : ''].filter(Boolean).join('. ') + '.' });
