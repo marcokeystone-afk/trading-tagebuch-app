@@ -731,7 +731,7 @@
       </div></div>
     </div>`;
   }
-  const rating = t => { const m = data.marks[t.id] || {}, b = (k, v, l) => `<button type="button" class="pick" data-act="mark" data-id="${t.id}" data-k="${k}" data-v="${v}" aria-pressed="${m[k] === v}">${l}</button>`; return `<div class="pair">${b('place', 'desk', 'Am Desk')}${b('place', 'away', 'Unterwegs')}${b('plan', 'plan', 'Nach Plan')}${b('plan', 'broken', 'Regel gebrochen')}</div>`; };
+  const rating = t => { const m = data.marks[t.id] || {}, b = (k, v, l) => `<button type="button" class="pick" data-act="mark" data-id="${t.id}" data-k="${k}" data-v="${v}" aria-pressed="${m[k] === v}">${l}</button>`; return `<div class="pair">${b('place', 'desk', 'Am Desk')}${b('place', 'away', 'Unterwegs')}${b('plan', 'plan', 'Nach Plan')}${b('plan', 'broken', 'Regel gebrochen')}${b('signal', 'yes', 'Signal')}</div>`; };
   const FORMS_OF = { long: ['bottom', 'inverse', 'inverseEarly'], short: ['top', 'shoulders', 'shouldersEarly'] };
   const kinds = (items, attr, cur) => `<div class="kinds">${items.map(([k, l]) => `<button type="button" class="pick" ${attr} data-v="${k}" aria-pressed="${cur === k}">${l}</button>`).join('')}</div>`;
   const formsOf = dir => FORMS_OF[dir].map(k => [k, TB.lage.FORMS[k].replace('Schulter-Kopf-Schulter', 'SKS')]);
@@ -851,7 +851,7 @@
       <p class="soft small" style="margin-top:10px">Eigene Rechnung, Stand ${hm(f.at)} Uhr, aus den Kursen von Capital.com. Einzelne Zonen können vom TradingView-Bild abweichen. Liquidität mit Punkten lässt sich nicht nachrechnen, dafür ist das Bild da.</p>`;
   }
   const TFN = { m5: '5m', m15: '15m', h1: '1H', h4: '4H', d: 'D' };
-  const TAGS = ['Ausbruch sauber', 'Zu spät rein', 'Nachrichten', 'Ungeduld', 'Frust', 'Müde'];
+  const TAGS = ['Ausbruch sauber', 'Zu spät rein', 'Nachrichten', 'Ungeduld', 'Frust', 'Müde', 'iPhone'];
   function vTrade(id) {
     const t = byId(id); if (!t) return `<div class="top"><h1>${K ? 'Diesen Trade gibt es hier nicht.' : 'Diesen Trade gibt es in der gewählten Beispielsituation nicht.'}</h1></div><div class="body"><a class="back" href="#trades">Zu den Trades</a></div>`;
     id = t.id;
@@ -956,6 +956,7 @@
     weekday: ['Wochentag', t => TB.weekday(TB.dayOf(t.entryTs)), k => ['Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag', 'Sonntag'][k]],
     idx: ['Markt', t => t.idx, k => esc(TB.market(k))], dir: ['Richtung', t => t.dir, k => (k === 'long' ? 'Long' : 'Short')],
     place: ['Ort', t => (data.marks[t.id] || {}).place || 'x', k => ({ desk: 'Am Desk', away: 'Unterwegs', x: 'Unbewertet' }[k])],
+    signal: ['Signal', t => ((data.marks[t.id] || {}).signal ? 'a' : 'b'), k => (k === 'a' ? 'Mit Signal' : 'Kein Signal vermerkt')],
     stop: ['Stop', t => TB.stopWay(t), k => TB.STOPS[k]], parts: ['Teilgewinne', t => (TB.partial(t) ? 'a' : 'b'), k => (k === 'a' ? 'Mit Teilgewinn' : 'Ohne Teilgewinn')],
     trend: ['Trend', t => { const f = factsOf(t); return f ? TB.trendOf(f, t.dir) : 'x'; }, k => TB.TREND[k] || 'Nicht festgehalten'], range: ['Asia-Range', t => { const f = factsOf(t); return f ? TB.placeOf(f) : 'x'; }, k => TB.PLACE[k] || 'Nicht festgehalten'],
     zone: ['Zone', t => TB.seenOf(factsOf(t)), k => TB.SEEN[k]], spot: ['4H-Spanne', t => { const k = TB.spotOf(factsOf(t)); return k === 'x' || k === 'mid' ? k : (k === 'low') === (t.dir === 'long') ? 'a' : 'z'; }, k => ({ a: 'Long unten, Short oben', mid: 'In der Mitte', z: 'Long oben, Short unten' })[k] || 'Nicht festgehalten'],

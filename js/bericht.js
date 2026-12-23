@@ -26,7 +26,7 @@
   const R = v => `${v < 0 && Math.round(-v * 100) ? '−' : ''}${Math.abs(v).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} R`;
   /** Fakten für den Bericht über die Woche ab Montag w. all sind die Trades seit dem 22.12.2026, last die Regel, die in dieser Woche galt, exits die Vergleiche der Ausstiege je Trade, rules die Grenzen, noteOf Notiz und Schlagworte. */
   function read(all, w, breaks, marks, last, exits, { rules, noteOf } = {}) {
-    const x = { rules, breaks, noteOf }, week = V.read(of(all, w), x), total = V.read(all.filter(t => weekOf(t.entryTs) <= w), x), list = of(all, w), facts = [];
+    const x = { rules, breaks, noteOf, marks }, week = V.read(of(all, w), x), total = V.read(all.filter(t => weekOf(t.entryTs) <= w), x), list = of(all, w), facts = [];
     const add = (f, id, label) => facts.push({ ...f, id, label });
     for (const f of week.facts) if (f.level === 'fakt' || f.level === 'notiz') add(f, 'woche_' + f.id, `Diese Woche: ${f.label}`); // Vergleiche innerhalb einer Woche wären fast immer Zufall
     for (const f of total.facts) if (f.id !== 'grenzen' && f.level !== 'notiz') add(f, 'gesamt_' + f.id, `Seit 22. Dezember: ${f.label}`);
