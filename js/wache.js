@@ -94,6 +94,22 @@
   }
   const moveText = (m, l) => ({ title: `${TB.market(l[0].idx)} bewegt sich ungewöhnlich stark`, text: `In ${Math.max(1, Math.round((m.ts - m.from) / MIN))} Minuten ${num(m.d, l[0].idx)} Punkte ${m.d < 0 ? 'gefallen' : 'gestiegen'}. Um diese Uhrzeit sind schon ${num(m.limit, l[0].idx)} selten. Offen: ${l.map(where).join(' ')}` });
 
+  // ── Teilziel: Erinnerung an den eigenen Plan ──
+  // GOAL: Teilziel in Prozent des ersten Risikos, solange nichts anderes eingestellt ist (eigene Annahme wie beim Vergleich der Ausstiege). Werte unter 50 heißen aus.
+  const GOAL = 100;
+  /** Eine Eingabe wie „4.510,5“ als Zahl oder null. */
+  function priceOf(text) { const t = String(text ?? '').trim().replace(/\s/g, ''), n = +(t.includes(',') || /^\d{1,3}(\.\d{3})+$/.test(t) ? t.replace(/\./g, '').replace(',', '.') : t); return t && Number.isFinite(n) && n > 0 ? n : null; }
+  /** Wo das Teilziel liegt: { level, own, pct } oder null. t braucht dir, entry und den geplanten Stop, own ist ein selbst eingetragener Kurs und geht vor. */
+  function goalOf(t, pct, own) {
+    const s = t.dir === 'long' ? 1 : -1, v = priceOf(own); if (v !== null) return { level: v, own: true };
+    const d = t.stop == null ? 0 : s * (t.entry - t.stop); return pct >= 50 && d >= t.entry * 0.0005 ? { level: t.entry + s * d * pct / 100, own: false, pct } : null; // Ein Stop am Einstieg ist Absicherung, kein geplantes Risiko
+  }
+  const reached = (dir, level, price) => price != null && (dir === 'long' ? price >= level : price <= level);
+  /** Kennzeichen, damit jedes Teilziel nur einmal gemeldet wird. Ein neuer eigener Kurs zählt neu. */
+  const goalKey = g => (g.own ? String(g.level) : 'auto');
+  const goalWhat = g => (g.own ? 'dein eigener Kurs' : `${(g.pct / 100).toLocaleString('de-DE')}-faches Risiko`);
+  const goalText = (o, g) => ({ title: `${TB.market(o.idx)} ${o.dir === 'long' ? 'Long' : 'Short'}: Teilziel erreicht`, text: `Dein Teilziel war ${num(g.level, o.idx)}, ${goalWhat(g)}. ${where(o)}` });
+
   // ── Grund einer Bewegung, den die KI im Netz sucht ──
   const NAMES = { DE40: 'Deutscher Aktienindex DAX' };
   /** Was die KI erfährt: Markt, Richtung, Größe und Uhrzeit, nichts über Konto oder Trades. */
@@ -107,6 +123,6 @@
   }
   const reasonNote = (idx, r) => ({ title: `Möglicher Grund: ${TB.market(idx)}`, text: `${r.text} Quelle: ${r.source}. Ob das der Auslöser war, ist nicht sicher.` });
 
-  TB.wache = { EVENTS, END, BEFORE, SPAN, PAUSE, upcoming, due, swing, closes, norm, unusual, moves, where, eventText, moveText, affects, eventNews, agenda, briefing, clock, reasonText, pick, reasonNote };
+  TB.wache = { EVENTS, END, BEFORE, SPAN, PAUSE, upcoming, due, swing, closes, norm, unusual, moves, where, eventText, moveText, affects, eventNews, agenda, briefing, clock, reasonText, pick, reasonNote, GOAL, priceOf, goalOf, reached, goalKey, goalWhat, goalText };
   if (typeof module !== 'undefined') module.exports = TB.wache;
 })(typeof window !== 'undefined' ? window : globalThis);
