@@ -130,9 +130,13 @@
     give('SWAP', e => e.type === 'SWAP', 'swap'); give('CORPORATE_ACTION', e => e.type === 'POSITION' && e.source === 'SYSTEM', null);
     return { by, parts };
   }
-  /** Verlauf eines Levels. Entfernt gilt es nur, wenn ein Abruf die Position ohne Level zeigt. */
-  function steps(booked, seen, from, to) {
-    const l = []; for (const x of [...booked.filter(x => x.level > 0), ...seen].filter(x => x.ts >= from && x.ts <= to).sort((a, b) => a.ts - b.ts)) if (l.length ? x.level !== l[l.length - 1].level : x.level !== null) l.push(x);
+  /** Verlauf eines Levels. Entfernt gilt es nur, wenn ein Abruf die Position ohne Level zeigt.
+      edits: Zeitpunkte von Änderungen, bei denen der Verlauf das Level nicht nennt. Zeigt der nächste Abruf ein neues, stammt es von der letzten davor. */
+  function steps(booked, seen, from, to, edits = []) {
+    let was; const dated = [...booked.filter(x => x.level > 0).map(x => ({ ...x, own: true })), ...seen].filter(x => x.ts >= from).sort((a, b) => a.ts - b.ts).map(({ own, ...x }) => {
+      const e = own || !was || x.level === was.level ? null : edits.filter(ts => ts > was.ts && ts <= x.ts).pop(); was = x; return e ? { ...x, ts: e } : x;
+    });
+    const l = []; for (const x of dated.filter(x => x.ts >= from && x.ts <= to).sort((a, b) => a.ts - b.ts)) if (l.length ? x.level !== l[l.length - 1].level : x.level !== null) l.push(x);
     return l.length ? l : null;
   }
   /** Gebuchtes Ergebnis: über die Positionsnummer, sonst über Markt und Uhrzeit, aber nur, wenn es eindeutig ist. */
@@ -162,7 +166,7 @@
       const early = cut ? (was.exits || []).filter(x => x.ts < d.from).map(x => ({ ts: x.ts, level: x.level, size: x.size, source: '' })) : [], exits = [...early, ...fills.filter(f => f.close && f.ts >= open.ts)], shut = TB.sum(exits.map(f => f.size));
       if (!p && shut < open.size * 0.999) { odd++; continue; }
       const s = open.dir === 'BUY' ? 1 : -1, end = p ? Infinity : exits[exits.length - 1].ts, valid = list.filter(([, e]) => !REFUSED.includes(e.status)), watch = d.seen[id] || [];
-      const course = (k, i, old) => steps(valid.map(([ts, e]) => ({ ts, level: num(e.details[k] ?? null) })), [...(old || []), ...watch.map(w => ({ ts: w[0], level: w[i] }))], open.ts, end);
+      const course = (k, i, old) => steps(valid.map(([ts, e]) => ({ ts, level: num(e.details[k] ?? null) })), [...(old || []), ...watch.map(w => ({ ts: w[0], level: w[i] }))], open.ts, end, valid.filter(([, e]) => e.type === 'EDIT_STOP_AND_LIMIT' && !(num(e.details[k] ?? null) > 0)).map(([ts]) => ts));
       let stop = (was && was.stop) ?? valid.map(([, e]) => num(e.details.stopLevel ?? null)).find(v => v > 0) ?? watch.map(w => w[1]).find(v => v !== null) ?? null; if (stop !== null && s * (open.level - stop) <= 0) stop = null; // Stop im Gewinn ist kein geplantes Risiko
       const exit = p ? null : TB.sum(exits.map(f => f.size * f.level)) / shut, fin = id in by ? -cents(by[id]) : was && cut ? was.financing : null; let net = p || cut ? null : booked(txs, id, epic, name, exits), factor = null; const openNet = p ? num(q.upl ?? null) : null;
       if (net !== null) net = cents(net - (fin || 0));

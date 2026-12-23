@@ -8,7 +8,7 @@
 
   function build(trades, marks) {
     const groups = [], home = {};
-    for (const t of trades.map(TB.planned).sort((a, b) => a.entryTs - b.entryTs || (a.id < b.id ? -1 : 1))) {
+    for (const t of trades.map(t => TB.planned(t, (marks[t.id] || {}).fix === 'yes')).sort((a, b) => a.entryTs - b.entryTs || (a.id < b.id ? -1 : 1))) {
       const join = (marks[t.id] || {}).join, solo = join === t.id;
       let g = join && !solo ? home[join] : null;
       if (g && (g.legs[0].idx !== t.idx || g.legs[0].dir !== t.dir)) g = null;
@@ -49,13 +49,15 @@
   function gather(t, user) {
     if (!t.legs) return;
     const m = marksOf([t], user.marks)[t.id], n = noteOf(t, user.notes), had = t.legs.some(l => user.notes[l.id]);
-    for (const l of t.legs) { const j = (user.marks[l.id] || {}).join; delete user.marks[l.id]; if (j) user.marks[l.id] = { join: j }; delete user.notes[l.id]; }
+    for (const l of t.legs) { const { join, fix } = user.marks[l.id] || {}; delete user.marks[l.id]; if (join || fix) user.marks[l.id] = { ...(join ? { join } : {}), ...(fix ? { fix } : {}) }; delete user.notes[l.id]; }
     if (m) user.marks[t.id] = { ...user.marks[t.id], ...m };
     if (had) user.notes[t.id] = n;
   }
   /** Der Trade davor am selben Tag, mit dem sich dieser von Hand zusammenfassen lässt. */
   const before = (t, trades) => trades.filter(x => x !== t && x.idx === t.idx && x.dir === t.dir && x.entryTs <= t.entryTs && TB.dayOf(x.entryTs) === TB.dayOf(t.entryTs)).pop() || null;
 
-  TB.group = { build, marksOf, noteOf, gather, before, legsOf };
+  /** Lässt sich der erste Stop von Hand als Versehen markieren? Nur, wenn danach ein näherer kam und die Frist nicht schon gegriffen hat. */
+  const fixable = t => legsOf(t).some(l => !l.planTs && TB.planned(l, true) !== l);
+  TB.group = { fixable, build, marksOf, noteOf, gather, before, legsOf };
   if (typeof module !== 'undefined') module.exports = TB.group;
 })(typeof window !== 'undefined' ? window : globalThis);
