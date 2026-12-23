@@ -15,7 +15,7 @@ button{cursor:pointer;border:0;background:none;padding:0;text-align:inherit}
 :focus-visible{outline:2px solid var(--gain);outline-offset:2px;border-radius:10px}
 main:focus{outline:0}
 b,strong{font-weight:550}
-.soft{color:var(--soft)}.small{font-size:12px}.num{white-space:nowrap}
+.soft{color:var(--soft)}.stars{color:var(--ink);letter-spacing:.08em;white-space:nowrap}.stars i{color:var(--edge);font-style:normal}.small{font-size:12px}.num{white-space:nowrap}
 .pos{color:var(--pos)}.neg{color:var(--neg)}
 .huge{font-size:46px;line-height:1.1;font-weight:500;letter-spacing:-.045em;margin:2px 0 6px}
 .huge i{font-style:normal;font-size:.52em;font-weight:450;color:var(--soft);letter-spacing:-.01em;margin-left:.22em}

@@ -329,7 +329,8 @@
     Object.assign(ki, m.ki); let r = null; try { r = m.result && W.pick(JSON.parse(m.result)); } catch { /* unlesbar: ohne Grund */ }
     if (!r || !reasons.has(m.id)) return; const n = W.reasonNote(m.id.split('/')[0], r); reasons.set(m.id, n); tell({ type: 'remind', ...n }); if (route()[0] === 'heute') redraw();
   }
-  const watchRow = (a, b, c) => `<div><span><b>${esc(a)}</b><br><span class="soft small">${esc(b)}</span></span><span class="soft small num">${c}</span></div>`;
+  const starsOf = n => `<span class="stars" role="img" aria-label="Wichtigkeit ${n} von 3">${'★'.repeat(n)}<i>${'★'.repeat(3 - n)}</i></span> `;
+  const watchRow = (a, b, c, stars) => `<div><span><b>${esc(a)}</b><br><span class="soft small">${stars ? starsOf(stars) : ''}${esc(b)}</span></span><span class="soft small num">${c}</span></div>`;
   // Bewegungen nach früheren gleichen Terminen (frueher.js): Der PC zählt sie einmal am Tag aus seinen Kursen aus, das iPhone bekommt das Ergebnis mit dem Abgleich
   const EARLIER = 'tagebuch333.frueher'; let earlier = host ? load(EARLIER, null) : null, earlierAsked = '';
   function askEarlier() {
@@ -341,10 +342,11 @@
     let found; try { found = TB.frueher.collect(JSON.parse(m.text), Date.now()); } catch { return; } // Unlesbar: der alte Stand bleibt, morgen neu
     earlier = { key: earlierAsked, found }; store(EARLIER, earlier); soon(); if (route()[0] === 'heute') redraw();
   }
+  const earlierFound = () => (host ? earlier && earlier.found : K.earlier), lastPrice = idx => { const l = K.candles(idx, data.now - 4 * TB.DAY, data.now, false); return l && l.length ? l[l.length - 1].c : null; };
   /** Was die Märkte in der Stunde nach früheren gleichen Terminen taten, und bei offenem Trade, wie oft das bis zum Stop reichte. */
   function vEarlier(e, open) {
-    const F = TB.frueher, found = host ? earlier && earlier.found : K.earlier, last = idx => { const l = K.candles(idx, data.now - 4 * TB.DAY, data.now, false); return l && l.length ? l[l.length - 1].c : null; };
-    const l = W.affects(e).map(idx => { const s = F.stats(found, idx, e.key, last(idx)); return s && F.usualText(s, idx); }).filter(Boolean); if (!l.length) return '';
+    const F = TB.frueher, found = earlierFound();
+    const l = W.affects(e).map(idx => { const s = F.stats(found, idx, e.key, lastPrice(idx)); return s && F.usualText(s, idx); }).filter(Boolean); if (!l.length) return '';
     const stops = e.ts > data.now ? open.filter(o => !e.not.includes(o.idx)).map(o => { const r = F.toStop(found, e.key, o); return r && F.stopText(r, o); }).filter(Boolean) : [];
     return `<div class="earlier"><span class="soft small">${stops.map(x => `<b>${esc(x)}</b><br>`).join('')}In der Stunde danach, bei früheren Terminen:<br>${l.map(esc).join('<br>')}</span></div>`;
   }
@@ -352,7 +354,7 @@
   function vDay() {
     if (!K) return '';
     const { today: l, next } = W.agenda(today), open = openNow(), names = e => (e.not.includes('GOLD') ? 'DAX' : W.affects(e).map(TB.market).join(', '));
-    return `<section class="card" id="termine"><h2>Termine heute</h2>${l.length ? `<div class="rows">${l.map(e => watchRow(e.title, names(e), `${hm(e.ts)}${e.ts <= data.now ? '<br>vorbei' : ''}`) + vEarlier(e, open)).join('')}</div>` : `<p class="soft">${next ? `Heute steht kein wichtiger Termin an. Der nächste ist am ${full(TB.dayOf(next.ts))} um ${hm(next.ts)} Uhr: ${esc(next.title)}.` : 'Die Terminliste ist abgelaufen und braucht ein Update.'}</p>`}<div class="chips" style="margin-top:12px">${ear('termine', 'Anhören')}</div>${speaking || !speakError ? '' : earError()}</section>`;
+    return `<section class="card" id="termine"><h2>Termine heute</h2>${l.length ? `<div class="rows">${l.map(e => watchRow(e.title, names(e), `${hm(e.ts)}${e.ts <= data.now ? '<br>vorbei' : ''}`, e.stars) + vEarlier(e, open)).join('')}</div>` : `<p class="soft">${next ? `Heute steht kein wichtiger Termin an. Der nächste ist am ${full(TB.dayOf(next.ts))} um ${hm(next.ts)} Uhr: ${esc(next.title)}.` : 'Die Terminliste ist abgelaufen und braucht ein Update.'}</p>`}<div class="chips" style="margin-top:12px">${ear('termine', 'Anhören')}</div>${speaking || !speakError ? '' : earError()}</section>`;
   }
   function vWatch() {
     if (!K) return '';
@@ -436,7 +438,7 @@
   const CHAT = 'tagebuch333.ki.gespraech'; let talk = load(CHAT, []), chat = { state: '', draft: '', error: '', ear: !!(host && window.TB_HOST.ohr), load: 0 }, rec = null;
   function sendAsk(q, loud) {
     q = q.trim(); if (!q || ki.busy || !ki.login) return;
-    const rule = TB.bericht.ruleFor(reportsNow(), TB.bericht.weekOf(data.now)), list = TB.frage.facts(data.trades, data.now, { rules: data.rules, breaks: data.breaks, noteOf, marks: data.marks, rule: rule && TB.bericht.RULES[rule].text });
+    const rule = TB.bericht.ruleFor(reportsNow(), TB.bericht.weekOf(data.now)), list = TB.frage.facts(data.trades, data.now, { rules: data.rules, breaks: data.breaks, noteOf, marks: data.marks, rule: rule && TB.bericht.RULES[rule].text, events: K ? TB.frueher.facts(earlierFound(), data.now, lastPrice) : [] });
     Object.assign(chat, { state: 'think', draft: '', error: '', q, list, loud }); ki.busy = true; hush();
     const facts = TB.frage.ask(q, talk, list); if (host) { tell({ type: 'kiFrage', art: 'frage', facts }); return; }
     if (loud && natural()) TB.stimme.unlock(); else if (loud && synth) { const u = new SpeechSynthesisUtterance(' '); u.volume = 0; synth.speak(u); } // Das iPhone spricht später nur, wenn schon das Antippen etwas gesprochen hat

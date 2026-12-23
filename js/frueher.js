@@ -40,9 +40,12 @@
     const need = Math.min(...d) / o.price * 100; return { n: l.length, hit: l.filter(([, u, dn]) => (s > 0 ? -dn : u) >= need).length };
   }
   const num = v => Math.abs(v).toLocaleString('de-DE', { maximumFractionDigits: Math.abs(v) < 100 ? (Math.abs(v) < 10 ? 1 : 0) : 0 });
-  const usualText = (s, idx) => `${TB.market(idx)}: typisch ${num(s.usual)} Punkte, jeder zehnte Termin über ${num(s.rare)}. ${s.up}-mal höher, ${s.down}-mal tiefer, ${s.n} Fälle.`;
-  const stopText = (r, o) => `${TB.market(o.idx)} ${o.dir === 'long' ? 'Long' : 'Short'}: In ${r.hit} von ${r.n} früheren Fällen reichte die Stunde danach bis zu deinem Stop.`;
+  const pct = (a, n) => `${Math.round(a / n * 100)} %`;
+  const usualText = (s, idx) => `${TB.market(idx)}: ${pct(s.up, s.n)} höher, ${pct(s.down, s.n)} tiefer (${s.n} Fälle). Typisch ${num(s.usual)} Punkte, jeder zehnte Termin über ${num(s.rare)}.`;
+  const stopText = (r, o) => `${TB.market(o.idx)} ${o.dir === 'long' ? 'Long' : 'Short'}: In ${pct(r.hit, r.n)} der früheren Fälle (${r.hit} von ${r.n}) reichte die Stunde danach bis zu deinem Stop.`;
+  /** Dieselbe Zählung als Fakten für Fragen an den Assistenten. price: Markt zu Kurs. */
+  const facts = (found, now, price) => Object.keys(PAST).flatMap(k => { const e = W.EVENTS.find(x => kind(x.key) === k && x.ts > now) || W.EVENTS.find(x => kind(x.key) === k), p = TB.parts(e.ts, TB.DUBAI); return W.affects(e).map(idx => { const s = stats(found, idx, k, price(idx)); return s && { id: `termin_${k}_${idx}`, label: `Früher nach dem Termin „${e.title}“`, level: 'fakt', text: `In der Stunde nach früheren Terminen, ${usualText(s, idx)}${e.ts > now ? ` Nächster Termin: ${TB.dayOf(e.ts).split('-').reverse().join('.')}, ${p.h}:${String(p.m).padStart(2, '0')} Uhr.` : ''}` }; }).filter(Boolean); });
 
-  TB.frueher = { PAST, SPAN, times, measure, collect, stats, toStop, usualText, stopText, num };
+  TB.frueher = { PAST, SPAN, times, measure, collect, stats, toStop, usualText, stopText, facts, num };
   if (typeof module !== 'undefined') module.exports = TB.frueher;
 })(typeof window !== 'undefined' ? window : globalThis);
