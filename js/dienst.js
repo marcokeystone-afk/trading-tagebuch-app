@@ -30,9 +30,11 @@
     if (sub && same(sub, s.pub) && s.on !== sub.endpoint) s = await call(d, 'POST', '/meldungen', sub.toJSON());
     return { ...s, here: !!sub && s.on === sub.endpoint };
   }
+  /** Gibt dem Dienst die Teilziele der offenen Trades, siehe dienst/ziel.mjs. */
+  const plan = p => call(get(), 'POST', '/plan', p);
   const probe = () => call(get(), 'POST', '/probe');
   async function off() { const d = get(); set(null); if (d) await call(d, 'DELETE', '/meldungen').catch(() => {}); if (able()) { const reg = await navigator.serviceWorker.getRegistration(), sub = reg && await reg.pushManager.getSubscription(); if (sub) await sub.unsubscribe(); } }
 
-  TB.dienst = { address, linked: () => !!get(), connect, on, look, probe, off };
+  TB.dienst = { address, linked: () => !!get(), connect, on, look, plan, probe, off };
   if (typeof module !== 'undefined') module.exports = TB.dienst;
 })(typeof window !== 'undefined' ? window : globalThis);
