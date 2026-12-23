@@ -85,9 +85,10 @@
   const agenda = day => ({ today: EVENTS.filter(e => TB.dayOf(e.ts) === day), next: EVENTS.find(e => TB.dayOf(e.ts) > day) || null });
   const spoken = l => (l.length < 2 ? l.join('') : `${l.slice(0, -1).join(', ')} und ${l[l.length - 1]}`), date = ts => new Date(ts).toLocaleDateString('de-DE', { timeZone: TB.DUBAI, weekday: 'long', day: 'numeric', month: 'long' });
   /** Kurze Ansage der Termine, in ganzen Sätzen. Mit Absicht knapp: Jedes Zeichen zählt gegen das Guthaben der Stimme. */
-  function briefing(day, now) {
+  // say: Zusatz je Termin, etwa die Prognose (prognose.js)
+  function briefing(day, now, say = () => '') {
     const { today, next } = agenda(day), at = e => { const [h, m] = clock(e.ts).split(':'); return `${+h} Uhr${m === '00' ? '' : ' ' + +m}`; }, open = today.filter(e => e.ts > now), h = TB.parts(now, TB.DUBAI).h;
-    const by = [...open.reduce((m, e) => m.set(e.ts, [...(m.get(e.ts) || []), e]), new Map())].map(([, l]) => `Um ${at(l[0])}: ${spoken(l.map(e => e.title))}${l.every(e => e.not.includes('GOLD')) ? ', wichtig für den DAX' : ''}.`);
+    const by = [...open.reduce((m, e) => m.set(e.ts, [...(m.get(e.ts) || []), e]), new Map())].map(([, l]) => `Um ${at(l[0])}: ${spoken(l.map(e => e.title + say(e)))}${l.every(e => e.not.includes('GOLD')) ? ', wichtig für den DAX' : ''}.`);
     const later = next ? `Der nächste ist am ${date(next.ts)} um ${at(next)}: ${next.title}.` : 'Die Terminliste ist zu Ende und braucht ein Update.';
     return [h < 11 ? 'Guten Morgen.' : h < 17 ? 'Guten Tag.' : 'Guten Abend.', ...(by.length ? [`Heute ${today.length > open.length ? 'noch ' : ''}${open.length === 1 ? 'ein Termin' : open.length + ' Termine'}.`, ...by] : [today.length ? 'Die Termine für heute sind vorbei.' : 'Heute steht kein wichtiger Termin an.', later])];
   }

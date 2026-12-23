@@ -27,12 +27,12 @@
   }
 
   function create() {
-    const me = { trades: [], view: null, flows: [], rest: [], notes: [], spread: {}, account: {}, synced: 0, fine: 0, control: null, history: {}, test: null, insight: null, reports: {}, facts: {}, exits: {}, earlier: null, MARKETS, STEP };
+    const me = { trades: [], view: null, flows: [], rest: [], notes: [], spread: {}, account: {}, synced: 0, fine: 0, control: null, history: {}, test: null, insight: null, reports: {}, facts: {}, exits: {}, earlier: null, calendar: null, MARKETS, STEP };
     let bars = {}, wide = {}, extra = [], charts = [];
     /** Übernimmt einen Stand. Ohne Kurse bleiben die bisherigen stehen. */
     me.take = s => {
       me.rawFlows = s.flows || [];
-      Object.assign(me, { trades: s.trades, notes: s.notes || [], spread: s.spread || {}, account: s.account || {}, synced: s.synced, control: s.control || null, rest: ((s.control && s.control.rest) || []).map(([ts, cost, amount]) => ({ ts, cost: !!cost, amount })), history: s.history || {}, test: s.test || null, insight: s.insight || null, reports: s.reports || {}, facts: s.facts || {}, exits: s.exits || {}, earlier: s.earlier || null, unterwegs: !!s.unterwegs, flows: (s.flows || []).map(f => ({ ts: f.ts, day: TB.dayOf(f.ts), amount: f.amount })) });
+      Object.assign(me, { trades: s.trades, notes: s.notes || [], spread: s.spread || {}, account: s.account || {}, synced: s.synced, control: s.control || null, rest: ((s.control && s.control.rest) || []).map(([ts, cost, amount]) => ({ ts, cost: !!cost, amount })), history: s.history || {}, test: s.test || null, insight: s.insight || null, reports: s.reports || {}, facts: s.facts || {}, exits: s.exits || {}, earlier: s.earlier || null, calendar: s.calendar || null, unterwegs: !!s.unterwegs, flows: (s.flows || []).map(f => ({ ts: f.ts, day: TB.dayOf(f.ts), amount: f.amount })) });
       if (s.bars) { bars = Object.fromEntries(Object.entries(s.bars).map(([k, l]) => [k, unpack(l)])); me.fine = s.fine || 0; }
       if (s.wide) wide = Object.fromEntries(Object.entries(s.wide).map(([k, w]) => [k, { h4: unpack(w.h4), d: unpack(w.d) }]));
       if (s.charts) charts = s.charts.map(c => ({ ...c, bars: unpack(c.bars) }));

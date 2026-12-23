@@ -29,9 +29,9 @@
     return Object.fromEntries(Object.entries(all).map(([idx, bars]) => { const by = new Map(bars.map((b, i) => [b[0], i])); return [idx, Object.fromEntries(Object.entries(T).map(([k, l]) => [k, l.map(ts => (by.has(ts) ? measure(bars.slice(by.get(ts), by.get(ts) + 13), ts) : null)).filter(Boolean)]))]; }));
   }
   const at = (l, q) => { const s = [...l].sort((a, b) => a - b); return s[Math.min(s.length - 1, Math.floor(q * s.length))]; };
-  /** Zählung für einen Markt und einen Termin, Weiten in Punkten beim heutigen Kurs. null, wenn es zu wenige Fälle gibt. */
-  function stats(found, idx, key, price) {
-    const l = ((found || {})[idx] || {})[kind(key)]; if (!l || l.length < LEAST || !price) return null;
+  /** Zählung für einen Markt und einen Termin, Weiten in Punkten beim heutigen Kurs. null, wenn es zu wenige Fälle gibt. only: { test, least } zählt nur einen Teil der Termine (prognose.js). */
+  function stats(found, idx, key, price, only) {
+    let l = ((found || {})[idx] || {})[kind(key)]; if (l && only) l = l.filter(x => only.test(x[0])); if (!l || l.length < (only ? only.least : LEAST) || !price) return null;
     const far = l.map(([, u, d]) => Math.max(u, -d)); return { n: l.length, usual: at(far, 0.5) / 100 * price, rare: at(far, 0.9) / 100 * price, up: l.filter(x => x[3] > 0).length, down: l.filter(x => x[3] < 0).length };
   }
   /** In wie vielen Fällen die Stunde danach bis zum nächsten Stop des offenen Trades gereicht hätte. o wie in wache.js where(). */
@@ -41,11 +41,12 @@
   }
   const num = v => Math.abs(v).toLocaleString('de-DE', { maximumFractionDigits: Math.abs(v) < 100 ? (Math.abs(v) < 10 ? 1 : 0) : 0 });
   const pct = (a, n) => `${Math.round(a / n * 100)} %`;
-  const usualText = (s, idx) => `${TB.market(idx)}: ${pct(s.up, s.n)} höher, ${pct(s.down, s.n)} tiefer (${s.n} Fälle). Typisch ${num(s.usual)} Punkte, jeder zehnte Termin über ${num(s.rare)}.`;
+  const share = s => `${pct(s.up, s.n)} höher, ${pct(s.down, s.n)} tiefer (${s.n} Fälle)`;
+  const usualText = (s, idx) => `${TB.market(idx)}: ${share(s)}. Typisch ${num(s.usual)} Punkte, jeder zehnte Termin über ${num(s.rare)}.`;
   const stopText = (r, o) => `${TB.market(o.idx)} ${o.dir === 'long' ? 'Long' : 'Short'}: In ${pct(r.hit, r.n)} der früheren Fälle (${r.hit} von ${r.n}) reichte die Stunde danach bis zu deinem Stop.`;
   /** Dieselbe Zählung als Fakten für Fragen an den Assistenten. price: Markt zu Kurs. */
   const facts = (found, now, price) => Object.keys(PAST).flatMap(k => { const e = W.EVENTS.find(x => kind(x.key) === k && x.ts > now) || W.EVENTS.find(x => kind(x.key) === k), p = TB.parts(e.ts, TB.DUBAI); return W.affects(e).map(idx => { const s = stats(found, idx, k, price(idx)); return s && { id: `termin_${k}_${idx}`, label: `Früher nach dem Termin „${e.title}“`, level: 'fakt', text: `In der Stunde nach früheren Terminen, ${usualText(s, idx)}${e.ts > now ? ` Nächster Termin: ${TB.dayOf(e.ts).split('-').reverse().join('.')}, ${p.h}:${String(p.m).padStart(2, '0')} Uhr.` : ''}` }; }).filter(Boolean); });
 
-  TB.frueher = { PAST, SPAN, times, measure, collect, stats, toStop, usualText, stopText, facts, num };
+  TB.frueher = { PAST, SPAN, times, measure, collect, stats, toStop, share, usualText, stopText, facts, num };
   if (typeof module !== 'undefined') module.exports = TB.frueher;
 })(typeof window !== 'undefined' ? window : globalThis);
