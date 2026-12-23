@@ -118,20 +118,24 @@
     const outs = all.filter(e => e.kind === 'out'); outs.slice(0, isOpen(t) ? undefined : -1).forEach(e => { e.kind = 'part'; });
     return all;
   }
-  /** Korrekturfrist (Marco, 23.12.2026): Wird der Stop in den ersten 5 Minuten nach dem Einstieg näher gesetzt, zählt der neue als geplanter Stop, und das Risiko schrumpft im selben Verhältnis.
-      Ab dem ersten Schritt weiter weg oder ohne Stop gilt die Frist nicht mehr. Ein Stop fast am Einstieg ist keine Korrektur, sondern Absicherung (eigene Annahme: unter 0,05 % des Kurses).
-      stops bleibt vollständig, planTs nennt den Zeitpunkt der Korrektur. mistake: Marco hat den ersten Stop von Hand als Versehen markiert, dann zählt der erste nähere ohne Frist. */
-  const FIX = 5 * MIN, FIX_NEAR = 0.0005;
-  function planned(t, mistake) {
-    if (t.stop == null || t.planTs || !(t.stops && t.stops.length > 1)) return t;
-    const s = t.dir === 'long' ? 1 : -1, first = s * (t.entry - t.stop), gap = x => (x.level == null ? Infinity : s * (t.entry - x.level)); let dist = first, hit = null, until = t.entryTs + FIX;
-    if (mistake === true) { const x = t.stops.find(x => gap(x) < first && gap(x) >= t.entry * FIX_NEAR); if (x) until = Math.max(until, x.ts + FIX); }
-    for (const x of t.stops) {
-      const d = gap(x);
-      if (x.ts > until || d > dist || d < t.entry * FIX_NEAR) break;
-      if (d < dist) { dist = d; hit = x; }
+  /** Korrekturfrist (Marco, 23.12.2026): Beim Einstellen geht der Stop am iPhone oft mehrmals hin und her. Es zählt der, der nach den ersten 10 Minuten gilt (erst 5, am selben Tag auf Marcos Wunsch 10), wenn er näher liegt als der erste.
+      Das Risiko schrumpft im selben Verhältnis. Liegt er dann weiter weg, bleibt der erste der geplante. Ein entfernter Stop beendet die Frist.
+      Ein Stop fast am Einstieg ist keine Korrektur, sondern Absicherung (eigene Annahme: unter 0,05 % des Kurses).
+      mistake: Marco hat den ersten Stop von Hand als Versehen markiert. Dann zählt der Stop, bei dem Marco danach blieb: Änderungen im Abstand von höchstens 5 Minuten gehören zusammen.
+      stops bleibt vollständig, planTs nennt den Zeitpunkt der Korrektur, raw den ersten Stop und sein Risiko. */
+  const FIX = 10 * MIN, FIX_GAP = 5 * MIN, FIX_NEAR = 0.0005;
+  function planned(x, mistake) {
+    const t = x.raw ? { ...x, ...x.raw, planTs: undefined, raw: undefined } : x, l = t.stops || []; if (t.stop == null || l.length < 2) return t;
+    const s = t.dir === 'long' ? 1 : -1, first = s * (t.entry - t.stop), gap = v => s * (t.entry - v.level), near = t.entry * FIX_NEAR; let hit = null, until = t.entryTs + FIX;
+    if (mistake === true) {
+      let i = l.findIndex(v => v.level != null && gap(v) < first && gap(v) >= near);
+      if (i >= 0) { while (l[i + 1] && l[i + 1].ts - l[i].ts <= FIX_GAP) i++; until = Math.max(until, l[i].ts); }
     }
-    return hit ? { ...t, stop: hit.level, risk: t.risk == null ? t.risk : Math.round(t.risk * dist / first * 100) / 100, planTs: hit.ts } : t;
+    for (const v of l) {
+      if (v.ts > until || v.level == null) break;
+      const d = gap(v); if (d >= first) hit = null; else if (d >= near) hit = v;
+    }
+    return hit ? { ...t, stop: hit.level, risk: t.risk == null ? t.risk : Math.round(t.risk * gap(hit) / first * 100) / 100, planTs: hit.ts, raw: { stop: t.stop, risk: t.risk } } : t;
   }
   /** Der Verlauf des Stops ab dem geplanten Stop, ohne den korrigierten Irrtum davor. */
   const stopsOf = l => (l.stops || []).filter(x => !l.planTs || x.ts >= l.planTs);
@@ -305,7 +309,7 @@
     return [head.join(';'), ...rows].join('\r\n') + '\r\n';
   }
 
-  const VERSION = '0.29.0'; // Gleich in Directory.Build.props und sw.js, ein Test prüft das
+  const VERSION = '0.30.0'; // Gleich in Directory.Build.props und sw.js, ein Test prüft das
   root.TB = root.TB || {};
   Object.assign(root.TB, { VERSION, market, DUBAI, AMS, MIN, DAY, DEFAULT_RULES, BREAKS, WHERE, ENTRIES, ASK, early, asks, TIMED, FRESH, steps, planned, stopsOf, stopWay, partial, STOPS, TREND, PLACE, SEEN, SPOT, trendOf, placeOf, seenOf, spotOf, TIMES, HOURS, hours, session, tradable, parts, dayOf, zoned, asiaRange, addDays, weekday, monday, isOpen, rOf, findBreaks, stats, t95, drawdown, roi, confidence, groupBy, periodFrom, dayState, check, csv, sum, mean });
   if (typeof module !== 'undefined') module.exports = root.TB;

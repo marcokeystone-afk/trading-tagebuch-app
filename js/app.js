@@ -830,7 +830,7 @@
   /** Rückfall, wenn die Korrekturfrist nicht greift, etwa weil der neue Stop erst später gesehen wurde. */
   function stopFix(t) {
     const on = !!(data.marks[t.id] || {}).fix; if (!on && !TB.group.fixable(t)) return '';
-    return `<div class="chips" style="margin-top:12px"><button type="button" class="pick" data-act="stopfix" data-id="${esc(t.id)}" aria-pressed="${on}">Erster Stop war ein Versehen</button></div><p class="soft small" style="margin-top:8px">${on ? 'Risiko und Regeln rechnen mit dem korrigierten Stop.' : 'Tippe darauf, wenn du ihn nur falsch eingegeben hattest. Dann zählt der erste nähere Stop danach.'}</p>`;
+    return `<div class="chips" style="margin-top:12px"><button type="button" class="pick" data-act="stopfix" data-id="${esc(t.id)}" aria-pressed="${on}">Erster Stop war ein Versehen</button></div><p class="soft small" style="margin-top:8px">${on ? 'Risiko und Regeln rechnen mit dem korrigierten Stop.' : `Tippe darauf, wenn du ihn nur falsch eingegeben hattest. Dann zählt ${t.legs ? 'der Stop, bei dem du danach geblieben bist' : `${px(TB.planned(t, true).stop)}, der Stop, bei dem du danach geblieben bist`}.`}</p>`;
   }
   /** Was während des Trades geschah: Einstiege, Stop, Ziel, Teilausstiege. */
   function vCourse(t) {
