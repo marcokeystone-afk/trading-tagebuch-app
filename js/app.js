@@ -533,7 +533,7 @@
   const CHAT = 'tagebuch333.ki.gespraech'; let talk = load(CHAT, []), chat = { state: '', draft: '', error: '', ear: !!(host && window.TB_HOST.ohr), load: 0 }, rec = null;
   function sendAsk(q, loud) {
     q = q.trim(); if (!q || ki.busy || !ki.login) return;
-    const rule = TB.bericht.ruleFor(reportsNow(), TB.bericht.weekOf(data.now)), list = TB.frage.facts(data.trades, data.now, { rules: data.rules, breaks: data.breaks, noteOf, marks: data.marks, rule: rule && TB.bericht.RULES[rule].text, events: K ? [...WI.facts(knowNow(), ideaState, counted), ...TB.frueher.facts(earlierFound(), data.now, lastPrice), ...TB.prognose.facts(valuesNow(), earlierFound(), data.now, lastPrice)] : [] });
+    const rule = TB.bericht.ruleFor(reportsNow(), TB.bericht.weekOf(data.now)), list = TB.frage.facts(data.trades, data.now, { rules: data.rules, breaks: data.breaks, noteOf, marks: data.marks, rule: rule && TB.bericht.RULES[rule].text, events: K ? [...WI.facts(knowNow(), user.ideas, counted), ...TB.frueher.facts(earlierFound(), data.now, lastPrice), ...TB.prognose.facts(valuesNow(), earlierFound(), data.now, lastPrice)] : [] });
     Object.assign(chat, { state: 'think', draft: '', error: '', q, list, loud }); ki.busy = true; hush();
     const facts = TB.frage.ask(q, talk, list); if (host) { tell({ type: 'kiFrage', art: 'frage', facts }); return; }
     if (loud && natural()) TB.stimme.unlock(); else if (loud && synth) { const u = new SpeechSynthesisUtterance(' '); u.volume = 0; synth.speak(u); } // Das iPhone spricht später nur, wenn schon das Antippen etwas gesprochen hat
@@ -570,56 +570,83 @@
       ${say ? `<p class="note" role="status">${say}</p>` : ''}${chat.error ? `<p class="neg" role="alert">${esc(chat.error)}</p>` : ''}${!host ? '<p class="soft small">Zum Sprechen tippe in das Feld und dann auf das Mikrofon der Tastatur.</p>' : chat.ear || s === 'load' ? '' : '<p class="soft small">Zum Sprechen lädt das Tagebuch einmal eine Datei mit etwa 190 MB. Danach wird deine Stimme nur auf diesem PC zu Text.</p>'}</section>
       ${l.map(([t, i]) => `<section class="card finding"><p class="soft small">${short(TB.dayOf(t.at))}, ${hm(t.at)} Uhr</p><h2>${esc(t.q)}</h2><p>${esc(t.a)}</p><div class="chips" style="margin-top:12px">${ear(`antwort:${i}`, 'Anhören')}</div>${t.facts.length ? `<details class="metric"><summary><span>Worauf sich das stützt</span><b class="num">${t.facts.length}</b></summary><div class="rows proof">${t.facts.map(fact).join('')}</div></details>` : '<p class="soft small">Allgemeines Wissen der KI, nicht aus deinen Trades.</p>'}</section>`).join('')}`;
   }
-  // ── Video-Ideen: Transkripte von Videos, daraus Ideen zum Prüfen (wissen.js). Die Texte liegen nur auf dem PC, das iPhone bekommt die Ideen ──
-  const WI = TB.wissen, KNOW = 'tagebuch333.wissen', textKey = id => `${KNOW}.text.${id}`; let know = host ? load(KNOW, null) || { items: [], ideas: [] } : null, draft = { title: '', link: '', text: '', error: '' }, film = null;
+  // ── Videos: Die KI urteilt je Video, was für ihn brauchbar ist (wissen.js). Die Texte liegen nur auf dem PC, das iPhone bekommt die Urteile ──
+  const WI = TB.wissen, KNOW = 'tagebuch333.wissen', textKey = id => `${KNOW}.text.${id}`, texts = {}, textOf = id => texts[id] ?? load(textKey(id), null);
+  let know = host ? load(KNOW, null) || { v: 2, items: [], told: {} } : null, draft = { title: '', link: '', text: '', error: '' }, film = null;
   for (const m of host ? know.items : []) if (m.state === 'liest') Object.assign(m, { state: 'fehler', error: 'Das Auswerten wurde unterbrochen.' }); // Nicht von selbst wiederholen, der erste Versuch kann schon Geld gekostet haben
-  const knowNow = () => (host ? know : K && K.wissen) || { items: [], ideas: [] }, keepKnow = () => { store(KNOW, know); soon(); }, reading = () => host && know.items.find(m => m.state === 'liest'), ideaState = i => user.ideas[i.id] || null;
-  const counted = i => WI.count(i, data.trades, { marks: data.marks, factsOf, exits: Object.fromEntries(freshTrades().map(t => [t.id, exitOf(t)])) });
-  const texts = {}, textOf = id => texts[id] ?? load(textKey(id), null);
-  function addKnow(title, address, raw) {
+  if (host && know.v !== 2) { // Bis 0.36.0 gab es lose Ideen ohne Urteil. Jedes Video wird dafür einmal neu gelesen.
+    know = { v: 2, told: {}, items: know.items.map(({ dropped, ...m }) => ({ ...m, points: [], sum: '', auto: /^(Schermopname|Screen|Bildschirm|Video vom)/i.test(m.title), ...(textOf(m.id) ? { state: 'neu', error: '' } : { state: 'fehler', error: 'Der Text zu diesem Video fehlt.' }) })) }; store(KNOW, know);
+  }
+  const knowNow = () => { const k = (host ? know : K && K.wissen) || { items: [] }; return k.v === 2 ? k : { ...k, items: k.items.map(m => ({ ...m, points: [], state: 'neu' })) }; }, keepKnow = () => { store(KNOW, know); soon(); }, reading = () => host && know.items.find(m => m.state === 'liest');
+  const adopted = () => WI.active(knowNow(), user.ideas), countArgs = () => ({ marks: data.marks, factsOf, exits: Object.fromEntries(freshTrades().map(t => [t.id, exitOf(t)])) }), counted = p => WI.count(p, data.trades, countArgs());
+  const aboutHim = () => WI.about({ ...countArgs(), rules: data.rules, trades: data.trades, test, active: adopted() });
+  function addKnow(title, address, raw, file) {
     const l = WI.parse(raw), yt = WI.video(address), bad = WI.flaw(l); draft.error = bad || (address.trim() && !yt ? 'Das ist kein Link zu einem YouTube-Video. Lass das Feld sonst leer.' : ''); if (draft.error) return false;
     const id = 'v' + Date.now().toString(36), end = l[l.length - 1].t; texts[id] = WI.written(l); store(textKey(id), texts[id]);
-    know.items.push({ id, title: title.trim().slice(0, 120) || `Video vom ${short(today)}`, yt, at: Date.now(), end, state: 'neu', error: '' }); draft = { title: '', link: '', text: '', error: '' };
-    keepKnow(); askKnow(); return true;
+    know.items.push({ id, title: (title.trim() || file || '').slice(0, 120) || `Video vom ${short(today)}`, auto: !title.trim(), yt, at: Date.now(), end, state: 'neu', error: '', points: [], sum: '' }); draft = { title: '', link: '', text: '', error: '' };
+    ui.vid = id; ui.addVid = false; keepKnow(); askKnow(); return true;
   }
-  function dropKnow(id) { texts[id] = null; store(textKey(id), null); know = { items: know.items.filter(m => m.id !== id), ideas: WI.without(know.ideas, id) }; keepKnow(); }
+  function dropKnow(id) { texts[id] = null; store(textKey(id), null); know.items = know.items.filter(m => m.id !== id); ui.vid = null; keepKnow(); }
   /** Lässt die KI das nächste wartende Video lesen, immer nur eines. */
   function askKnow() {
-    if (!host || !ki.login || ki.busy) return; const m = know.items.find(x => x.state === 'neu'); if (!m) return;
+    if (!host || !K || !ki.login || ki.busy) return; const m = know.items.find(x => x.state === 'neu'); if (!m) return;
     const l = WI.parse(textOf(m.id) || ''); if (WI.flaw(l)) { Object.assign(m, { state: 'fehler', error: 'Der Text zu diesem Video fehlt.' }); return keepKnow(); }
-    m.state = 'liest'; ki.busy = true; keepKnow(); tell({ type: 'kiFrage', art: 'wissen', facts: WI.ask(m.title, l, know.ideas) });
+    m.state = 'liest'; ki.busy = true; keepKnow(); ki.about = aboutHim(); tell({ type: 'kiFrage', art: 'wissen', facts: WI.ask(m.title, l, ki.about) });
   }
   function gotKnow(m) {
     Object.assign(ki, m.ki); const x = reading();
     if (x) {
-      if (m.result) { const r = WI.merge(know.ideas, JSON.parse(m.result), x.id, WI.parse(textOf(x.id)), Date.now()); know.ideas = r.ideas; Object.assign(x, { state: 'fertig', error: '', dropped: r.dropped }); tell({ type: 'remind', to: 'wissen', title: r.added ? `${pl(r.added, 'neue Idee', 'neue Ideen')} zum Prüfen` : 'Video ausgewertet', text: r.added ? `Aus „${x.title}“.` : 'Darin war keine neue Idee.' }); }
-      else Object.assign(x, { state: 'fehler', error: m.error || 'Das hat nicht geklappt.' });
+      if (m.result) {
+        const { title, ...r } = WI.judge(JSON.parse(m.result), x.id, WI.parse(textOf(x.id)), ki.about || [], x.points.filter(p => p.do === 'satz' && user.ideas[p.id] === 'on'), Date.now()), n = r.points.filter(p => p.group === 'lohnt').length;
+        Object.assign(x, r, { state: 'fertig', error: '' }, x.auto && title ? { title } : {});
+        tell({ type: 'remind', to: 'wissen', title: n ? `${pl(n, 'Vorschlag', 'Vorschläge')} aus einem Video` : 'Video ausgewertet', text: n ? `„${x.title}“ ist ausgewertet.` : `In „${x.title}“ war nichts Neues für dich.` });
+      } else Object.assign(x, { state: 'fehler', error: m.error || 'Das hat nicht geklappt.' });
       keepKnow();
     }
     askKnow(); redraw();
   }
-  function gotFilm(m) { film = null; chat.ear = m.ohr; if (m.error) draft.error = m.error; else if (m.text) { const was = draft; if (addKnow(was.title || m.name, was.link, m.text)) Object.assign(draft, { text: was.text }); else Object.assign(draft, { title: was.title || m.name, text: m.text }); } draw(); }
-  const TONE = { dafuer: 'ok', eher: 'ok', dagegen: 'no', kaum: 'no' };
-  function vIdea(i, items) {
-    const c = counted(i), st = ideaState(i), b = (v, l) => `<button type="button" class="pick" data-act="idea" data-id="${esc(i.id)}" data-v="${v}" aria-pressed="${st === v}">${l}</button>`;
-    const src = i.src.map(s => { const m = items.find(x => x.id === s.m) || { title: 'Video' }, t = s.t == null ? '' : WI.at(s.t); return `<div class="quote"><p lang="en">„${esc(s.q)}“</p><p class="soft small">${esc(m.title)}${t ? `, ${m.yt ? `<a class="where" href="${WI.link(m.yt, s.t)}" target="_blank" rel="noopener">bei ${t} ansehen</a>` : `bei ${t}`}` : ''}</p></div>`; }).join('');
-    return `<section class="card idea"><h2>${esc(i.title)}</h2><p class="ask">${esc(i.rule)}</p><div class="count ${TONE[c.state] || ''}"><b>${WI.SAY[c.state]}</b><span>${esc(c.text)}</span></div>
-      <details class="metric"><summary><span>Was im Video gesagt wird</span></summary><p>${esc(i.claim)}</p>${src}</details><div class="chips">${b('watch', 'Beobachten')}${b('drop', 'Verwerfen')}</div></section>`;
+  /** Meldet einmal, wenn seine Trades deutlich für oder gegen einen Punkt sprechen, der mitgezählt wird oder übernommen ist. */
+  function remindKnow() {
+    if (!host) return false;
+    for (const { p, m } of WI.pointsOf(know)) {
+      if (p.check === 'keine' || (p.group !== 'offen' && user.ideas[WI.key(p)] !== 'on')) continue;
+      const c = counted(p); if ((c.state !== 'dafuer' && c.state !== 'dagegen') || know.told[p.id] === c.state) continue;
+      know.told[p.id] = c.state; keepKnow(); tell({ type: 'remind', to: 'wissen', title: WI.SAY[c.state], text: `${p.title}, aus „${m.title}“.` }); return true;
+    }
+    return false;
   }
-  function vKnow(parts) {
-    const { items, ideas } = knowNow(), top = (h, x) => `<div class="top"><div><h1>Video-Ideen</h1><div class="huge name">${h}</div><div class="soft">${x}</div></div>${parts}</div>`, card = x => `<section class="card">${x}</section>`;
-    if (!K) return `${top('Noch nicht bereit', 'Er braucht dein echtes Konto.')}<div class="body">${card('<p class="soft">Ideen werden an deinen echten Trades nachgezählt. Mit den Beispieldaten geht das nicht.</p>')}</div>`;
-    const rank = i => (ideaState(i) === 'watch' ? 0 : 1), live = ideas.filter(i => ideaState(i) !== 'drop').sort((a, b) => rank(a) - rank(b) || b.at - a.at), gone = ideas.filter(i => ideaState(i) === 'drop');
+  function gotFilm(m) { film = null; chat.ear = m.ohr; if (m.error) draft.error = m.error; else if (m.text) { const was = draft; if (addKnow(was.title, was.link, m.text, m.name)) Object.assign(draft, { text: was.text }); else Object.assign(draft, { title: was.title, text: m.text }); } draw(); }
+  const TONE = { dafuer: 'ok', eher: 'ok', dagegen: 'no', kaum: 'no' };
+  function vPoint(p, m) {
+    const c = p.check === 'keine' ? null : counted(p), k = WI.key(p), on = k && user.ideas[k] === 'on', can = k && (p.group === 'lohnt' || on || (c && c.state === 'dafuer')), at = p.t == null ? '' : WI.at(p.t), told = c && (p.group === 'offen' || on || TONE[c.state]);
+    return `<div class="point"><div><h3>${esc(p.title)}</h3><p class="soft">${esc(p.claim)}</p><p>${esc(p.reason)}</p>${p.loose ? '<p class="soft small">Eine Zahl darin konnte das Tagebuch nicht belegen.</p>' : ''}${can ? `<p><b>Vorschlag:</b> ${esc(WI.offer(p))}</p>` : ''}${told ? `<div class="count ${TONE[c.state] || ''}"><b>${WI.SAY[c.state]}</b><span>${esc(c.text)}</span></div>` : ''}
+      <details class="metric"><summary><span>Im Video${at ? ` bei ${at}` : ''}</span></summary><div class="quote"><p lang="en">„${esc(p.q)}“</p>${m.yt ? `<p><a class="where" href="${WI.link(m.yt, p.t)}" target="_blank" rel="noopener">Stelle ansehen</a></p>` : ''}</div></details></div>${can ? `<button type="button" class="btn${on ? ' second' : ''}" data-act="adopt" data-v="${esc(k)}" aria-pressed="${!!on}">${on ? '✓ Übernommen' : 'Übernehmen'}</button>` : ''}</div>`;
+  }
+  function vVideo(m) {
+    const card = (h, x) => `<section class="card"><h2>${h}</h2>${x}</section>`, l = g => m.points.filter(p => p.group === g), n = m.points.length, wait = { neu: !host ? 'Der PC wertet dieses Video noch aus.' : ki.login ? 'Dieses Video ist als Nächstes dran.' : 'Dafür fehlt noch dein Schlüssel von Anthropic. <a class="where" href="#mehr">Zu den Einstellungen</a>', liest: 'Die KI liest das Video. Das dauert meist ein bis drei Minuten.' }[m.state];
+    const info = [m.end ? `${WI.at(m.end)} lang` : '', m.state === 'fertig' ? pl(n, 'Punkt', 'Punkte') : '', m.dropped ? `${m.dropped} ohne Beleg im Text weggelassen` : ''].filter(Boolean).join(', ');
+    const does = !host || m.state === 'liest' ? '' : `<div class="chips">${m.state === 'neu' ? '' : `<button type="button" class="btn second" data-act="knowagain" data-v="${m.id}">${m.state === 'fehler' ? 'Noch einmal versuchen' : 'Neu auswerten'}</button>`}<button type="button" class="btn second" data-act="knowgone" data-v="${m.id}">${ui.sureKnow === m.id ? 'Wirklich löschen?' : 'Video löschen'}</button></div>`;
+    return `<section class="card"><h2>Was dir dieses Video bringt</h2>${wait ? `<p role="status">${wait}</p>` : m.error ? `<p class="neg" role="alert">${esc(m.error)}</p>` : `<p class="sum">${esc(m.sum) || (n ? 'Die Punkte stehen unten.' : 'Darin war nichts, was sich als Regel eignet.')}</p>`}<p class="soft small">${info}</p></section>
+      ${Object.entries(WI.GROUPS).map(([g, h]) => (l(g).length ? card(h, l(g).map(p => vPoint(p, m)).join('')) : '')).join('')}${n ? '<p class="soft small" style="padding:0 4px">Die Urteile stammen von der KI und sind eine Einschätzung. Was im Video gesagt wird, ist eine Behauptung. Zitate hat das Programm im Text gesucht, gezählt hat es selbst.</p>' : ''}${does}`;
+  }
+  function vAddVideo() {
     const FILM = { wahl: 'Wähle das Video im geöffneten Fenster.', stopp: 'Wird abgebrochen …', laden: `Die Spracherkennung wird einmal geladen: ${(film || {}).prozent} %`, ton: 'Der Ton wird aus dem Video geholt.', text: `Der Ton wird auf diesem PC zu Text: ${(film || {}).prozent} %. Das kann so lange dauern wie das Video. Du kannst das Tagebuch weiter benutzen.` };
-    const input = (k, l, x = '') => `<input type="text" data-know="${k}" aria-label="${l}" placeholder="${l}" autocomplete="off" spellcheck="false" maxlength="300" value="${esc(draft[k])}" ${x}>`;
-    const add = !host ? card('<p class="soft">Neue Videos gibst du am PC hinein. Die Ideen daraus erscheinen auch hier.</p>') : `<section class="card abgleich" id="neuesvideo"><h2>Video hinzufügen</h2>${film ? `<p class="note" role="status">${FILM[film.teil]}</p>${['laden', 'ton', 'text'].includes(film.teil) ? '<div class="chips"><button type="button" class="btn second" data-act="filmstop">Abbrechen</button></div>' : ''}` : `${input('title', 'Titel, zum Beispiel Stream vom 20. Dezember')}${input('link', 'Link zu YouTube, wenn es einen gibt')}<textarea data-know="text" rows="4" aria-label="Transkript" placeholder="Transkript hier einfügen" spellcheck="false">${esc(draft.text)}</textarea>
-      <div class="chips"><button type="button" class="btn" data-act="knowadd">Ideen suchen</button><button type="button" class="btn second" data-act="film">Videodatei wählen</button></div>${draft.error ? `<p class="neg" role="alert">${esc(draft.error)}</p>` : ''}
+    const input = (k, l) => `<input type="text" data-know="${k}" aria-label="${l}" placeholder="${l}" autocomplete="off" spellcheck="false" maxlength="300" value="${esc(draft[k])}">`;
+    return `<section class="card abgleich" id="neuesvideo"><h2>Video hinzufügen</h2>${film ? `<p class="note" role="status">${FILM[film.teil]}</p>${['laden', 'ton', 'text'].includes(film.teil) ? '<div class="chips"><button type="button" class="btn second" data-act="filmstop">Abbrechen</button></div>' : ''}` : `${input('title', 'Titel, wenn du einen eigenen willst')}${input('link', 'Link zu YouTube, wenn es einen gibt')}<textarea data-know="text" rows="6" aria-label="Transkript" placeholder="Transkript hier einfügen" spellcheck="false">${esc(draft.text)}</textarea>
+      <div class="chips"><button type="button" class="btn" data-act="knowadd">Auswerten</button><button type="button" class="btn second" data-act="film">Videodatei wählen</button></div>${draft.error ? `<p class="neg" role="alert">${esc(draft.error)}</p>` : ''}
       <p class="soft small"><b>YouTube:</b> Klappe unter dem Video die Beschreibung auf und klicke auf „Transkript anzeigen“. Markiere den Text von der ersten bis zur letzten Zeile, kopiere ihn und füge ihn hier ein.<br><b>Discord:</b> Lade das Video herunter und wähle die Datei. Sie bleibt auf diesem PC, nur der Text geht an die KI.</p>`}${ki.login ? '' : '<p class="note">Dafür fehlt noch dein Schlüssel von Anthropic. <a class="where" href="#mehr">Zu den Einstellungen</a></p>'}</section>`;
-    const STATE = { neu: ki.login ? 'wartet' : 'wartet auf den Schlüssel', liest: 'wird gelesen', fehler: 'nicht geklappt' }, n = m => ideas.filter(i => i.src.some(s => s.m === m.id)).length;
-    const list = items.length ? `<section class="card" id="videos"><h2>Videos</h2>${[...items].reverse().map(m => `<details class="metric"><summary><span>${esc(m.title)}</span><b class="num">${STATE[m.state] || pl(n(m), 'Idee', 'Ideen')}</b></summary><p>Vom ${short(TB.dayOf(m.at))}${m.end ? `, ${WI.at(m.end)} lang` : ''}.${m.error ? ` ${esc(m.error)}` : ''}${m.dropped ? ` ${pl(m.dropped, 'Idee wurde', 'Ideen wurden')} weggelassen, weil sich das Zitat oder eine Zahl nicht im Text fand.` : ''}</p>${host ? `<div class="chips" style="padding-bottom:14px">${m.state === 'fertig' || m.state === 'fehler' ? `<button type="button" class="btn second" data-act="knowagain" data-v="${m.id}">${m.state === 'fehler' ? 'Noch einmal versuchen' : 'Neu auswerten'}</button>` : ''}${m.state === 'liest' ? '' : `<button type="button" class="btn second" data-act="knowgone" data-v="${m.id}">${ui.sureKnow === m.id ? 'Mit seinen Ideen löschen?' : 'Löschen'}</button>`}</div>` : ''}</details>`).join('')}</section>` : '';
-    const busy = reading() ? `<p class="note" role="status">Die KI liest „${esc(reading().title)}“. Das dauert meist ein bis drei Minuten.</p>` : '';
-    return `${top(live.length ? `${pl(live.length, 'Idee', 'Ideen')} zum Prüfen` : 'Noch keine Ideen', live.length ? `aus ${pl(items.length, 'Video', 'Videos')}, gezählt an deinen Trades seit dem 22. Dezember` : host ? 'Gib ein Video hinein, der Assistent sucht darin nach Regeln.' : 'Sie kommen vom PC.')}<div class="body">${busy}<div class="two know"><div class="col">${live.map(i => vIdea(i, items)).join('')}${gone.length ? `<details class="card metric"><summary><span>Verworfen</span><b class="num">${gone.length}</b></summary><div class="rows">${gone.map(i => `<div><span>${esc(i.title)}</span><button type="button" class="link" data-act="idea" data-id="${esc(i.id)}" data-v="drop">Zurückholen</button></div>`).join('')}</div></details>` : ''}</div><div class="col">${add}${list}</div></div>
-      ${ideas.length ? '<p class="soft small" style="padding:0 4px">Was im Video gesagt wird, ist eine Behauptung. Zitat und Stelle hat das Programm im Text gesucht, gezählt hat es selbst. Die Zuordnung zur Zählung stammt von der KI.</p>' : ''}</div>`;
+  }
+  /** Am PC stehen Liste und Video nebeneinander, am iPhone nacheinander. */
+  function vKnow(parts) {
+    const { items } = knowNow(), top = (h, x, back = '') => `<div class="top"><div>${back || '<h1>Videos</h1>'}<div class="huge name">${h}</div><div class="soft">${x}</div></div>${back ? '' : parts}</div>`;
+    if (!K) return `${top('Noch nicht bereit', 'Er braucht dein echtes Konto.')}<div class="body"><section class="card"><p class="soft">Videos werden für deinen echten Handel beurteilt. Mit den Beispieldaten geht das nicht.</p></section></div>`;
+    const thin = phone(), add = host && (ui.addVid || film || !items.length), m = add ? null : items.find(x => x.id === ui.vid) || (thin ? null : items[items.length - 1]), on = adopted();
+    const STATE = { neu: 'wartet', liest: 'wird gelesen', fehler: 'nicht geklappt' }, line = x => { const n = x.points.filter(p => p.group === 'lohnt').length; return STATE[x.state] || (n ? pl(n, 'Vorschlag', 'Vorschläge') : 'nichts Neues für dich'); };
+    const list = `<div class="col">${items.length ? `<section class="card videos">${[...items].reverse().map(x => `<button type="button" data-act="vid" data-v="${x.id}" aria-pressed="${x === m}"><b>${esc(x.title)}</b><span class="soft small">${short(TB.dayOf(x.at))}, ${line(x)}</span></button>`).join('')}</section>` : ''}
+      ${host ? (add && !thin ? '' : '<button type="button" class="btn second" data-act="vidadd">Video hinzufügen</button>') : `<p class="soft small" style="padding:0 4px">${items.length ? '' : 'Noch keine Videos. '}Neue Videos gibst du am PC hinein.</p>`}
+      ${on.length ? `<section class="card" id="aktiv"><h2>Im Check aktiv</h2>${on.map(a => `<div class="live"><span>${esc(WI.offer({ ...a, id: a.key }))}</span><button type="button" class="link" data-act="adopt" data-v="${esc(a.key)}">Aus</button></div>`).join('')}</section>` : ''}</div>`;
+    const back = thin && (m || add) && items.length ? '<button type="button" class="back" data-act="vid" data-v="">‹ Videos</button>' : '';
+    return `${top(add ? 'Neues Video' : m ? esc(m.title) : pl(items.length, 'Video', 'Videos'), add ? 'Die KI liest es und sagt dir, was davon für dich brauchbar ist.' : m ? `Vom ${short(TB.dayOf(m.at))}` : 'Was davon für dich brauchbar ist', back)}<div class="body"><div class="${thin ? 'col' : 'know'}">${thin && (m || add) ? '' : list}${add || m ? `<div class="col">${add ? vAddVideo() : vVideo(m)}</div>` : ''}</div></div>`;
   }
   const freshTrades = () => data.trades.filter(t => t.entryTs >= TB.FRESH);
   /** Wochenbericht: ab Montag für die Woche davor. War der PC aus, kommt er beim nächsten Start in derselben Woche. */
@@ -742,7 +769,7 @@
   /** Neuer Stand vom Konto. Einen offenen Kurschart nur neu zeichnen, wenn sich dieser Trade geändert hat. */
   function tookKonto(m) {
     const was = data, had = !!K, r = route(), one = () => r[0] === 'trade' && JSON.stringify([byId(r[1]), data.marks[(byId(r[1]) || {}).id]]), before = one();
-    if (m.snapshot) { takeSnapshot(JSON.parse(m.snapshot)); refresh(); record(); replay(); placePics(); if (!remindWarn() && !remindWatch()) remindPics(); soon(); } // Eine Meldung nach der anderen, die Erinnerung ans Bild kommt sonst mit dem nächsten Stand
+    if (m.snapshot) { takeSnapshot(JSON.parse(m.snapshot)); refresh(); record(); replay(); placePics(); if (!remindWarn() && !remindWatch() && !remindKnow()) remindPics(); soon(); } // Eine Meldung nach der anderen, die Erinnerung ans Bild kommt sonst mit dem nächsten Stand
     autoKi(); askEarlier(); askValues(); sendGoals();
     if (!had && K) { resetPeriods(); refresh(); return ck ? closeSheet() || draw() : draw(); }
     if (r[0] !== 'trade' || before !== one() || $('#price.wait')) redraw(); else stamp();
@@ -812,7 +839,7 @@
   const seg = (id, items, cur, wide) => `<div class="seg${wide ? ' wide' : ''}" role="group">${items.map(([k, l]) => `<button type="button" data-act="${id}" data-v="${k}" aria-pressed="${k === cur}">${l}</button>`).join('')}</div>`;
 
   // ── Navigation ──
-  const NAV = [['heute', 'Heute'], ['uebersicht', 'Übersicht'], ['trades', 'Trades'], ['auswertung', 'Auswertung'], ['assistent', '<i>KI-</i>Assistent'], ['wissen', 'Video-Ideen'], ['mehr', 'Einstellungen']];
+  const NAV = [['heute', 'Heute'], ['uebersicht', 'Übersicht'], ['trades', 'Trades'], ['auswertung', 'Auswertung'], ['assistent', '<i>KI-</i>Assistent'], ['wissen', 'Videos'], ['mehr', 'Einstellungen']];
   const ICON = '<svg viewBox="0 0 60 60" aria-hidden="true"><rect width="60" height="60" rx="13.5" fill="#1F7FB8"/><rect y="30" width="60" height="16" fill="#14577F"/><path d="M7 40 L16 34 L24 42 L33 35 L49 14" fill="none" stroke="#fff" stroke-width="4.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   const ic = d => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
   const IC = { bell: ic('<path d="M6 10a6 6 0 0 1 12 0c0 5 2 6 2 7H4c0-1 2-2 2-7M10 20h4"/>'), heute: ic('<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>'), uebersicht: ic('<path d="M3.5 16.5l5-5.5 4 3.5 7.5-8.5"/><path d="M15.5 6H20v4.5"/>'), trades: ic('<path d="M8 4v3M8 15v4M16 5v4M16 17v3"/><rect x="5.5" y="7" width="5" height="8" rx="1.5"/><rect x="13.5" y="9" width="5" height="8" rx="1.5"/>'), auswertung: ic('<path d="M5 19v-6M12 19V5M19 19v-9"/>'), assistent: ic('<path d="M12 4l1.9 5.1L19 11l-5.1 1.9L12 18l-1.9-5.1L5 11l5.1-1.9z"/><path d="M19 16.5v4M17 18.5h4"/>'), wissen: ic('<rect x="3.5" y="5.5" width="17" height="13" rx="3"/><path d="M10.3 9.3v5.4l4.4-2.7z"/>'), mehr: ic('<path d="M4 8h9M19 8h1M4 16h1M11 16h9"/><circle cx="16" cy="8" r="2.6"/><circle cx="8" cy="16" r="2.6"/>'), check: ic('<path d="M5 12.5l4.5 4.5L19 7.5"/>'), x: ic('<path d="M6 6l12 12M18 6L6 18"/>') };
@@ -1016,13 +1043,15 @@
   }
   const TFN = { m5: '5m', m15: '15m', h1: '1H', h4: '4H', d: 'D' };
   const TAGS = ['Ausbruch sauber', 'Zu spät rein', 'Nachrichten', 'Ungeduld', 'Frust', 'Müde'];
+  /** Warum fehlt, wie weit ein Trade zwischendurch im Plus und im Minus war? */
+  const gap = t => (TB.isOpen(t) ? '' : K && K.unterwegs && pcStand && t.exitTs > pcStand.synced ? 'Trägt der PC nach' : Date.now() - t.exitTs < 10 * TB.MIN ? 'Kurse kommen gleich' : 'Minutenkurse fehlen');
   function vTrade(id) {
     const t = byId(id); if (!t) return `<div class="top"><h1>${K ? 'Diesen Trade gibt es hier nicht.' : 'Diesen Trade gibt es in der gewählten Beispielsituation nicht.'}</h1></div><div class="body"><a class="back" href="#trades">Zu den Trades</a></div>`;
     id = t.id;
     const day = TB.dayOf(t.entryTs), b = data.breaks[id], n = TB.group.noteOf(t, user.notes), op = TB.isOpen(t), cell = (l, v, s) => `<div><dt>${l}</dt><dd class="num">${v}</dd>${s ? `<div class="small">${s}</div>` : ''}</div>`;
     return `<div class="top trade"><div><a class="back" href="#trades">‹ Trades</a><div class="huge name">${name(t)}</div><div class="soft">${phone() ? dfmt(day, { weekday: 'short', day: 'numeric', month: 'short' }) : full(day)}, ${hm(t.entryTs)} ${op ? 'Uhr, noch offen' : `bis ${hm(t.exitTs)} Uhr`}</div></div><div class="huge num">${hero(op ? t.openNet : t.net, true)}</div></div>
     <div class="body"><section class="card"><div class="price" id="price"></div><div class="chips" style="margin-top:12px"><button type="button" class="pick" data-act="levels" aria-pressed="${ui.levels}">Zonen und Vortag</button></div></section>
-      <dl class="kpis card">${cell('Ergebnis in R', op ? 'offen' : rr(TB.rOf(t)), t.risk || op ? '' : t.stop != null ? 'Das Risiko ließ sich nicht berechnen' : 'Capital.com nennt keinen Stop')}${cell('Größe', lots(t), lotsOf(t))}${cell('Risiko', usd(t.risk))}${cell('Zwischendurch im Plus', op ? 'offen' : usds(t.mfe), t.legs && t.mfe != null ? 'höchstens, Positionen addiert' : '')}${cell('Zwischendurch im Minus', op ? 'offen' : usd(neg(t.mae)), t.legs && t.mae != null ? 'höchstens, Positionen addiert' : '')}${cell('Dauer', op ? 'offen' : dur((t.exitTs - t.entryTs) / TB.MIN))}</dl>
+      <dl class="kpis card">${cell('Ergebnis in R', op ? 'offen' : rr(TB.rOf(t)), t.risk || op ? '' : t.stop != null ? 'Das Risiko ließ sich nicht berechnen' : 'Capital.com nennt keinen Stop')}${cell('Größe', lots(t), lotsOf(t))}${cell('Risiko', usd(t.risk))}${cell('Zwischendurch im Plus', op ? 'offen' : usds(t.mfe), t.mfe == null ? gap(t) : t.legs ? 'höchstens, Positionen addiert' : '')}${cell('Zwischendurch im Minus', op ? 'offen' : usd(neg(t.mae)), t.mae == null ? gap(t) : t.legs ? 'höchstens, Positionen addiert' : '')}${cell('Dauer', op ? 'offen' : dur((t.exitTs - t.entryTs) / TB.MIN))}</dl>
       ${K ? vPics(id) : ''}
       <div class="three"><section class="card"><h2>Bewertung</h2>${rating(t)}<p class="soft small" style="margin-top:12px">Welcher Einstieg war es?</p>${setupPick(t)}<div style="margin-top:12px">${b.length ? b.map(x => `<span class="tag">${TB.BREAKS[x]}</span>`).join('') : '<span class="tag ok">Alle Regeln eingehalten</span>'}</div></section>
       <section class="card"><h2>Kurse</h2><div class="rows"><div><span>Einstieg${t.legs ? ' im Schnitt' : ''}</span><b class="num">${px(t.entry)}</b></div><div><span>Stop${t.legs ? ' im Schnitt' : ''}</span><b class="num">${px(t.stop)}</b></div>${stopNow(t)}<div><span>Ausstieg${t.legs ? ' im Schnitt' : ''}</span><b class="num">${op ? 'offen' : px(t.exit)}</b></div><div><span>Spread, geschätzt</span><b class="num">${usd(neg(t.spreadCost))}</b></div></div>${stopFix(t)}</section>${vGoal(t)}
@@ -1032,8 +1061,8 @@
   }
 
   // ── Auswertung ──
-  /** Am iPhone hat die Leiste unten nur Platz für den Assistenten, dort führt ein Umschalter zu den Video-Ideen. */
-  const kiParts = cur => `<div class="narrow">${seg('kipart', [['assistent', 'Assistent'], ['wissen', 'Video-Ideen']], cur)}</div>`;
+  /** Am iPhone hat die Leiste unten nur Platz für den Assistenten, dort führt ein Umschalter zu den Videos. */
+  const kiParts = cur => `<div class="narrow">${seg('kipart', [['assistent', 'Assistent'], ['wissen', 'Videos']], cur)}</div>`;
   function vAnalysis() {
     const parts = seg('part', [['zahlen', 'Kennzahlen'], ['muster', 'Muster'], ['woche', 'Woche']], ui.part);
     if (ui.part === 'woche') return week(parts);
@@ -1259,6 +1288,12 @@
     trend: () => 'Der Trend passt nicht zu deiner Richtung.', zone: () => 'Der Kurs ist nicht in einer Zone.', confirm: () => 'Die Bestätigung fehlt noch.', risk: () => `Mehr als ${usd(data.rules.maxRisk)} Risiko.`,
     budget: () => `Heute sind nur noch ${usd(data.state.budget)} Risiko frei.`, 'limit-stop': () => `Du hattest heute schon ${pl(data.state.stops, 'Stop-Loss', 'Stop-Losses')}.`, 'limit-loss': () => 'Dein Verlustlimit ist erreicht.', 'limit-count': () => `Du hattest heute schon ${data.state.count} Trades.`,
   };
+  /** Hinweise aus Videos, die er übernommen hat. Ohne feine Kurse, also meist am iPhone, wird aus dem Hinweis eine Frage. */
+  function sheetHints() {
+    const list = adopted(); if (!list.length) return [];
+    const [idx, ts, salt] = nowArgs(ck.idx), m = lageNow(idx), z = m && m.last && zones(idx, ts, salt), e = z ? TB.zonen.entry(z, ck.dir, m.last.c) : {};
+    return WI.hints(list, idx, { dir: ck.dir, now: data.now, stops: data.state.stops, trend: m && m.h1 && m.h4 ? { h1: m.h1.trend, h4: m.h4.trend } : null, zone: e.zone, spot: e.spot });
+  }
   function sheet() {
     const el = $('#sheet'), top = el.scrollTop, st = data.state, rg = TB.asiaRange(today), res = TB.check(ck, { now: data.now, day: today, rules: data.rules, state: st, syncedTs: data.synced });
     const kind = ck.setup, early = kind === 'pattern' && TB.early(ck.form), long = ck.dir === 'long', timed = TB.TIMED.includes(kind), m = timed || kind === 'pattern' ? lageNow(ck.idx) : null, L = f => (m ? old + f() : 'keine Kurse vorhanden'), sp = spreadOf(ck.idx), old = res.stale ? 'Alter Stand: ' : '';
@@ -1284,12 +1319,13 @@
       confirm: () => ask('confirm', early ? `Dreht ${WAY[ck.dir]}?` : kind === 'retest' ? `Dreht wieder ${WAY[ck.dir]}?` : 'Wende bestätigt?', early ? `5-Minuten-Kerze schließt ${long ? 'über' : 'unter'} allen Kursen seit der Schulter` : kind === 'retest' ? `5-Minuten-Kerze schließt ${long ? 'über dem letzten Hoch' : 'unter dem letzten Tief'}` : `Schlusskurs auf 5 Minuten. ${L(() => (m.turn ? `Letzte Wende ${WAY[m.turn.dir]}, ${when(m.turn.ts)}` : 'Noch keine Wende'))}`),
       stop: () => ask('stop', { zone: 'Stop hinter der Zone?', sweep: 'Stop hinter der Spitze?', retest: 'Stop hinter dem Level?', pattern: `Stop ${long ? 'unter dem letzten Tief' : 'über dem letzten Hoch'}?` }[kind] || 'Stop festgelegt?', kind === 'break' ? 'Vor dem Einstieg' : far),
     };
+    const tips = sheetHints().map(h => `<div class="tip"><b>${esc(h.text)}</b><span class="soft small">${h.open ? 'Hier fehlen gerade die Kurse dafür, schau selbst nach.' : old}${h.from ? ` Aus „${esc(h.from)}“.` : ''}</span></div>`).join('');
     el.innerHTML = `<div class="in" role="dialog" aria-modal="true" aria-labelledby="ckh"><div class="head"><h1 id="ckh">Check vor dem Trade</h1><button class="x" data-act="close" aria-label="Schließen">${IC.x}</button></div>
       <div class="sel">${seg('ckidx', IDXS.map(i => [i, TB.market(i)]), ck.idx, true)}${seg('ckdir', [['long', 'Long'], ['short', 'Short']], ck.dir, true)}</div>
       <p class="soft small" style="margin:0 0 8px">Einstiegsart und Fragen dazu sind freiwillig. Sie werden für die spätere Auswertung gespeichert.</p>${kinds(Object.entries(TB.ENTRIES), 'data-act="cksetup"', kind)}
       ${timed ? q(stat('session'), 'Handelszeit', shut(m) ? 'Dieser Markt ist gerade zu' : sessionLine(data.now, ck.idx).join(', ')) : kind !== 'break' ? '' : q(stat('range'), 'Range abgeschlossen', `${hm(rg.start)} bis ${hm(rg.end)} Uhr in Dubai`)}
       ${q(lim, 'Tageslimit frei', st.stopReason ? LIMIT[st.stopReason] : `${st.count} von ${data.rules.maxTrades} Trades, noch ${usd(st.budget)} riskierbar`)}
-      ${kind === 'pattern' ? Q.form() : ''}${TB.asks(kind, ck.form).map(k => Q[k]()).join('')}
+      ${kind === 'pattern' ? Q.form() : ''}${TB.asks(kind, ck.form).map(k => Q[k]()).join('')}${tips}
       ${q(stat('place'), 'Wo bist du?', 'Wird nur vermerkt', two('place', ['desk', 'Desk'], ['away', 'Unterwegs'], ['phone', 'iPhone']))}
       <div class="q" style="border:0">${mark(rk)}<div class="t" style="grid-column:2/4">Wie viel riskierst du?</div><div class="wide">${[500, 1000, 1500, 2000].map(v => pick('risk', v, nf(v, 0))).join('')}<input type="number" inputmode="numeric" min="1" id="ckrisk" aria-label="Eigener Betrag in Dollar" placeholder="Betrag" value="${[500, 1000, 1500, 2000].includes(ck.risk) ? '' : ck.risk || ''}"></div></div>
       <div class="foot ${V[0]}"><div role="status"><div class="v">${V[1]}</div><div class="w">${why}</div>${seenToo}</div><div class="pair"><button class="btn ${res.verdict === 'ok' ? 'second' : ''}" data-act="done" data-v="skipped">Ausgelassen</button><button class="btn ${res.verdict === 'ok' ? '' : 'second'}" data-act="done" data-v="opened" ${ck.risk > 0 ? '' : 'disabled'}>${res.verdict === 'ok' ? 'Trade eröffnet' : 'Trotzdem eröffnet'}</button></div></div></div>`;
@@ -1370,7 +1406,7 @@
     ki: () => { ki.wait = true; ki.formError = ''; const key = $('#kikey').value; if (host) { tell({ type: 'ki', key }); return; } TB.direkt.connect(key).then(() => '', e => e.message).then(formError => { Object.assign(ki, TB.direkt.status(), { wait: false, formError }); draw(); }); }, voice: () => askVoices($('#voicekey').value), voicelist: () => askVoices(''), voicepick: v => { hush(); vox.id = v; keepVoice(); }, voiceoff: () => { if (!ui.sureVoice) { ui.sureVoice = true; return; } ui.sureVoice = false; hush(); Object.assign(vox, { id: null, list: [], formError: '' }); keepVoice(); if (host) tell({ type: 'stimmeOff' }); else { TB.stimme.off(); Object.assign(vox, TB.stimme.status()); } },
     kirun: () => askKi(), knowadd: () => addKnow(draft.title, draft.link, draft.text), film: () => { film = { teil: 'wahl' }; draft.error = ''; tell({ type: 'video' }); }, filmstop: () => { film = { teil: 'stopp' }; tell({ type: 'videoStopp' }); },
     knowagain: v => { const m = know.items.find(x => x.id === v); if (m) { Object.assign(m, { state: 'neu', error: '' }); keepKnow(); askKnow(); } }, knowgone: v => { if (ui.sureKnow !== v) { ui.sureKnow = v; return; } ui.sureKnow = null; dropKnow(v); },
-    idea: (v, d) => { const on = user.ideas[d.id] === v; if (on) user.ideas[d.id] = null; else user.ideas[d.id] = v; save(); }, kiweek: () => askReport(true), kioff: () => { if (!ui.sureKi) { ui.sureKi = true; return; } ui.sureKi = false; ki.error = ''; if (host) tell({ type: 'kiOff' }); else { TB.direkt.off(); Object.assign(ki, TB.direkt.status()); } },
+    adopt: v => { user.ideas[v] = user.ideas[v] === 'on' ? null : 'on'; save(); }, vid: v => { ui.vid = v || null; ui.addVid = false; scrollTo(0, 0); }, vidadd: () => { ui.addVid = true; scrollTo(0, 0); }, kiweek: () => askReport(true), kioff: () => { if (!ui.sureKi) { ui.sureKi = true; return; } ui.sureKi = false; ki.error = ''; if (host) tell({ type: 'kiOff' }); else { TB.direkt.off(); Object.assign(ki, TB.direkt.status()); } },
     trip: () => {
       const v = id => $(id).value, login = { apiKey: v('#capkey'), user: v('#capuser'), password: v('#cappass') }; trip.wait = true; trip.formError = '';
       TB.unterwegs.connect(login).then(() => '', e => e.message).then(formError => { if (!formError) trip.typed = null; Object.assign(trip, TB.unterwegs.status(), { wait: false, formError, halted: false, error: '' }); draw(); travel(); });
@@ -1414,7 +1450,7 @@
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && ck) closeSheet(); });
   document.addEventListener('paste', e => { const r = route(), l = [...(e.clipboardData ? e.clipboardData.files : [])].filter(f => f.type.startsWith('image/')); if (!K || ck || !l.length) return; if (r[0] === 'trade' && byId(r[1])) { e.preventDefault(); const id = byId(r[1]).id; addPics(l, id, guessArt(id)); } else if (host) { e.preventDefault(); addPics(l, LOOSE).then(() => tell({ type: 'fresh' })); } });
   document.addEventListener('visibilitychange', () => { if (host && document.visibilityState !== 'visible' && speaking) { hush(); redraw(); } }); if (synth) synth.getVoices(); // Der erste Aufruf lädt die Stimmen
-  addEventListener('hashchange', () => { hush(); speakError = ''; ui.goalError = ''; if (route()[0] === 'assistent') readKi(); if (ck) closeSheet(); if (route()[0] !== 'trades' && route()[0] !== 'trade') ui.day = null; draw(true); });
+  addEventListener('hashchange', () => { hush(); speakError = ''; ui.goalError = ''; if (route()[0] === 'assistent') readKi(); ui.vid = null; ui.addVid = false; if (ck) closeSheet(); if (route()[0] !== 'trades' && route()[0] !== 'trade') ui.day = null; draw(true); });
   let w = innerWidth; addEventListener('resize', () => { if (innerWidth !== w) { w = innerWidth; if (!/TEXTAREA|INPUT/.test(document.activeElement.tagName)) draw(); } });
 
   // Link aus dem QR-Code: Der Schlüssel steht hinter dem # und verlässt das iPhone nicht.
