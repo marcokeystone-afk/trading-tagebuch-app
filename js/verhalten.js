@@ -86,6 +86,10 @@
         const a = said.filter(([, n]) => n.tags.includes(g)).map(([t]) => t), b = all.filter(t => !a.includes(t)), label = `Schlagwort „${g}“`;
         if (a.length >= MIN_N && b.length >= MIN_N) versus('schlagwort_' + i, label, a, `Mit „${g}“`, b, 'Ohne'); else put('schlagwort_' + i, label, `${group(a)}. Für einen Vergleich reicht die Zahl nicht.`);
       });
+      [...new Set(said.flatMap(([, n]) => n.why || []))].forEach((g, i) => {
+        const a = said.filter(([, n]) => (n.why || []).includes(g)).map(([t]) => t), b = all.filter(t => !a.includes(t)), label = `Ausstieg, Grund „${g}“`;
+        if (a.length >= MIN_N && b.length >= MIN_N) versus('grund_' + i, label, a, `Mit „${g}“`, b, 'Ohne'); else put('grund_' + i, label, `${group(a)}. Für einen Vergleich reicht die Zahl nicht.`);
+      });
       said.filter(([, n]) => n.text.trim()).slice(-NOTES).forEach(([t, n], i) => { const s = n.text.trim().replace(/\s+/g, ' '); put('notiz_' + i, `Notiz vom ${day(t).split('-').reverse().join('.')}`, `${TB.market(t.idx)} ${t.dir === 'long' ? 'Long' : 'Short'}, Ergebnis ${usd(t.net)}: „${s.length > NOTE ? s.slice(0, NOTE) + ' …' : s}“`, 'notiz'); });
     }
     return { n: all.length, legs, from: day(all[0]), to: day(all[all.length - 1]), facts };
@@ -98,7 +102,7 @@
     const list = answer && Array.isArray(answer.findings) ? answer.findings : [], ok = [], by = Object.fromEntries(facts.map(f => [f.id, f]));
     for (const f of list) {
       const ids = [...new Set(Array.isArray(f.facts) ? f.facts : [])], have = new Set(ids.flatMap(i => (by[i] ? numbers(by[i].text + ' ' + by[i].label) : []))), said = [f.title, f.text, f.tip];
-      if (ids.length && ids.every(i => by[i]) && ids.some(i => by[i].level !== 'offen') && said.every(x => typeof x === 'string' && x.trim()) && numbers(said.join(' ')).every(n => have.has(n))) ok.push({ title: f.title, text: f.text, tip: f.tip, facts: ids });
+      if (ids.length && ids.every(i => by[i]) && ids.some(i => !['offen', 'nach'].includes(by[i].level)) && said.every(x => typeof x === 'string' && x.trim()) && numbers(said.join(' ')).every(n => have.has(n))) ok.push({ title: f.title, text: f.text, tip: f.tip, facts: ids });
     }
     return { findings: ok, dropped: list.length - ok.length };
   }

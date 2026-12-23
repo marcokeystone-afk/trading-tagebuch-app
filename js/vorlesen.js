@@ -19,10 +19,12 @@
   const week = (r, rule, kept) => cut(['Hier ist dein Wochenbericht', r.text, ...(kept ? [`Zur vorigen Regel: ${kept}`] : []), `Deine neue Regel für diese Woche lautet: ${rule}`, r.why]);
 
   const answer = a => cut([a]);
+  /** Nachbereitung eines Trades. */
+  const review = r => cut([r.title, r.good, r.seen, r.next && `Fürs nächste Mal: ${r.next}`].filter(Boolean));
 
   /** Deutsche Stimme auf dem Gerät, sonst null. Stimmen aus dem Netz sind ausgeschlossen, sie würden den Text an einen fremden Dienst schicken. */
   function voice(all) { const l = all.filter(v => /^de/i.test(v.lang) && v.localService); return l.find(v => /^de[-_]DE/i.test(v.lang) && v.default) || l.find(v => /^de[-_]DE/i.test(v.lang)) || l[0] || null; }
 
-  TB.vorlesen = { plain, finding, insight, brief, week, answer, voice };
+  TB.vorlesen = { plain, finding, insight, brief, week, answer, review, voice };
   if (typeof module !== 'undefined') module.exports = TB.vorlesen;
 })(typeof window !== 'undefined' ? window : globalThis);

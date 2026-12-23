@@ -43,7 +43,7 @@
   }
   function noteOf(t, notes) {
     const l = legsOf(t).map(x => notes[x.id]).filter(Boolean);
-    return { text: [...new Set(l.map(n => (n.text || '').trim() ? n.text : '').filter(Boolean))].join('\n\n'), tags: [...new Set(l.flatMap(n => n.tags || []))] };
+    return { text: [...new Set(l.map(n => (n.text || '').trim() ? n.text : '').filter(Boolean))].join('\n\n'), tags: [...new Set(l.flatMap(n => n.tags || []))], ...(l.some(n => n.why) ? { why: [...new Set(l.flatMap(n => n.why || []))] } : {}), ...(l.some(n => n.exit !== undefined) ? { exit: [...new Set(l.map(n => (n.exit || '').trim()).filter(Boolean))].join('\n\n') } : {}), ...(l.some(n => n.outs) ? { outs: Math.max(...l.map(n => n.outs || 0)) } : {}) };
   }
   /** Vor einer Eingabe: Alles, was an den Positionen steht, zieht zum ganzen Trade um. So geht nichts verloren und nichts taucht doppelt auf. */
   function gather(t, user) {
