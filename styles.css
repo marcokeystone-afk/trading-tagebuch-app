@@ -154,7 +154,7 @@ label.f{display:flex;justify-content:space-between;align-items:center;gap:16px}l
   .top.trade{flex-wrap:nowrap;align-items:flex-end}.top.trade>.huge{font-size:23px;margin:0}.top.trade .huge.name{margin:0}
   .top .seg{width:100%}.top .seg button{flex:1;padding:0 4px}.seg button{min-height:31px;font-size:12px}.seg button::after{inset:-6px 0}.bar-top>.seg{width:100%}.bar-top>.seg button{flex:1}
   .body,.two,.three,.col{gap:10px}.two,.three{grid-template-columns:minmax(0,1fr)}
-  .today>.col{display:contents}.today .late{order:1}
+  .today>.col{display:contents}.today .held{order:1}.today .rest{order:2}.today .late{order:3}
   .card{border-radius:18px;padding:14px}.card>h2{margin-bottom:4px}.group{padding:2px 14px}.day{font-size:12px;padding-bottom:6px}
   .kpis{grid-template-columns:1fr 1fr;gap:11px 14px}.kpis dt{font-size:11.5px}.kpis dd{font-size:16px;margin-top:0;letter-spacing:-.02em}
   .panel .n{font-size:20px;letter-spacing:-.03em}.panel .rule{font-size:15.5px}.panel>div+div{margin-top:10px}.facts b{font-size:15px}.meter{margin:10px 0}.meter i{height:5px}
