@@ -4,13 +4,15 @@
   const FORMAT = 'tagebuch333.sealed', enc = new TextEncoder();
 
   // ── Eingaben als einzelne Einträge mit Zeitpunkt: { Pfad: [Zeit, Wert] }, Wert null bedeutet gelöscht ──
-  const PATH = /^(mark\/[\w-]{1,60}\/(place|plan|setup|form|signal|join|fix|goal)|note\/[\w-]{1,60}\/(text|tags)|check\/[\w-]{1,60}|bild\/[0-9a-f]{16}|idee\/[\w-]{1,60}|rule\/(maxTrades|maxLoss|maxStops|maxRisk|staleMin|goal))$/;
+  const PATH = /^(mark\/[\w-]{1,60}\/(place|plan|setup|form|signal|join|fix|goal)|note\/[\w-]{1,60}\/(text|tags|why|exit|outs)|check\/[\w-]{1,60}|(bild|ton)\/[0-9a-f]{16}|nach\/[\w-]{1,60}|idee\/[\w-]{1,60}|rule\/(maxTrades|maxLoss|maxStops|maxRisk|staleMin|goal))$/;
   function flatten(user) {
     const out = {};
     for (const id in user.marks) for (const k in user.marks[id]) out[`mark/${id}/${k}`] = user.marks[id][k];
     for (const id in user.notes) for (const k in user.notes[id]) out[`note/${id}/${k}`] = user.notes[id][k];
     for (const c of user.checks) out['check/' + c.id] = c;
     for (const id in user.pics) out['bild/' + id] = user.pics[id];
+    for (const id in user.tones) out['ton/' + id] = user.tones[id];
+    for (const id in user.reviews) out['nach/' + id] = user.reviews[id];
     for (const id in user.ideas) out['idee/' + id] = user.ideas[id];
     for (const k in user.rules) out['rule/' + k] = user.rules[k];
     return out;
@@ -55,14 +57,16 @@
   }
   /** Baut aus den Einträgen wieder die Eingaben. Was nicht passt, wird ausgelassen. */
   function expand(entries, scene) {
-    const user = { marks: {}, notes: {}, checks: [], rules: {}, pics: {}, ideas: {}, scene };
+    const user = { marks: {}, notes: {}, checks: [], rules: {}, pics: {}, tones: {}, reviews: {}, ideas: {}, scene };
     for (const p of Object.keys(entries)) {
       const v = entries[p][1], [kind, id, k] = p.split('/');
       if (v === null || !PATH.test(p) || id === '__proto__') continue;
       if (kind === 'mark' && typeof v === 'string') (user.marks[id] ||= {})[k] = v;
-      if (kind === 'note' && (k === 'text' ? typeof v === 'string' : Array.isArray(v))) (user.notes[id] ||= { text: '', tags: [] })[k] = k === 'text' ? v : v.map(String);
+      if (kind === 'note' && (k === 'text' || k === 'exit' ? typeof v === 'string' : k === 'outs' ? Number.isInteger(v) : Array.isArray(v))) (user.notes[id] ||= { text: '', tags: [] })[k] = Array.isArray(v) ? v.map(String) : v;
       if (kind === 'check' && typeof v === 'object' && v.id === id) user.checks.push(v);
       if (kind === 'bild' && typeof v === 'object' && /^[\w-]{1,60}$/.test(v.trade) && Number.isFinite(v.ts)) user.pics[id] = { trade: v.trade, ts: v.ts, ...(v.art === 'ein' || v.art === 'aus' ? { art: v.art } : {}), ...(/^[A-Z][A-Z0-9.:!_]{1,24}$/.test(v.sym) ? { sym: v.sym } : {}) };
+      if (kind === 'ton' && typeof v === 'object' && /^[\w-]{1,60}$/.test(v.trade) && Number.isFinite(v.ts)) user.tones[id] = { trade: v.trade, ts: v.ts, sec: Number.isFinite(v.sec) ? v.sec : 0, ...(v.art === 'aus' ? { art: v.art } : {}), ...(typeof v.said === 'string' ? { said: v.said } : {}), ...(v.used === true ? { used: true } : {}) };
+      if (kind === 'nach' && typeof v === 'object' && Number.isFinite(v.at) && ['title', 'good', 'seen', 'next', 'key'].every(k => typeof v[k] === 'string')) user.reviews[id] = { title: v.title, good: v.good, seen: v.seen, next: v.next, at: v.at, key: v.key, pics: Number.isInteger(v.pics) ? v.pics : 0 };
       if (kind === 'idee' && v === 'on') user.ideas[id] = v;
       if (kind === 'rule' && Number.isInteger(v) && v >= 1 && !(id === 'maxStops' && oldStop(entries[p]))) user.rules[id] = v;
     }
@@ -160,8 +164,9 @@
     if (!file || !file.ok) throw new Error('Die Datei vom PC ließ sich nicht laden.');
     return file.text();
   }
-  const putPic = async (id, data) => { await graph('PUT', item(`bild-${id}.json`) + ':/content', await seal(data, unurl64(get(PAIR).key), 'bild:' + id)); };
-  const getPic = async id => { const f = await fetchFile(`bild-${id}.json`); return f && open(f, unurl64(get(PAIR).key), 'bild:' + id); };
+  // kind: bild oder ton (Sprachnotiz)
+  const putPic = async (id, data, kind = 'bild') => { await graph('PUT', item(`${kind}-${id}.json`) + ':/content', await seal(data, unurl64(get(PAIR).key), `${kind}:${id}`)); };
+  const getPic = async (id, kind = 'bild') => { const f = await fetchFile(`${kind}-${id}.json`); return f && open(f, unurl64(get(PAIR).key), `${kind}:${id}`); };
   /** Legt den eigenen Stand ab und liefert den des PCs, oder null, wenn der PC noch nichts abgelegt hat. */
   async function exchange(mine) {
     const p = get(PAIR), raw = unurl64(p.key), file = await fetchFile('pc.json');

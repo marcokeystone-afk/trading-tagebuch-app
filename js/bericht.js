@@ -24,8 +24,8 @@
   const said = r => (!r.chance ? 'Spielte in dieser Woche keine Rolle.' : !r.broken ? `Bei ${r.chance} Trades immer eingehalten.` : `Bei ${r.chance} Trades ${r.broken} Mal nicht eingehalten, diese Trades ergaben zusammen ${V.usd(r.net)}.`);
 
   const R = v => `${v < 0 && Math.round(-v * 100) ? '−' : ''}${Math.abs(v).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} R`;
-  /** Fakten für den Bericht über die Woche ab Montag w. all sind die Trades seit dem 22.12.2026, last die Regel, die in dieser Woche galt, exits die Vergleiche der Ausstiege je Trade, rules die Grenzen, noteOf Notiz und Schlagworte. */
-  function read(all, w, breaks, marks, last, exits, { rules, noteOf } = {}) {
+  /** Fakten für den Bericht über die Woche ab Montag w. all sind die Trades seit dem 22.12.2026, last die Regel, die in dieser Woche galt, exits die Vergleiche der Ausstiege je Trade, rules die Grenzen, noteOf Notiz und Schlagworte, reviewOf die Nachbereitung eines Trades. */
+  function read(all, w, breaks, marks, last, exits, { rules, noteOf, reviewOf } = {}) {
     const x = { rules, breaks, noteOf, marks }, week = V.read(of(all, w), x), total = V.read(all.filter(t => weekOf(t.entryTs) <= w), x), list = of(all, w), facts = [];
     const add = (f, id, label) => facts.push({ ...f, id, label });
     for (const f of week.facts) if (f.level === 'fakt' || f.level === 'notiz') add(f, 'woche_' + f.id, `Diese Woche: ${f.label}`); // Vergleiche innerhalb einer Woche wären fast immer Zufall
@@ -34,6 +34,7 @@
     for (const x of s.rows) if (x.k !== 'own') facts.push({ id: 'ausstieg_' + x.k, label: `Seit 22. Dezember: Ausstieg „${A.NAMES[x.k]}“`, level: x.level === 'wenig' ? 'offen' : x.level,
       text: `Nachgerechnet an ${s.n} Trades${x.level === 'wenig' ? ', für ein Urteil zu wenige' : ''}: im Schnitt ${R(x.mean)} je Trade, wie gehandelt ${R(s.rows[0].mean)}. Unterschied ${R(x.d)}, mögliche Spanne ${R(x.lo)} bis ${R(x.hi)}. 1 R ist das Risiko bis zum ersten Stop.` });
     for (const k in RULES) facts.push({ id: 'regel_' + k, label: 'Regel', text: `${RULES[k].text} ${said(count(k, list, breaks, marks))}`, level: 'fakt' });
+    if (reviewOf) list.map(t => [t, reviewOf(t)]).filter(x => x[1]).slice(-30).forEach(([t, r], i) => facts.push({ id: `nach_${i}`, label: `Nachbereitung vom ${TB.dayOf(t.entryTs).split('-').reverse().join('.')}`, level: 'nach', text: `${TB.market(t.idx)} ${t.dir === 'long' ? 'Long' : 'Short'}, Ergebnis ${t.net == null ? 'unbekannt' : V.usd(t.net)}: ${[r.title + '.', r.seen, r.next].filter(Boolean).join(' ')}` }));
     const kept = last && RULES[last] ? { rule: last, ...count(last, list, breaks, marks) } : null;
     if (kept) facts.push({ id: 'letzteregel', label: 'Regel dieser Woche', text: `${RULES[last].text} ${said(kept)}`, level: 'fakt' });
     return { week: w, n: week.n, facts, kept };
