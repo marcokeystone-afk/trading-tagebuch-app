@@ -1,4 +1,4 @@
-// Prognose, Vorwert und Ergebnis zu den Terminen. Die Werte kommen von Eulerpool (eulerpool.js). Das Programm ordnet sie nur ein, einen Rat gibt es nicht.
+// Prognose, Vorwert und Ergebnis zu den Terminen. Die Werte kommen von Eulerpool (eulerpool.js), die Ergebnisse der US-Termine schneller von biquote (schnell.js). Das Programm ordnet sie nur ein, einen Rat gibt es nicht.
 (function (root) {
   'use strict';
   const TB = root.TB || require('./core.js'), W = TB.wache || require('./wache.js'), F = TB.frueher || require('./frueher.js');
@@ -35,8 +35,8 @@
     if (!data) return ''; const l = WERTE[kind(key)]; if (!l.length) return 'Prognose und Ergebnis: fehlt'; const v = (data.days[key] || [])[0] || [], over = W.EVENTS.some(e => e.key === key && e.ts <= now);
     return over && v[0] == null ? (v[1] == null ? 'Prognose und Ergebnis: fehlt noch' : 'Ergebnis: fehlt noch') : v[1] == null ? 'Prognose: fehlt noch' : '';
   }
-  /** Zeitpunkt des letzten Termins innerhalb von late, dessen Ergebnis noch fehlt, sonst 0. */
-  const pending = (rows, now, late) => Math.max(0, ...W.EVENTS.filter(e => e.ts <= now && e.ts > now - late && WERTE[kind(e.key)].length).filter(e => { const [code] = WERTE[kind(e.key)][0], r = near(rows.filter(x => x[0] === code), e.ts, WIDE); return !r || r[2] == null; }).map(e => e.ts));
+  /** Zeitpunkt des letzten Termins innerhalb von late, dessen Ergebnis noch fehlt, sonst 0. land grenzt auf Kennungen ein, etwa 'us/'. */
+  const pending = (rows, now, late, land = '') => Math.max(0, ...W.EVENTS.filter(e => e.ts <= now && e.ts > now - late && WERTE[kind(e.key)].length && WERTE[kind(e.key)][0][0].startsWith(land)).filter(e => { const [code] = WERTE[kind(e.key)][0], r = near(rows.filter(x => x[0] === code), e.ts, WIDE); return !r || r[2] == null; }).map(e => e.ts));
   const NAMES = { 1: 'über der Prognose', '-1': 'unter der Prognose', 0: 'wie erwartet' };
   const show = (v, unit) => { const n = (Math.abs(v) < 0.0000005 ? 0 : v).toLocaleString('de-DE', { maximumFractionDigits: 2 }).replace('-', '−'); return n + ({ '%': ' %', tsd: ' Tsd.', mio: ' Mio.' }[unit] || ''); };
   /** Je Wert eine Zeile, etwa „Neue Stellen: Prognose 60 Tsd., vorher 64 Tsd., Ergebnis 70 Tsd. (über der Prognose)“. */
@@ -72,6 +72,6 @@
   /** Zusatz für die Ansage, mit Absicht kurz. */
   const said = (data, key) => { const v = data && data.days[key] && data.days[key][0]; return v && v[0] == null && v[1] != null ? `, Prognose ${show(v[1], WERTE[kind(key)][0][2]).replace('%', 'Prozent').replace('Tsd.', 'Tausend').replace('Mio.', 'Millionen').replace('−', 'minus ')}` : ''; };
 
-  TB.prognose = { WERTE, UNITS, build, pending, missing, lines, outcome, split, table, cases, facts, said };
+  TB.prognose = { WERTE, UNITS, near, build, pending, missing, lines, outcome, split, table, cases, facts, said };
   if (typeof module !== 'undefined') module.exports = TB.prognose;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -332,7 +332,7 @@
     return [head.join(';'), ...rows].join('\r\n') + '\r\n';
   }
 
-  const VERSION = '0.41.0'; // Gleich in Directory.Build.props und sw.js, ein Test prüft das
+  const VERSION = '0.42.0'; // Gleich in Directory.Build.props und sw.js, ein Test prüft das
   root.TB = root.TB || {};
   Object.assign(root.TB, { VERSION, market, DUBAI, AMS, MIN, DAY, DEFAULT_RULES, BREAKS, WHERE, ENTRIES, ASK, early, asks, TIMED, FRESH, rest, total, booked, riskLeft, stopOf, openEntry, steps, planned, stopsOf, stopWay, partial, STOPS, TREND, PLACE, SEEN, SPOT, trendOf, placeOf, seenOf, spotOf, TIMES, HOURS, hours, session, tradable, parts, dayOf, zoned, asiaRange, addDays, weekday, monday, isOpen, rOf, findBreaks, stats, t95, drawdown, roi, confidence, groupBy, periodFrom, dayState, check, csv, sum, mean });
   if (typeof module !== 'undefined') module.exports = root.TB;
