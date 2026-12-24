@@ -473,9 +473,10 @@
     }).filter(Boolean);
     return rows.length ? `<section class="card" id="empfehlung"><h2>Empfehlung vor Terminen</h2><div class="rows">${rows.join('')}</div></section>` : '';
   }
+  /** Nur, was noch gilt. Ist nichts aktuell, gibt es die Karte nicht. */
   function vWatch() {
     if (!K) return '';
-    const l = openNow(), sent = ((guard.state || {}).log || []).filter(x => data.now - x.ts < TB.DAY), moves = sent.length ? [] : strong(l).reverse().map(x => { const t = W.moveText(x.m, x.l), r = reasons.get(`${x.l[0].idx}/${x.m.ts}`); return watchRow(t.title, t.text.split(' Offen:')[0], hm(x.m.ts)) + (r ? watchRow(r.title, r.text, hm(x.m.ts)) : ''); });
+    const l = openNow(), open = l.map(o => ({ idx: o.idx, dir: o.dir, ts: o.t.entryTs })), sent = ((guard.state || {}).log || []).filter(x => W.current(x, open, Date.now())), moves = sent.length ? [] : strong(l).filter(x => TB.dayOf(x.m.ts) === today).reverse().map(x => { const t = W.moveText(x.m, x.l), r = reasons.get(`${x.l[0].idx}/${x.m.ts}`); return watchRow(t.title, t.text.split(' Offen:')[0], hm(x.m.ts)) + (r ? watchRow(r.title, r.text, hm(x.m.ts)) : ''); });
     const aims = l.map(o => [o, goalOf(o.t)]).filter(x => x[1]).map(([o, g]) => `<a href="#trade-${esc(o.t.id)}"><span><b>${name(o.t)}</b><br><span class="soft small">Teilziel, ${W.goalWhat(g)}</span></span><span class="soft small num">${goalLine(o, g)}</span></a>`);
     if (!sent.length && !moves.length && !aims.length) return '';
     return `<section class="card" id="wache"><h2>${l.length ? 'Zu deinen offenen Trades' : 'Letzte Meldungen'}</h2><div class="rows">${aims.join('')}${sent.map(x => watchRow(x.title, x.text, hm(x.ts))).join('')}${moves.join('')}</div></section>`;

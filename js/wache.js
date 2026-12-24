@@ -70,6 +70,13 @@
   /** Kernmärkte, die ein Termin betrifft. Mit now nur die, deren Handelszeit gerade läuft. */
   const affects = (e, now) => WATCH.filter(idx => !e.not.includes(idx) && (now === undefined || TB.tradable(now, idx)));
   const freeText = (e, idx, now) => ({ title: eventText(e, [], now).title, text: `Um ${clock(e.ts)} Uhr. Betrifft ${idx.map(TB.market).join(', ')}. Dort ist gerade kein Trade offen.` });
+  /** Markt und Richtung, damit eine Meldung zu ihrem Trade findet. */
+  const way = o => `${o.idx}/${o.dir}`;
+  /** Gilt eine Meldung noch? Zu einem Termin bis zu seiner Uhrzeit, sonst am selben Tag, und beides nur, solange ein Trade von damals offen ist. x: { ts, until, of }, l: offene Trades als { idx, dir, ts }. Ohne until und of ist es keine Meldung zu einem Trade oder Termin. */
+  function current(x, l, now) {
+    const open = l.some(o => (x.of || []).includes(way(o)) && o.ts <= x.ts);
+    return x.until ? now < x.until && (open || !(x.of || []).length) : open && TB.dayOf(x.ts) === TB.dayOf(now);
+  }
   /** Alle jetzt fälligen Meldungen zu Terminen. l: offene Trades. has und mark merken sich, was schon gemeldet ist. */
   function eventNews(l, now, has, mark, advise) {
     const out = [];
@@ -77,7 +84,7 @@
       const b = e.stars < 3 ? null : due(e, now); if (b === null) continue;
       const mine = l.filter(o => !e.not.includes(o.idx)), all = `${e.key}/${b}`, key = o => `${all}/${o.idx}/${o.dir}`, free = mine.length ? [] : affects(e, now);
       if (mine.length ? mine.every(o => has(key(o))) : !free.length || has(all)) continue;
-      mark(all); mine.forEach(o => mark(key(o))); out.push({ e, ...(mine.length ? eventText(e, mine, now, advise) : freeText(e, free, now)) });
+      mark(all); mine.forEach(o => mark(key(o))); out.push({ e, of: mine.map(way), ...(mine.length ? eventText(e, mine, now, advise) : freeText(e, free, now)) });
     }
     return out;
   }
@@ -124,6 +131,6 @@
   }
   const reasonNote = (idx, r) => ({ title: `Möglicher Grund: ${TB.market(idx)}`, text: `${r.text} Quelle: ${r.source}. Ob das der Auslöser war, ist nicht sicher.` });
 
-  TB.wache = { EVENTS, END, BEFORE, SPAN, PAUSE, upcoming, due, swing, closes, norm, unusual, moves, where, eventText, moveText, affects, eventNews, agenda, briefing, clock, reasonText, pick, reasonNote, GOAL, priceOf, goalOf, reached, goalKey, goalWhat, goalText };
+  TB.wache = { EVENTS, END, BEFORE, SPAN, PAUSE, upcoming, due, swing, closes, norm, unusual, moves, where, eventText, moveText, affects, way, current, eventNews, agenda, briefing, clock, reasonText, pick, reasonNote, GOAL, priceOf, goalOf, reached, goalKey, goalWhat, goalText };
   if (typeof module !== 'undefined') module.exports = TB.wache;
 })(typeof window !== 'undefined' ? window : globalThis);
