@@ -382,10 +382,12 @@
   }
   // Prognose, Vorwert und Ergebnis (prognose.js, eulerpool.js): PC und iPhone fragen je mit eigenem Schlüssel. Ohne Schlüssel zeigt das iPhone, was der PC zuletzt mitgegeben hat
   const EP = TB.eulerpool, VALUES = 'tagebuch333.werte'; let pool = { ...EP.empty(), ...load(VALUES, {}) }, values = null;
-  const fore = { login: host ? !!(window.TB_HOST.werte || {}).login : hosted && EP.linked(), wait: false, busy: null, error: '', formError: '' }, buildValues = () => { values = fore.login && pool.rows.length ? TB.prognose.build(pool.rows, Date.now()) : null; }, valuesNow = () => values || (!host && K && K.calendar) || null; buildValues();
+  // Ergebnisse der US-Termine kommen schneller von biquote (schnell.js)
+  const QR = TB.schnell, RESULTS = 'tagebuch333.ergebnisse'; let quick = { ...QR.empty(), ...load(RESULTS, {}) }, quickBusy = false; const filled = () => QR.fill(pool.rows, quick.rows);
+  const fore = { login: host ? !!(window.TB_HOST.werte || {}).login : hosted && EP.linked(), wait: false, busy: null, error: '', formError: '' }, buildValues = () => { values = fore.login && pool.rows.length ? TB.prognose.build(filled(), Date.now()) : null; }, valuesNow = () => values || (!host && K && K.calendar) || null; buildValues();
   /** Holt den nächsten Zeitraum, wenn einer ansteht. key: gerade eingegebener Schlüssel, er gilt erst, wenn Eulerpool ihn annimmt. */
   function askValues(key) {
-    if (fore.busy || (!host && !hosted) || (!key && !fore.login)) return; const span = EP.plan(key ? { ...pool, at: 0, wait: 0, day: '' } : pool, Date.now()); if (!span) return;
+    if (fore.busy || (!host && !hosted) || (!key && !fore.login)) return; const span = EP.plan(key ? { ...pool, at: 0, wait: 0, day: '' } : { ...pool, rows: filled() }, Date.now()); if (!span) return;
     fore.busy = span; pool = EP.count(pool, Date.now()); store(VALUES, pool);
     if (host) return tell({ type: 'werte', key: key || '', from: span[0], to: span[1] }); EP.fetchText(span, key).then(text => gotValues({ text, login: true }), e => gotValues({ error: e.message, login: EP.linked() }));
   }
@@ -393,14 +395,23 @@
     const span = fore.busy, typed = fore.wait; fore.busy = null; fore.wait = false; fore.login = !!m.login; if (!span) return; let error = m.error || '';
     if (!error) try { pool = EP.merge(pool, span, EP.rows(m.text), Date.now()); } catch { error = 'Die Antwort von Eulerpool ist nicht lesbar. Das Tagebuch versucht es später noch einmal.'; }
     if (error) pool = EP.later(pool, Date.now()); fore[typed && !fore.login ? 'formError' : 'error'] = error; store(VALUES, pool); buildValues(); soon(); if (typed) draw(); else if (['heute', 'mehr'].includes(route()[0])) redraw();
-    if (!error) askValues(); // Der Rückblick kommt in mehreren Schritten
+    if (!error) { askValues(); askQuick(); } // Der Rückblick kommt in mehreren Schritten
+  }
+  /** Fragt ab der Uhrzeit eines US-Termins alle paar Sekunden, bis das Ergebnis da ist. */
+  function askQuick() {
+    if (quickBusy || !fore.login || !pool.rows.length) return; const span = QR.plan(quick, filled(), Date.now()); if (!span) return; quickBusy = true;
+    if (host) return tell({ type: 'ergebnis', from: span[0], to: span[1] }); QR.fetchText(span).then(text => gotQuick({ text }), () => gotQuick({}));
+  }
+  function gotQuick(m) {
+    const before = JSON.stringify(quick.rows); quickBusy = false; try { quick = QR.merge(quick, QR.rows(m.text, Date.now()), Date.now()); } catch { quick = QR.later(quick, Date.now()); return; } // Ohne Antwort bleibt „fehlt noch“ stehen, gleich noch einmal
+    store(RESULTS, quick); if (JSON.stringify(quick.rows) === before) return; buildValues(); soon(); if (K) refresh(); if (route()[0] === 'heute') redraw();
   }
   function dropValues() { if (host) tell({ type: 'werteOff' }); else EP.off(); pool = EP.empty(); store(VALUES, pool); Object.assign(fore, { login: false, busy: null, error: '', formError: '' }); buildValues(); soon(); }
   /** Zugang zu den Prognosewerten, am PC und am iPhone mit demselben kostenlosen Konto. */
   function vValues() {
     if (host ? !window.TB_HOST.werte : !hosted) return ''; const p = t => `<p class="soft">${t}</p>`, bad = t => (t ? `<p class="neg" role="alert">${esc(t)}</p>` : ''), head = '<section class="card abgleich" id="werte"><h2>Prognosewerte</h2>';
     if (!fore.login) return `${head}${p('Prognose, Vorwert und Ergebnis zu den Terminen kommen kostenlos von Eulerpool, für die USA und Deutschland. Nimm deinen Schlüssel von dort oder leg dir einen an.')}<p><a href="https://eulerpool.com/developers" target="_blank" rel="noopener">Zu Eulerpool</a></p><input type="password" id="poolkey" aria-label="Schlüssel von Eulerpool" placeholder="Schlüssel von Eulerpool" autocomplete="off" spellcheck="false"><div class="chips"><button type="button" class="btn" data-act="pool" ${fore.wait ? 'disabled' : ''}>${fore.wait ? 'Prüft den Schlüssel …' : 'Verbinden'}</button></div>${p(`Er liegt nur auf diesem ${host ? 'PC' : 'iPhone'}. Eulerpool erfährt nichts über dich und deine Trades, nur welche Tage gefragt sind.`)}${bad(fore.formError)}</section>`;
-    return `${head}${p(pool.at ? `Verbunden. Zuletzt geholt: ${when(pool.at)}.` : 'Verbunden. Die ersten Werte werden geladen …')}${p('Den Euroraum führt Eulerpool nicht. Bei EZB und Euro-Inflation steht deshalb „fehlt“.')}<div class="chips"><button type="button" class="btn second" data-act="pooloff">${ui.surePool ? 'Schlüssel wirklich löschen?' : 'Schlüssel löschen'}</button></div>${bad(fore.error)}</section>`;
+    return `${head}${p(pool.at ? `Verbunden. Zuletzt geholt: ${when(pool.at)}.` : 'Verbunden. Die ersten Werte werden geladen …')}${p('Die Ergebnisse der US-Termine kommen von biquote, meist kurz nach der Veröffentlichung. Den Euroraum führt Eulerpool nicht. Bei EZB und Euro-Inflation steht deshalb „fehlt“.')}<div class="chips"><button type="button" class="btn second" data-act="pooloff">${ui.surePool ? 'Schlüssel wirklich löschen?' : 'Schlüssel löschen'}</button></div>${bad(fore.error)}</section>`;
   }
   const earlierFound = () => (host ? earlier && earlier.found : K.earlier), lastPrice = idx => { const l = K.candles(idx, data.now - 4 * TB.DAY, data.now, false); return l && l.length ? l[l.length - 1].c : null; };
   // ── Karte „Termine heute“: Countdown, Empfehlung zum offenen Trade, Pfeile und Weiten je Markt ──
@@ -446,7 +457,7 @@
     if (!K) return '';
     const { today: l, next } = W.agenda(today), open = openNow(), names = e => (e.not.includes('GOLD') ? 'DAX' : W.affects(e).map(TB.market).join(', '));
     const clock = e => { const ms = e.ts - Date.now(); return e.ts > data.now && ms > 0 ? `<span class="until num" data-until="${e.ts}"><b>${leftOf(ms)}</b><small><i>${unitOf(ms)}</i> bis ${hm(e.ts)}</small></span>` : `<span class="until num"><b>${hm(e.ts)}</b><small>vorbei</small></span>`; };
-    return `<section class="card" id="termine"><h2>Termine heute</h2>${l.length ? `<div class="rows">${l.map(e => `<div class="event"><span><b>${esc(e.title)}</b><br><span class="soft small">${starsOf(e.stars)}${esc(names(e))}</span></span>${clock(e)}</div>${vEarlier(e, open)}`).join('')}</div>` : `<p class="soft">${next ? `Heute steht kein wichtiger Termin an. Der nächste ist am ${full(TB.dayOf(next.ts))} um ${hm(next.ts)} Uhr: ${esc(next.title)}.` : 'Die Terminliste ist abgelaufen und braucht ein Update.'}</p>`}<div class="chips" style="margin-top:12px">${ear('termine', 'Anhören')}</div>${valuesNow() && l.length ? '<p class="soft small" style="margin-top:12px">Prognosewerte: <a href="https://eulerpool.com" target="_blank" rel="noopener">Data by Eulerpool</a></p>' : ''}${speaking || !speakError ? '' : earError()}</section>`;
+    return `<section class="card" id="termine"><h2>Termine heute</h2>${l.length ? `<div class="rows">${l.map(e => `<div class="event"><span><b>${esc(e.title)}</b><br><span class="soft small">${starsOf(e.stars)}${esc(names(e))}</span></span>${clock(e)}</div>${vEarlier(e, open)}`).join('')}</div>` : `<p class="soft">${next ? `Heute steht kein wichtiger Termin an. Der nächste ist am ${full(TB.dayOf(next.ts))} um ${hm(next.ts)} Uhr: ${esc(next.title)}.` : 'Die Terminliste ist abgelaufen und braucht ein Update.'}</p>`}<div class="chips" style="margin-top:12px">${ear('termine', 'Anhören')}</div>${valuesNow() && l.length ? '<p class="soft small" style="margin-top:12px">Prognosewerte: <a href="https://eulerpool.com" target="_blank" rel="noopener">Data by Eulerpool</a>. US-Ergebnisse: <a href="https://biquote.io" target="_blank" rel="noopener">Market data by biquote</a></p>' : ''}${speaking || !speakError ? '' : earError()}</section>`;
   }
   /** Rückblick am Trade: was die Regeln fünf Minuten vor einem Termin empfohlen haben und wie weit der Kurs danach lief. Wird aus Stops und Kursen nachgerechnet, deshalb zählt auch, was bei ausgeschaltetem Gerät geschah. */
   function vAdviceBack(t) {
@@ -869,6 +880,7 @@
     if (m.step === 'grund') return gotReason(m);
     if (m.step === 'frueher') return gotEarlier(m);
     if (m.step === 'werte') return gotValues(m);
+    if (m.step === 'ergebnis') return gotQuick(m);
     if (m.step === 'kiantwort') return gotInsight(m);
     if (m.step === 'ton') return gotTone(m);
     if (m.step === 'stimme') { Object.assign(vox, m.stimme); return draw(); }
@@ -885,7 +897,7 @@
   async function opened() {
     const at = Date.now(), idle = () => document.visibilityState === 'visible' && Date.now() - at < 15000 && !ck && !$('.scan') && !/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName);
     await sync(); if (hosted && !link.busy && await Y.phone.renew(idle)) return;
-    travel(); watchNow(); askValues();
+    travel(); watchNow(); askValues(); askQuick();
   }
   // ── Unterwegs: Meldet sich der PC nicht, holt das iPhone neue Trades selbst (unterwegs.js) ──
   const PC_AWAY = 6 * TB.MIN; let trip = { ...(hosted ? TB.unterwegs.status() : {}), busy: false, error: '', progress: '', halted: false };
@@ -911,13 +923,14 @@
   function tookKonto(m) {
     const was = data, had = !!K, r = route(), one = () => r[0] === 'trade' && JSON.stringify([byId(r[1]), data.marks[(byId(r[1]) || {}).id]]), before = one();
     if (m.snapshot) { takeSnapshot(JSON.parse(m.snapshot)); refresh(); record(); replay(); placePics(); if (!remindWarn() && !remindWatch() && !remindKnow()) remindPics(); soon(); } // Eine Meldung nach der anderen, die Erinnerung ans Bild kommt sonst mit dem nächsten Stand
-    autoKi(); askEarlier(); askValues(); sendGoals();
+    autoKi(); askEarlier(); askValues(); askQuick(); sendGoals();
     if (!had && K) { resetPeriods(); refresh(); return ck ? closeSheet() || draw() : draw(); }
     if (r[0] !== 'trade' || before !== one() || $('#price.wait')) redraw(); else stamp();
     announce();
   }
   setInterval(() => { if (K && document.visibilityState === 'visible') { refresh(); if (route()[0] !== 'trade') redraw(); else stamp(); } }, 60000);
   setInterval(() => { if (document.visibilityState === 'visible' || host) askValues(); }, 60000);
+  setInterval(() => { if (document.visibilityState === 'visible' || host) askQuick(); }, 5000);
   setInterval(() => { if (document.visibilityState === 'visible' || host) sync().then(() => travel()); }, 120000);
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') opened(); });
   addEventListener('online', () => sync().then(() => travel())); addEventListener('pageshow', e => { if (e.persisted) opened(); });
