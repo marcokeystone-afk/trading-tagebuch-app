@@ -77,6 +77,8 @@
   const openEntry = t => { const n = rest(t); return n > 0 ? sum(legs(t).filter(isOpen).map(l => l.entry * rest(l))) / n : null; };
   /** Ergebnis bis jetzt: schon Gebuchtes und Schwebendes zusammen. Fehlt das Schwebende, fehlt es ganz. */
   const total = t => { const l = legs(t).map(x => (!isOpen(x) ? x.net : x.openNet == null ? null : x.openNet + (x.booked || 0))); return l.some(v => v == null) ? null : Math.round(sum(l) * 100) / 100; };
+  /** Nur das Schwebende der offenen Positionen, ohne schon Gebuchtes. So zählt auch Capital.com bei offenen Positionen. */
+  const floating = t => { const l = legs(t).filter(isOpen).map(x => x.openNet); return !l.length || l.some(v => v == null) ? null : Math.round(sum(l) * 100) / 100; };
   /** Was bei einem offenen Trade für geschlossene Teile schon gebucht ist. Null, wenn noch alles offen ist oder eine Buchung fehlt. */
   function booked(t) {
     const l = legs(t).filter(x => !isOpen(x) || x.booked != null || rest(x) < x.size * 0.999).map(x => (isOpen(x) ? x.booked : x.net));
@@ -332,8 +334,8 @@
     return [head.join(';'), ...rows].join('\r\n') + '\r\n';
   }
 
-  const VERSION = '0.42.0'; // Gleich in Directory.Build.props und sw.js, ein Test prüft das
+  const VERSION = '0.43.0'; // Gleich in Directory.Build.props und sw.js, ein Test prüft das
   root.TB = root.TB || {};
-  Object.assign(root.TB, { VERSION, market, DUBAI, AMS, MIN, DAY, DEFAULT_RULES, BREAKS, WHERE, ENTRIES, ASK, early, asks, TIMED, FRESH, rest, total, booked, riskLeft, stopOf, openEntry, steps, planned, stopsOf, stopWay, partial, STOPS, TREND, PLACE, SEEN, SPOT, trendOf, placeOf, seenOf, spotOf, TIMES, HOURS, hours, session, tradable, parts, dayOf, zoned, asiaRange, addDays, weekday, monday, isOpen, rOf, findBreaks, stats, t95, drawdown, roi, confidence, groupBy, periodFrom, dayState, check, csv, sum, mean });
+  Object.assign(root.TB, { VERSION, market, DUBAI, AMS, MIN, DAY, DEFAULT_RULES, BREAKS, WHERE, ENTRIES, ASK, early, asks, TIMED, FRESH, rest, total, floating, booked, riskLeft, stopOf, openEntry, steps, planned, stopsOf, stopWay, partial, STOPS, TREND, PLACE, SEEN, SPOT, trendOf, placeOf, seenOf, spotOf, TIMES, HOURS, hours, session, tradable, parts, dayOf, zoned, asiaRange, addDays, weekday, monday, isOpen, rOf, findBreaks, stats, t95, drawdown, roi, confidence, groupBy, periodFrom, dayState, check, csv, sum, mean });
   if (typeof module !== 'undefined') module.exports = root.TB;
 })(typeof window !== 'undefined' ? window : globalThis);
