@@ -40,6 +40,8 @@
   let flaw = ''; // Warum gerade keine Kontodaten übernommen wurden
   let pcStand = null; // Nur am iPhone: der letzte Stand vom PC, ohne das selbst Geholte
   const withTrip = s => { if (!hosted || !TB.konto.valid(s)) return s; pcStand = s; return TB.unterwegs.overlay(s); };
+  let live = null; // Nur am iPhone: die offenen Positionen, eben bei Capital.com nachgesehen. Gilt, solange kein neuerer Stand da ist
+  const lively = () => !!live && !!K && (live.at > K.synced || Date.now() - live.at < 30000); // Die Uhr am PC kann etwas vorgehen
   function takeSnapshot(s) { if (!s) return false; if (!TB.konto.valid(s)) { flaw = `Die Kontodaten sind angekommen, aber unlesbar. Betroffen: ${TB.konto.flaw(s)}.`; return false; } flaw = ''; const first = !K; K ||= TB.konto.create(); K.take(s); if (first) for (const k in lageCache) delete lageCache[k]; return true; }
   function refresh() {
     if (K) return refreshReal();
@@ -50,7 +52,7 @@
     data = { salts: t.salts, trades, marks, rules, now: t.now, synced: t.syncedTs, breaks: TB.findBreaks(trades, rules, marks), checks, opened, state: TB.dayState(trades, today, rules, opened) };
   }
   function refreshReal() {
-    const now = Date.now(), day = TB.dayOf(now), rules = { ...TB.DEFAULT_RULES, ...user.rules }, trades = TB.group.build(K.trades, user.marks);
+    const now = Date.now(), day = TB.dayOf(now), rules = { ...TB.DEFAULT_RULES, ...user.rules }, quick = lively() ? TB.unterwegs.current(K.trades, live) : null, trades = TB.group.build(quick ? quick.trades : K.trades, user.marks);
     K.show(trades);
     if (day !== today) { today = day; resetPeriods(); }
     const all = user.checks.filter(c => c.scene === 'real'), opened = all.filter(c => c.result === 'opened'), hit = TB.konto.match(opened, K.trades), said = {};
@@ -58,7 +60,7 @@
     const marks = TB.group.marksOf(trades, said), own = TB.group.marksOf(trades, user.marks);
     for (const id in own) marks[id] = { ...marks[id], ...own[id] };
     const checks = all.filter(c => TB.dayOf(c.ts) === today), waiting = opened.filter(c => !hit[c.id] && TB.dayOf(c.ts) === today);
-    data = { trades, marks, rules, now, synced: K.synced, breaks: TB.findBreaks(trades, rules, marks), checks, opened: waiting, state: TB.dayState(trades, today, rules, waiting) };
+    data = { trades, marks, rules, now, synced: K.synced, valued: quick && !quick.book ? live.at : K.synced, breaks: TB.findBreaks(trades, rules, marks), checks, opened: waiting, state: TB.dayState(trades, today, rules, waiting) };
   }
   // ── Marktlage beim Einstieg: Der PC hält sie für jeden neuen Trade fest, das iPhone bekommt sie mit dem Stand ──
   const FACTS = 'tagebuch333.lage'; let facts = host ? load(FACTS, {}) : {};
@@ -316,7 +318,7 @@
   /** Offene Trades mit ihren letzten Stops. price ist der letzte bekannte Kurs. */
   const openNow = () => data.trades.filter(TB.isOpen).map(t => {
     const legs = TB.group.legsOf(t).filter(TB.isOpen), l = K.candles(t.idx, data.now - 6 * 60 * TB.MIN, data.now, false), last = l && l[l.length - 1];
-    return { t, idx: t.idx, dir: t.dir, entry: TB.openEntry(t) ?? t.entry, stops: legs.map(x => (x.stops && x.stops.length ? x.stops[x.stops.length - 1].level : x.stop) ?? null), net: TB.total(t), price: last && data.now - last.ts < 15 * TB.MIN ? last.c + (t.dir === 'short' ? K.spread[t.idx] || 0 : 0) : null };
+    return { t, idx: t.idx, dir: t.dir, entry: TB.openEntry(t) ?? t.entry, stops: legs.map(x => (x.stops && x.stops.length ? x.stops[x.stops.length - 1].level : x.stop) ?? null), net: TB.floating(t), price: last && data.now - last.ts < 15 * TB.MIN ? last.c + (t.dir === 'short' ? K.spread[t.idx] || 0 : 0) : null };
   });
   /** Bewegungen der letzten 24 Stunden, seit der Trade offen ist. Nur fertige Kerzen zählen. */
   const strong = l => [...new Set(l.map(o => o.idx))].flatMap(idx => {
@@ -895,6 +897,7 @@
   });
   /** Beim Öffnen: erst abgleichen, dann bei Bedarf die Anmeldung erneuern. Nie, während gerade etwas eingegeben wird. */
   async function opened() {
+    peek(true);
     const at = Date.now(), idle = () => document.visibilityState === 'visible' && Date.now() - at < 15000 && !ck && !$('.scan') && !/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName);
     await sync(); if (hosted && !link.busy && await Y.phone.renew(idle)) return;
     travel(); watchNow(); askValues(); askQuick();
@@ -909,6 +912,20 @@
     trip.busy = false; trip.progress = ''; if (!pcStand) return;
     const r = route(), one = () => r[0] === 'trade' && JSON.stringify([byId(r[1]), data.marks[(byId(r[1]) || {}).id]]), before = one();
     takeSnapshot(TB.unterwegs.overlay(pcStand)); refresh(); if (r[0] !== 'trade' || before !== one()) redraw(); else stamp();
+  }
+  /** Schaut nur nach den offenen Positionen, damit ihre Werte mit Capital.com mitlaufen, auch wenn der PC an ist. Kam etwas dazu oder weg, holt travel den Rest. */
+  let peeking = false, peekAt = 0, handled = '', peekError = '';
+  async function peek(soon) {
+    if (!hosted || !trip.login || trip.halted || trip.busy || peeking || !pcStand || !K || document.visibilityState !== 'visible' || (!soon && Date.now() < peekAt)) return;
+    peeking = true;
+    try { const l = await TB.unterwegs.live(); if (trip.login) live = l; peekError = ''; peekAt = Date.now() + (l.pos.size ? 10000 : 30000); }
+    catch (e) { peekError = e.message; peekAt = Date.now() + 60000; if (/^error\.(invalid|null)/.test(e.code || '')) { trip.halted = true; trip.error = e.message; } }
+    peeking = false; if (!K || !pcStand || !trip.login) return;
+    refresh(); renew();
+    if (peekError || link.busy || !lively()) return;
+    const now = TB.unterwegs.current(K.trades, live), seen = JSON.stringify([...live.pos].map(([id, p]) => [id, p.size]).sort());
+    if (now.book && handled !== seen) { await travel(true); if (!trip.error) handled = seen; } // Einmal je Änderung, sonst liefe es im Kreis
+    else if (now.stops && Date.now() - TB.unterwegs.news(pcStand) >= 100000) await travel(true);
   }
   // ── Meldungen bei geschlossener App (dienst.js) ──
   let guard = { linked: hosted && TB.dienst.linked(), state: null, busy: false, error: '', formError: '', said: '' };
@@ -931,6 +948,7 @@
   setInterval(() => { if (K && document.visibilityState === 'visible') { refresh(); if (route()[0] !== 'trade') redraw(); else stamp(); } }, 60000);
   setInterval(() => { if (document.visibilityState === 'visible' || host) askValues(); }, 60000);
   setInterval(() => { if (document.visibilityState === 'visible' || host) askQuick(); }, 5000);
+  if (hosted) setInterval(() => { peek(); }, 5000);
   setInterval(() => { if (document.visibilityState === 'visible' || host) sync().then(() => travel()); }, 120000);
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') opened(); });
   addEventListener('online', () => sync().then(() => travel())); addEventListener('pageshow', e => { if (e.persisted) opened(); });
@@ -1005,6 +1023,14 @@
   const route = () => { const h = decodeURIComponent(location.hash.slice(1)) || 'heute'; if (h.startsWith('koppeln=')) return ['mehr']; return h.startsWith('trade-') ? ['trade', h.slice(6)] : [NAV.some(n => n[0] === h) ? h : 'heute']; };
   const stand = () => { const d = TB.dayOf(data.synced); return `Stand ${K && (host || K.unterwegs) ? 'vom Konto' : 'vom PC'}: ${d === today ? 'heute' : short(d)}, ${hm(data.synced)} Uhr`; };
 
+  /** Bei offenen Trades steht groß nur das Schwebende, dieselbe Zahl wie bei Capital.com (Marco, 24.12.2026). Schon Gebuchtes und der ganze Trade stehen klein darunter. LIVE: Zahlen, die ohne neues Zeichnen der Seite mitlaufen. */
+  const nowNet = t => (TB.isOpen(t) ? TB.floating(t) : t.net), LIVE = { total: t => usds(TB.total(t)), hero: t => hero(nowNet(t), true), now: t => usds(nowNet(t)) }, liveTag = (t, k) => (TB.isOpen(t) ? ` data-live="${k}" data-t="${esc(t.id)}"` : '');
+  const valued = () => { const at = data.valued ?? data.synced, d = TB.dayOf(at); return `${esc(peekError)}${peekError ? ' ' : ''}Werte von ${d === today ? '' : `${short(d)}, `}${hm(at)}${at === data.synced ? '' : `:${String(new Date(at).getSeconds()).padStart(2, '0')}`} Uhr`; };
+  function renew() {
+    for (const e of $$('#view [data-live]')) { const t = byId(e.dataset.t); if (t) e.innerHTML = LIVE[e.dataset.live](t); }
+    const v = $('#valued'); if (v) v.innerHTML = valued();
+  }
+
   // ── Marktlage ──
   const WAY = { long: 'aufwärts', short: 'abwärts' };
   const stars = z => `<span aria-label="${pl(z.stars, 'Stern', 'Sterne')}">${'★'.repeat(z.stars)}</span>`, p0 = (v, idx) => nf(v, idx === 'GOLD' ? 1 : 0);
@@ -1049,7 +1075,7 @@
     const line = st.stopReason ? LIMIT[st.stopReason] : `${st.count ? pl(st.count, 'Trade', 'Trades') + ' heute, noch' : 'Noch kein Trade heute,'} ${st.left} im Limit`;
     // Auch Positionen von früheren Tagen, solange sie offen sind. Für die Tagesgrenzen zählen weiter nur Trades von heute.
     // Am PC stehen offene Trades links unter dem Markt. Am iPhone bleibt die Reihenfolge über styles.css wie gehabt.
-    const held = `${open.length ? `<section class="card"><h2>Offen</h2><div class="rows">${open.map(t => `<a href="#trade-${t.id}"><span><b>${name(t)}</b><br><span class="soft small">${lotsNow(t)} seit ${TB.dayOf(t.entryTs) === today ? '' : `${short(TB.dayOf(t.entryTs))}, `}${hm(t.entryTs)} Uhr, <span style="white-space:nowrap">${TB.riskLeft(t) == null && t.risk != null ? 'ohne Stop' : `Risiko ${usd(TB.riskLeft(t))}`}</span>${TB.booked(t) == null ? '' : `<br>${usds(TB.booked(t))} schon gebucht`}</span></span><b class="num">${usds(TB.total(t))}</b></a>`).join('')}</div></section>` : ''}${data.opened.length ? `<section class="card"><h2>Von dir bestätigt</h2><div class="rows">${data.opened.map(c => `<div><span><b>${esc(TB.market(c.idx))} ${c.dir === 'long' ? 'Long' : 'Short'}</b><br><span class="soft small">Risiko ${usd(c.risk)}, wartet auf ${trip.login ? 'Capital.com' : 'den PC'}</span></span><button class="link" data-act="undo" data-v="${esc(c.id)}">Entfernen</button></div>`).join('')}</div></section>` : ''}`;
+    const held = `${open.length ? `<section class="card"><h2>Offen</h2>${K && !host ? `<p class="soft small" id="valued">${valued()}</p>` : ''}<div class="rows">${open.map(t => `<a href="#trade-${t.id}"><span><b>${name(t)}</b><br><span class="soft small">${lotsNow(t)} seit ${TB.dayOf(t.entryTs) === today ? '' : `${short(TB.dayOf(t.entryTs))}, `}${hm(t.entryTs)} Uhr, <span style="white-space:nowrap">${TB.riskLeft(t) == null && t.risk != null ? 'ohne Stop' : `Risiko ${usd(TB.riskLeft(t))}`}</span>${TB.booked(t) == null ? '' : `<br>${usds(TB.booked(t))} schon gebucht<br>Trade gesamt <span${liveTag(t, 'total')}>${usds(TB.total(t))}</span>`}</span></span><b class="num"${liveTag(t, 'now')}>${usds(nowNet(t))}</b></a>`).join('')}</div></section>` : ''}${data.opened.length ? `<section class="card"><h2>Von dir bestätigt</h2><div class="rows">${data.opened.map(c => `<div><span><b>${esc(TB.market(c.idx))} ${c.dir === 'long' ? 'Long' : 'Short'}</b><br><span class="soft small">Risiko ${usd(c.risk)}, wartet auf ${trip.login ? 'Capital.com' : 'den PC'}</span></span><button class="link" data-act="undo" data-v="${esc(c.id)}">Entfernen</button></div>`).join('')}</div></section>` : ''}`;
     const rest = `${others.length ? `<section class="card"><h2>${rate.length ? 'Weitere Trades heute' : 'Trades heute'}</h2><div class="rows">${others.map(row).join('')}</div></section>` : ''}${vNews(false)}`;
     const meter = max <= 12 ? `<div class="meter" aria-hidden="true">${Array.from({ length: max }, (_, i) => `<i class="${i < st.count ? 'on' : st.stopReason ? 'off' : ''}"></i>`).join('')}</div>` : '';
     return `<div class="top"><div><h1>${full(today)}</h1><div class="huge num">${hero(st.net, true)}</div><div class="soft small">${stand()}${K ? '' : ', Beispieldaten'}</div></div></div>
@@ -1062,7 +1088,7 @@
         <div class="late">${vLage()}</div>
         ${held ? `<div class="col held">${held}</div>` : ''}
       </div><div class="col">
-        ${vDay()}${vWarn()}${vWatch()}${vNews(true)}${vRule()}${vPicBox()}${rate.map(t => `<section class="card"><div class="bar-top" style="margin-bottom:2px"><h2 style="margin:0">${TB.isOpen(t) ? 'Teilausstieg' : 'Wie lief dieser Trade?'}</h2>${unrated.length > 1 ? `<span class="soft small">danach noch ${unrated.length - 1}</span>` : ''}</div><div class="bar-top"><a class="soft" href="#trade-${t.id}">${name(t)}, ${hm(t.entryTs)} Uhr, ${lots(t)}</a><b class="num">${usds(TB.total(t))}</b></div>${TB.isOpen(t) ? '' : rating(t)}${asksWhy(t) ? `<div class="why">${whyForm(t, true)}</div>` : ''}</section>`).join('')}
+        ${vDay()}${vWarn()}${vWatch()}${vNews(true)}${vRule()}${vPicBox()}${rate.map(t => `<section class="card"><div class="bar-top" style="margin-bottom:2px"><h2 style="margin:0">${TB.isOpen(t) ? 'Teilausstieg' : 'Wie lief dieser Trade?'}</h2>${unrated.length > 1 ? `<span class="soft small">danach noch ${unrated.length - 1}</span>` : ''}</div><div class="bar-top"><a class="soft" href="#trade-${t.id}">${name(t)}, ${hm(t.entryTs)} Uhr, ${lots(t)}</a><b class="num"${liveTag(t, 'now')}>${usds(nowNet(t))}</b></div>${TB.isOpen(t) ? '' : rating(t)}${asksWhy(t) ? `<div class="why">${whyForm(t, true)}</div>` : ''}</section>`).join('')}
         ${rest ? `<div class="col rest">${rest}</div>` : ''}
       </div></div>
     </div>`;
@@ -1078,7 +1104,7 @@
   function row(t) {
     const b = data.breaks[t.id], m = data.marks[t.id] || {};
     const sub = b.length ? b.filter(x => x !== 'manual' || b.length === 1).slice(0, 2).map(x => `<span class="tag">${TB.BREAKS[x]}</span>`).join('') : `<span class="soft small">${m.place && m.plan ? `${TB.WHERE[m.place]}, nach Plan` : 'Noch nicht bewertet'}</span>`, pics = picsOf(t.id).length;
-    return `<a href="#trade-${t.id}"><span><b>${name(t)}</b> <span class="soft">${hm(t.entryTs)}, ${lotsNow(t)}${t.legs ? ` (${lotsOf(t)})` : ''}</span><br>${sub}${pics ? `<span class="soft small">${b.length ? ' ' : ', '}${pl(pics, 'Bild', 'Bilder')}</span>` : ''}${reviewOf(t) ? `<span class="soft small">${b.length && !pics ? ' ' : ', '}Nachbereitung</span>` : ''}</span><span class="r"><b class="num">${usds(TB.total(t))}</b><br><span class="soft small num">${TB.isOpen(t) ? 'offen' : t.risk ? rr(TB.rOf(t)) : t.stop != null ? 'Risiko fehlt' : 'Stop fehlt'}</span></span></a>`;
+    return `<a href="#trade-${t.id}"><span><b>${name(t)}</b> <span class="soft">${hm(t.entryTs)}, ${lotsNow(t)}${t.legs ? ` (${lotsOf(t)})` : ''}</span><br>${sub}${pics ? `<span class="soft small">${b.length ? ' ' : ', '}${pl(pics, 'Bild', 'Bilder')}</span>` : ''}${reviewOf(t) ? `<span class="soft small">${b.length && !pics ? ' ' : ', '}Nachbereitung</span>` : ''}</span><span class="r"><b class="num"${liveTag(t, 'now')}>${usds(nowNet(t))}</b><br><span class="soft small num">${TB.isOpen(t) ? 'offen' : t.risk ? rr(TB.rOf(t)) : t.stop != null ? 'Risiko fehlt' : 'Stop fehlt'}</span></span></a>`;
   }
 
   // ── Übersicht ──
@@ -1133,7 +1159,7 @@
   function vLegs(t) {
     const legs = TB.group.legsOf(t), prev = TB.group.before(t, data.trades), many = legs.length > 1, parts = l => (l.exits || []).map(x => `<br>${hm(x.ts)} Uhr: ${lots(x)} zu ${px(x.level)} geschlossen`).join('');
     if (!many && !prev && !parts(t)) return '';
-    const leg = (l, i) => `<div><span><b>${lotsNow(l)}</b>${TB.isOpen(l) && TB.rest(l) < l.size * 0.999 ? ', eröffnet' : ''} um ${hm(l.entryTs)} Uhr zu ${px(l.entry)}<br><span class="soft small">${TB.isOpen(l) ? 'noch offen' : `Ausstieg ${hm(l.exitTs)} Uhr zu ${px(l.exit)}`}, ${TB.isOpen(l) && TB.stopOf(l) !== l.stop ? `Stop jetzt ${TB.stopOf(l) == null ? 'entfernt' : px(TB.stopOf(l))}, geplant ${px(l.stop)}` : `Stop ${px(l.stop)}`}${parts(l)}</span></span><span class="r"><b class="num">${usds(TB.total(l))}</b>${i ? `<br><button type="button" class="link" data-act="split" data-v="${esc(l.id)}">Abtrennen</button>` : ''}</span></div>`;
+    const leg = (l, i) => `<div><span><b>${lotsNow(l)}</b>${TB.isOpen(l) && TB.rest(l) < l.size * 0.999 ? ', eröffnet' : ''} um ${hm(l.entryTs)} Uhr zu ${px(l.entry)}<br><span class="soft small">${TB.isOpen(l) ? 'noch offen' : `Ausstieg ${hm(l.exitTs)} Uhr zu ${px(l.exit)}`}, ${TB.isOpen(l) && TB.stopOf(l) !== l.stop ? `Stop jetzt ${TB.stopOf(l) == null ? 'entfernt' : px(TB.stopOf(l))}, geplant ${px(l.stop)}` : `Stop ${px(l.stop)}`}${parts(l)}</span></span><span class="r"><b class="num">${usds(nowNet(l))}</b>${i ? `<br><button type="button" class="link" data-act="split" data-v="${esc(l.id)}">Abtrennen</button>` : ''}</span></div>`;
     return `<section class="card"><h2>${many ? `Ein Trade aus ${legs.length} Positionen` : 'Position'}</h2><div class="rows">${legs.map(leg).join('')}</div>${prev ? `<div class="chips" style="margin-top:12px"><button type="button" class="btn second" data-act="join" data-id="${esc(t.id)}" data-v="${esc(prev.id)}">Mit dem Trade von ${hm(prev.entryTs)} Uhr zusammenfassen</button></div>` : ''}</section>`;
   }
   /** Der Stop, der jetzt gilt, wenn er vom geplanten abweicht. */
@@ -1205,9 +1231,9 @@
     const t = byId(id); if (!t) return `<div class="top"><h1>${K ? 'Diesen Trade gibt es hier nicht.' : 'Diesen Trade gibt es in der gewählten Beispielsituation nicht.'}</h1></div><div class="body"><a class="back" href="#trades">Zu den Trades</a></div>`;
     id = t.id;
     const day = TB.dayOf(t.entryTs), b = data.breaks[id], n = TB.group.noteOf(t, user.notes), op = TB.isOpen(t), cell = (l, v, s) => `<div><dt>${l}</dt><dd class="num">${v}</dd>${s ? `<div class="small">${s}</div>` : ''}</div>`;
-    return `<div class="top trade"><div><a class="back" href="#trades">‹ Trades</a><div class="huge name">${name(t)}</div><div class="soft">${phone() ? dfmt(day, { weekday: 'short', day: 'numeric', month: 'short' }) : full(day)}, ${hm(t.entryTs)} ${op ? 'Uhr, noch offen' : `bis ${hm(t.exitTs)} Uhr`}</div></div><div class="huge num">${hero(TB.total(t), true)}</div></div>
+    return `<div class="top trade"><div><a class="back" href="#trades">‹ Trades</a><div class="huge name">${name(t)}</div><div class="soft">${phone() ? dfmt(day, { weekday: 'short', day: 'numeric', month: 'short' }) : full(day)}, ${hm(t.entryTs)} ${op ? 'Uhr, noch offen' : `bis ${hm(t.exitTs)} Uhr`}</div></div><div class="huge num"${liveTag(t, 'hero')}>${hero(nowNet(t), true)}</div></div>
     <div class="body"><section class="card"><div class="price" id="price"></div><div class="chips" style="margin-top:12px"><button type="button" class="pick" data-act="levels" aria-pressed="${ui.levels}">Zonen und Vortag</button></div></section>
-      <dl class="kpis card">${cell('Ergebnis in R', op ? 'offen' : rr(TB.rOf(t)), t.risk || op ? '' : t.stop != null ? 'Das Risiko ließ sich nicht berechnen' : 'Capital.com nennt keinen Stop')}${op && TB.rest(t) < t.size * 0.999 ? cell('Noch offen', `${size(TB.rest(t))} von ${size(t.size)}`, `Kontrakte${t.legs ? `, eröffnet ${lotsOf(t)}` : ''}`) : cell(t.legs && t.size < TB.sum(t.legs.map(l => l.size)) * 0.999 ? 'Größe, höchstens zugleich' : 'Größe', lots(t), lotsOf(t))}${op && (TB.booked(t) != null || TB.rest(t) < t.size * 0.999) ? cell('Schon gebucht', usds(TB.booked(t)), TB.booked(t) == null ? 'Die Buchung fehlt noch' : 'im Ergebnis oben enthalten') : ''}${cell('Risiko', usd(t.risk), op && t.risk != null && Math.round(TB.riskLeft(t)) !== Math.round(t.risk) ? (TB.riskLeft(t) == null ? 'jetzt ohne Stop' : `jetzt ${usd(TB.riskLeft(t))}`) : '')}${cell('Zwischendurch im Plus', op ? 'offen' : usds(t.mfe), t.mfe == null ? gap(t) : t.legs ? 'höchstens, Positionen addiert' : '')}${cell('Zwischendurch im Minus', op ? 'offen' : usd(neg(t.mae)), t.mae == null ? gap(t) : t.legs ? 'höchstens, Positionen addiert' : '')}${cell('Dauer', op ? 'offen' : dur((t.exitTs - t.entryTs) / TB.MIN))}</dl>
+      <dl class="kpis card">${cell('Ergebnis in R', op ? 'offen' : rr(TB.rOf(t)), t.risk || op ? '' : t.stop != null ? 'Das Risiko ließ sich nicht berechnen' : 'Capital.com nennt keinen Stop')}${op && TB.rest(t) < t.size * 0.999 ? cell('Noch offen', `${size(TB.rest(t))} von ${size(t.size)}`, `Kontrakte${t.legs ? `, eröffnet ${lotsOf(t)}` : ''}`) : cell(t.legs && t.size < TB.sum(t.legs.map(l => l.size)) * 0.999 ? 'Größe, höchstens zugleich' : 'Größe', lots(t), lotsOf(t))}${op && (TB.booked(t) != null || TB.rest(t) < t.size * 0.999) ? cell('Schon gebucht', usds(TB.booked(t)), TB.booked(t) == null ? 'Die Buchung fehlt noch' : `Trade gesamt <span${liveTag(t, 'total')}>${usds(TB.total(t))}</span>`) : ''}${cell('Risiko', usd(t.risk), op && t.risk != null && Math.round(TB.riskLeft(t)) !== Math.round(t.risk) ? (TB.riskLeft(t) == null ? 'jetzt ohne Stop' : `jetzt ${usd(TB.riskLeft(t))}`) : '')}${cell('Zwischendurch im Plus', op ? 'offen' : usds(t.mfe), t.mfe == null ? gap(t) : t.legs ? 'höchstens, Positionen addiert' : '')}${cell('Zwischendurch im Minus', op ? 'offen' : usd(neg(t.mae)), t.mae == null ? gap(t) : t.legs ? 'höchstens, Positionen addiert' : '')}${cell('Dauer', op ? 'offen' : dur((t.exitTs - t.entryTs) / TB.MIN))}</dl>
       ${asksWhy(t) ? vWhy(t) : ''}${vReview(t)}${K ? vPics(id) : ''}
       <div class="three"><section class="card"><h2>Bewertung</h2>${rating(t)}<p class="soft small" style="margin-top:12px">Welcher Einstieg war es?</p>${setupPick(t)}<div style="margin-top:12px">${b.length ? b.map(x => `<span class="tag">${TB.BREAKS[x]}</span>`).join('') : '<span class="tag ok">Alle Regeln eingehalten</span>'}</div></section>
       <section class="card"><h2>Kurse</h2><div class="rows"><div><span>Einstieg${t.legs ? ' im Schnitt' : ''}</span><b class="num">${px(t.entry)}</b></div>${op && t.legs && Math.abs(TB.openEntry(t) - t.entry) > 1e-6 ? `<div><span>Einstieg der offenen Position</span><b class="num">${px(TB.openEntry(t))}</b></div>` : ''}<div><span>Stop${t.legs ? ' im Schnitt' : ''}</span><b class="num">${px(t.stop)}</b></div>${stopNow(t)}<div><span>Ausstieg${t.legs ? ' im Schnitt' : ''}</span><b class="num">${op ? 'offen' : px(t.exit)}</b></div>${!op && N.KNOWN[t.exitReason] ? `<div><span>Grund</span><b>${N.KNOWN[t.exitReason]}</b></div>` : ''}<div><span>Spread, geschätzt</span><b class="num">${usd(neg(t.spreadCost))}</b></div></div>${stopFix(t)}</section>${vGoal(t)}
@@ -1560,7 +1586,7 @@
     undo: v => { user.checks = user.checks.filter(c => c.id !== v); save(); },
     csv: () => tell({ type: 'csv', text: TB.csv(data.trades, data.breaks, data.marks, Object.fromEntries(data.trades.map(t => [t.id, TB.group.noteOf(t, user.notes)])), Object.fromEntries(data.trades.map(t => [t.id, factsOf(t)])), Object.fromEntries(data.trades.map(t => [t.id, exitOf(t)]))) }), backups: () => tell({ type: 'backups' }),
     connect: () => { link.typed = $('#client').value; hostStep({ type: 'connect', client: link.typed }); }, disconnect: () => hostStep({ type: 'disconnect' }), pair: () => hostStep({ type: 'pair', text: mine() }), unpair: () => hostStep({ type: 'unpair' }),
-    qrdone: () => { link.qr = ''; }, syncnow: () => { sync(); }, phonesign: () => { Y.phone.signIn(); }, phoneunpair: () => { Y.phone.unpair(); localStorage.removeItem(SNAP); localStorage.removeItem(REAL); TB.unterwegs.forget(); pcStand = null; K = null; today = S.TODAY; resetPeriods(); Object.assign(link, { last: null, error: '', done: '' }); },
+    qrdone: () => { link.qr = ''; }, syncnow: () => { sync(); }, phonesign: () => { Y.phone.signIn(); }, phoneunpair: () => { Y.phone.unpair(); localStorage.removeItem(SNAP); localStorage.removeItem(REAL); TB.unterwegs.forget(); pcStand = null; live = null; K = null; today = S.TODAY; resetPeriods(); Object.assign(link, { last: null, error: '', done: '' }); },
     phonepair: () => { link.error = pairWith($('#paircode').value); },
     scan: () => { link.error = ''; setTimeout(() => TB.scan(t => { const bad = pairWith(t); if (!bad) { refresh(); draw(); } return bad; })); },
     copypair: () => { navigator.clipboard.writeText(Y.phone.code()).then(() => { link.done = 'Kopiert'; draw(); }, () => { link.error = 'Kopieren ging nicht. Bitte erlaube es in Safari.'; draw(); }); },
@@ -1572,7 +1598,7 @@
       const v = id => $(id).value, login = { apiKey: v('#capkey'), user: v('#capuser'), password: v('#cappass') }; trip.wait = true; trip.formError = '';
       TB.unterwegs.connect(login).then(() => '', e => e.message).then(formError => { if (!formError) trip.typed = null; Object.assign(trip, TB.unterwegs.status(), { wait: false, formError, halted: false, error: '' }); draw(); travel(); });
     },
-    tripnow: () => { travel(true); }, tripoff: () => { if (!ui.sureTrip) { ui.sureTrip = true; return; } ui.sureTrip = false; TB.unterwegs.off(); Object.assign(trip, TB.unterwegs.status(), { error: '', formError: '' }); if (pcStand) takeSnapshot(pcStand); },
+    tripnow: () => { travel(true); }, tripoff: () => { if (!ui.sureTrip) { ui.sureTrip = true; return; } ui.sureTrip = false; TB.unterwegs.off(); live = null; peekError = ''; Object.assign(trip, TB.unterwegs.status(), { error: '', formError: '' }); if (pcStand) takeSnapshot(pcStand); },
     pool: () => { fore.wait = true; fore.formError = ''; const key = $('#poolkey').value.trim(); draw(); if (key) askValues(key); if (!fore.busy) { fore.wait = false; if (!key) fore.formError = 'Das Feld ist leer.'; draw(); } },
     pooloff: () => { if (!ui.surePool) { ui.surePool = true; return; } ui.surePool = false; dropValues(); },
     glink: () => { const url = $('#gurl').value, pass = $('#gpass').value; guarded(async () => { await TB.dienst.connect(url, pass); guard.typed = null; }, 'formError'); },

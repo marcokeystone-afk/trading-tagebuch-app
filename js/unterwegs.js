@@ -38,12 +38,14 @@
     if (!cst || !token || !account) throw fail('Capital.com hat die Anmeldung nicht vollständig beantwortet.', 'session');
     return { cst, token, account: String(account) };
   }
+  let entering = null; // Zwei Abrufe zugleich melden sich nur einmal an
+  const enter = () => (entering ||= (async () => { const l = get(KEY); if (!l) throw fail('Es ist kein Zugang hinterlegt.', 'none'); const s = await signIn(l); if (!get(KEY)) throw fail('Es ist kein Zugang hinterlegt.', 'none'); return (session = s); })().finally(() => { entering = null; }));
   async function read(path, name) {
     for (let n = 0, fresh = false; ; ) {
-      if (!session) { const l = get(KEY); if (!l) throw fail('Es ist kein Zugang hinterlegt.', 'none'); session = await signIn(l); fresh = true; }
-      await turn(); const r = await reach('GET', path, { CST: session.cst, 'X-SECURITY-TOKEN': session.token });
+      if (!session) { await enter(); fresh = true; }
+      const s = session; await turn(); const r = await reach('GET', path, { CST: s.cst, 'X-SECURITY-TOKEN': s.token });
       if (r.ok) { const j = await r.json(); if (!Array.isArray(j[name])) throw fail(`In der Antwort von Capital.com fehlt „${name}“.`, 'field'); return j[name]; }
-      if (r.status === 401 && !fresh) { session = null; continue; } // Sitzung abgelaufen: einmal neu anmelden
+      if (r.status === 401 && !fresh) { if (session === s) session = null; continue; } // Sitzung abgelaufen: einmal neu anmelden
       const e = await why(r); if (e.code !== BUSY || n >= 4) throw e; await sleep(pace * 9 * 2 ** n++);
     }
   }
@@ -74,7 +76,7 @@
   /** Holt alles seit dem letzten Stand vom PC. Bricht das iPhone ab, geht es beim nächsten Mal dort weiter. progress bekommt einen Text. */
   async function refresh(base, progress = () => {}) {
     const now = Date.now(), old = stored(); let d = usable(old, base) ? { ...old, acts: [...old.acts], txs: [...old.txs] } : null;
-    if (!session) { const l = get(KEY); if (!l) throw fail('Es ist kein Zugang hinterlegt.', 'none'); session = await signIn(l); }
+    if (!session) await enter();
     if (d && d.account !== session.account) d = null;
     if (!d) { // Offene Trades brauchen ihren ganzen Verlauf, damit Teilausstiege und Kosten stimmen
       const from = Math.max(Math.min(base.synced - OVERLAP, ...base.trades.filter(t => t.exitTs == null).map(t => t.entryTs - TB.MIN)), now - MOST);
@@ -93,6 +95,16 @@
     // „balance“ enthält das schwebende Ergebnis offener Positionen. Der Kontostand hier zählt nur Abgeschlossenes.
     d.currency = (acc && acc.currency) || null; d.cash = num(b.deposit ?? null) ?? (num(b.balance ?? null) === null || num(b.profitLoss ?? null) === null ? null : b.balance - b.profitLoss); d.at = now; keep({ ...d });
     progress('Kurse'); await prices(d, base, now); progress('');
+  }
+  /** Nur die offenen Positionen, wie Capital.com sie in diesem Moment zeigt. Ein einziger Abruf, deshalb alle paar Sekunden möglich. */
+  async function live() {
+    const l = await read('positions', 'positions');
+    return { at: Date.now(), pos: new Map(l.map(p => p.position).filter(p => p && p.dealId).map(p => [p.dealId, { net: num(p.upl ?? null), size: num(p.size ?? null), stop: num(p.stopLevel ?? null) }])) };
+  }
+  /** Setzt die Werte von eben in die Trades ein. book: Dazu oder weg kam etwas, oder eine Größe ist anders. Dann reicht der eine Abruf nicht. stops: Ein Stop ist anders. */
+  function current(trades, l) {
+    const same = t => { const p = l.pos.get(t.id); return !!p && p.size !== null && Math.abs(p.size - TB.rest(t)) <= p.size * 0.001; }, open = trades.filter(TB.isOpen), ids = new Set(open.map(t => t.id));
+    return { trades: trades.map(t => (TB.isOpen(t) && same(t) ? { ...t, openNet: l.pos.get(t.id).net } : t)), book: !open.every(same) || [...l.pos.keys()].some(id => !ids.has(id)), stops: open.some(t => same(t) && TB.stopOf(t) !== l.pos.get(t.id).stop) };
   }
   /** Fünf-Minuten-Kerzen seit dem letzten Stand, für Marktlage und Kurschart. Eine Ablehnung hält die Trades nicht auf. */
   async function prices(d, base, now) {
@@ -197,6 +209,6 @@
     return { ...base, trades: all, synced: d.at, unterwegs: true, account: { ...base.account, ...(d.cash === null ? {} : { cash: d.cash }), ...(d.currency ? { currency: d.currency } : {}) }, notes: [...(base.notes || []), ...notes], flows, control: { ...base.control, rest }, bars, fine: Math.max(base.fine || 0, Math.min(d.at, fineFrom(d.at))) };
   }
 
-  TB.unterwegs = { allowed, status, connect, off, refresh, overlay, forget: () => { memory = null; set(DATA, null); }, news: base => { const d = stored(); return d && d.at && usable(d, base) ? d.at : 0; }, set pace(v) { pace = v; } };
+  TB.unterwegs = { allowed, status, connect, off, refresh, live, current, overlay, forget: () => { memory = null; set(DATA, null); }, news: base => { const d = stored(); return d && d.at && usable(d, base) ? d.at : 0; }, set pace(v) { pace = v; } };
   if (typeof module !== 'undefined') module.exports = TB.unterwegs;
 })(typeof window !== 'undefined' ? window : globalThis);
