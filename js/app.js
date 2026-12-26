@@ -1202,6 +1202,11 @@
     <div class="body">${Object.entries(g).map(([d, ts]) => `<div><div class="day"><span>${dfmt(d, { weekday: 'short', day: 'numeric', month: 'long', year: 'numeric' })}</span><span class="num">${usds(TB.sum(ts.map(t => t.net ?? 0)))}</span></div><div class="card group"><div class="rows">${ts.map(row).join('')}</div></div></div>`).join('') || '<p class="note">Hier gibt es noch keine Trades.</p>'}${l.length > ui.shown ? '<button class="btn second" data-act="more">Ältere Trades zeigen</button>' : ''}</div>`;
   }
 
+  /** Nach dem Trennen oder Zusammenfassen ziehen die Bilder mit. */
+  function movePics(pics, trades) {
+    let any = false; for (const [, p] of pics) { const x = TB.group.place(p, trades); if (!x || (x.trade === p.trade && x.art === p.art)) continue; p.trade = x.trade; if (x.art) p.art = x.art; any = true; }
+    if (any) save();
+  }
   const gather = id => { const t = byId(id); if (t) TB.group.gather(t, user); };
   /** Die einzelnen Positionen eines Trades und die Wahl, sie zusammenzufassen oder zu trennen. */
   function vLegs(t) {
@@ -1272,7 +1277,7 @@
       <p class="soft small" style="margin-top:10px">Eigene Rechnung, Stand ${hm(f.at)} Uhr, aus den Kursen von Capital.com. Einzelne Zonen können vom TradingView-Bild abweichen. Liquidität mit Punkten lässt sich nicht nachrechnen, dafür ist das Bild da.</p>`;
   }
   const TFN = { m5: '5m', m15: '15m', h1: '1H', h4: '4H', d: 'D' };
-  const TAGS = ['Ausbruch sauber', 'Zu spät rein', 'Nachrichten', 'Ungeduld', 'Frust', 'Müde'];
+  const TAGS = ['Ausbruch sauber', 'Zu spät rein', 'Re-Entry', 'Nachrichten', 'Ungeduld', 'Frust', 'Müde'];
   /** Warum fehlt, wie weit ein Trade zwischendurch im Plus und im Minus war? */
   const gap = t => (TB.isOpen(t) ? '' : K && K.unterwegs && pcStand && t.exitTs > pcStand.synced ? 'Trägt der PC nach' : Date.now() - t.exitTs < 10 * TB.MIN ? 'Kurse kommen gleich' : 'Minutenkurse fehlen');
   function vTrade(id) {
@@ -1621,7 +1626,7 @@
     picmove: v => { moving = v; setTimeout(() => scrollTo({ top: 0, behavior: 'smooth' })); }, picstay: () => { moving = null; }, picdone: () => { fresh = null; },
     picart: v => { const p = user.pics[v]; if (!p) return; const t = byId(p.trade), l = ['ein', ...(t ? ['auf', 'ab'].filter(k => TB.group.moments(t).some(m => m.art === k)) : []), 'aus'], next = l[l.indexOf(p.art) + 1]; if (next) p.art = next; else delete p.art; save(); },
     // Von Hand zusammenfassen gilt für jede Position des späteren Trades, trennen nur für die eine
-    join: (v, d) => { for (const l of TB.group.legsOf(byId(d.id))) (user.marks[l.id] ||= {}).join = v; save(); refresh(); location.replace('#trade-' + byId(v).id); },
+    join: (v, d) => { for (const l of TB.group.legsOf(byId(d.id))) (user.marks[l.id] ||= {}).join = v; const pics = picsOf(d.id); save(); refresh(); movePics([...pics, ...picsOf(v)], [byId(v)]); location.replace('#trade-' + byId(v).id); },
     stopfix: (v, d) => { const t = byId(d.id), on = !!(data.marks[d.id] || {}).fix; for (const l of TB.group.legsOf(t)) (user.marks[l.id] ||= {}).fix = on ? null : 'yes'; save(); },
     goal: v => { user.rules.goal = +v; save(); refresh(); sendGoals(); },
     goalset: (v, d) => {
@@ -1629,7 +1634,7 @@
       if (ui.goalError) return; gather(d.id); (user.marks[d.id] ||= {}).goal = String(n); save(); refresh(); sendGoals();
     },
     goaloff: (v, d) => { gather(d.id); (user.marks[d.id] ||= {}).goal = null; save(); refresh(); sendGoals(); },
-    split: v => { (user.marks[v] ||= {}).join = v; save(); },
+    split: v => { const t = byId(v), pics = picsOf(t.id); TB.group.apart(v, t, user.marks); save(); refresh(); movePics(pics, [byId(t.id), byId(v)]); },
     assign: (v, d) => { gather(d.id); (user.marks[d.id] ||= {}).setup = v; ui.assigned = d.id; save(); },
     tag: (v, d) => { gather(d.id); const n = user.notes[d.id] ||= { text: '', tags: [] }; n.tags = n.tags.includes(v) ? n.tags.filter(x => x !== v) : [...n.tags, v]; save(); },
     tone: (v, d) => { noteTap(d.id, v); }, toneplay: v => playNote(v),
