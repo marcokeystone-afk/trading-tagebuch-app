@@ -405,7 +405,7 @@
       const end = VS.until(t.idx, v.hold, t.entryTs), b = candles(t.idx, t.entryTs - TB.konto.STEP, end, true); after = b && VS.outcome(v, t, b, spreadOf(t.idx), data.now);
     }
     const at = ts => `${TB.dayOf(ts) === TB.dayOf(t.entryTs) ? '' : `${short(TB.dayOf(ts))} `}${hm(ts)} Uhr`, was = (ts, late) => (!after ? '' : `<br>${ts == null ? `${after.done ? 'nicht' : 'bisher nicht'} erreicht` : `erreicht um ${at(ts)}${late ? ', aber erst nach dem Stop' : ''}`}`);
-    return card(`<div class="rows" style="margin-top:6px">${line('Stop', px(v.stop.level), place(v.stop, 'hinter') + was(after && after.stop))}${risk}${v.goals.map((g, i) => line(`Ziel ${i + 1}`, px(g.level), `${place(g, 'vor')}${op && hit ? `<br>früher bei ${hit[i]} von 100 Einstiegen vor dem Stop erreicht` : ''}${after ? was(after.goals[i].ts, after.goals[i].late) : ''}`)).join('')}</div>
+    return card(`<div class="rows" style="margin-top:6px">${line('Stop', px(v.stop.level), place(v.stop, 'mit Abstand hinter') + was(after && after.stop))}${risk}${v.goals.map((g, i) => line(`Ziel ${i + 1}`, px(g.level), `${place(g, 'vor')}${op && hit ? `<br>früher bei ${hit[i]} von 100 Einstiegen vor dem Stop erreicht` : ''}${after ? was(after.goals[i].ts, after.goals[i].late) : ''}`)).join('')}</div>
       ${state ? `<p class="note" style="margin-top:12px">${state}</p>` : ''}<p class="soft small" style="margin-top:10px">${op ? 'Stop und Ziele setzt du selbst bei Capital.com, das Tagebuch übernimmt sie von dort. ' : after ? '' : 'Für den Vergleich fehlen hier die Kurse nach dem Einstieg. '}Grundlage ist die Tagesspanne der letzten 14 Handelstage, im Schnitt ${p0(v.atr, t.idx)} Punkte.</p>`);
   }
   /** Größe abgerundet, damit das Risiko nie über der Grenze liegt. */
