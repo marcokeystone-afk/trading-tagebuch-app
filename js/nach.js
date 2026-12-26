@@ -25,6 +25,12 @@
     return some.map(([id, p], i) => ({ id, label: `Bild ${i + 1} von ${some.length}${NAMES[p.art] ? `, von ihm als ${NAMES[p.art]} bezeichnet` : ''}, angehängt am ${date(p.ts)} um ${clock(p.ts)} Uhr` }));
   }
 
+  /** Daytrade, Swing oder überführt, mit Uhrzeit. */
+  function heldAs(m) {
+    const VS = TB.vorschlag, l = VS ? VS.turns(m.turn) : []; if (!VS || !VS.HOLD[m.hold]) return '';
+    return l.length ? `Als ${VS.HOLD[l[0].from]} eröffnet, ${l.map(x => `${x.ts ? `am ${date(x.ts)} um ${clock(x.ts)} Uhr ` : ''}zum ${VS.HOLD[x.to]} überführt`).join(', ')}` : `Gedacht als ${VS.HOLD[m.hold]}`;
+  }
+
   /** Fakten zu einem abgeschlossenen Trade: [{ id, label, text, level }]. x: { mark, note, breaks, rules, lage, exits, day (Trades desselben Tages), check (bestätigter Check davor), events (Termine) }. Was fehlt, bleibt weg. */
   function facts(t, x) {
     const out = [], put = (id, label, text, level = 'fakt') => text && out.push({ id, label, text, level }), m = x.mark || {}, n = x.note || { text: '', tags: [] }, r = x.rules, f = x.lage, legs = t.legs || [t], long = t.dir === 'long';
@@ -35,7 +41,7 @@
     put('verlauf', 'Verlauf nach Uhrzeit', TB.steps(t).slice(0, 30).map(e => `${clock(e.ts)} ${KIND[e.kind]} ${e.level == null ? 'entfernt' : P(e.level)}`).join(', ') + '.');
     if (!asks(t)) put('ausstieg', 'Grund für den Ausstieg', `${KNOWN[t.exitReason]}, vom Tagebuch erkannt.`);
     else put('ausstieg', 'Grund für den Ausstieg', `${KNOWN[t.exitReason] ? `${KNOWN[t.exitReason]}, vom Tagebuch erkannt. Einen Teil hat er vorher von Hand geschlossen.` : 'Er hat von Hand geschlossen.'}${(n.why || []).length ? ` Seine Gründe: ${n.why.join(', ')}.` : ''}${flat(n.exit) ? ` Dazu schrieb er: „${flat(n.exit).slice(0, 1500)}“` : ''}${(n.why || []).length || flat(n.exit) ? '' : ' Einen Grund hat er nicht genannt.'}`, 'notiz');
-    put('bewertung', 'Seine Bewertung', [{ desk: 'Am Desk gehandelt', away: 'Unterwegs gehandelt', phone: 'Am iPhone gehandelt' }[m.place], { plan: 'Nach Plan', broken: 'Regel gebrochen' }[m.plan], m.setup ? `Einstiegsart: ${TB.ENTRIES[m.setup]}${m.form && TB.lage ? `, ${TB.lage.FORMS[m.form]}` : ''}` : '', m.signal ? 'Nach einem Signal gehandelt' : ''].filter(Boolean).map(s => s + '.').join(' '), 'notiz');
+    put('bewertung', 'Seine Bewertung', [{ desk: 'Am Desk gehandelt', away: 'Unterwegs gehandelt', phone: 'Am iPhone gehandelt' }[m.place], { plan: 'Nach Plan', broken: 'Regel gebrochen' }[m.plan], m.setup ? `Einstiegsart: ${TB.ENTRIES[m.setup]}${m.form && TB.lage ? `, ${TB.lage.FORMS[m.form]}` : ''}` : '', m.signal ? 'Nach einem Signal gehandelt' : '', heldAs(m)].filter(Boolean).map(s => s + '.').join(' '), 'notiz');
     put('regeln', 'Regeln', (x.breaks || []).length ? `Verletzt: ${x.breaks.map(b => TB.BREAKS[b]).join(', ')}.` : 'Alle Regeln eingehalten.');
     if (r) put('grenzen', 'Deine eingestellten Grenzen', `Höchstens ${r.maxTrades} Trades am Tag. Schluss bei ${V.usd(r.maxLoss)} Tagesverlust oder ${r.maxStops} Stop-Losses. Höchstens ${V.usd(r.maxRisk)} Risiko je Trade.`);
     const day = (x.day || []).filter(o => TB.dayOf(o.entryTs) === TB.dayOf(t.entryTs)).sort((a, b) => a.entryTs - b.entryTs), nth = day.findIndex(o => o.id === t.id), prev = day.filter(o => o.id !== t.id && o.exitTs != null && o.exitTs <= t.entryTs && o.net != null).sort((a, b) => b.exitTs - a.exitTs)[0];
@@ -57,7 +63,7 @@
 
   /** Woran eine Nachbereitung hängt. Ändert sich etwas davon, ist sie nicht mehr auf dem neuesten Stand. */
   function key(mark, note, pics, tones) {
-    const m = mark || {}, n = note || {}, s = JSON.stringify([m.place, m.plan, m.setup, m.form, m.signal, n.text || '', n.tags || [], n.why || [], n.exit || '', [...pics].sort(), [...tones].sort()].map(v => v ?? null));
+    const m = mark || {}, n = note || {}, s = JSON.stringify([m.place, m.plan, m.setup, m.form, m.signal, n.text || '', n.tags || [], n.why || [], n.exit || '', [...pics].sort(), [...tones].sort(), ...(m.turn ? [m.turn] : [])].map(v => v ?? null)); // Nur mit Überführung, sonst gälten alle alten Nachbereitungen als überholt
     let h = 5381; for (let i = 0; i < s.length; i++) h = (h * 33 ^ s.charCodeAt(i)) >>> 0; return h.toString(36);
   }
 

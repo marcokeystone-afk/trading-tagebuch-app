@@ -94,6 +94,7 @@
     for (const t of data.trades) {
       const m = data.marks[t.id] || {}; if (!VS.HOLD[m.hold] || adviceOf(t) || (!TB.isOpen(t) && data.now - t.entryTs > 25 * TB.DAY)) continue;
       const v = suggest(t.idx, t.dir, entryOf(t), t.entryTs, m.hold, t.salt); if (!v) continue;
+      const from = VS.read((VS.turns(m.turn).find(x => x.rat) || {}).rat); if (from) v.stop = from.stop; // Marcos Regel vom 26.12.2026: Beim Überführen bleibt der Stop, nur die Ziele wechseln
       const old = VS.read(m.rat); gather(t.id); const u = user.marks[t.id] ||= {}; u.hold = m.hold; u.rat = VS.write(v); n++;
       if (K && TB.isOpen(t) && (!m.goal || (old && m.goal === String(old.goals[0].level)))) u.goal = String(v.goals[0].level);
     }
@@ -385,28 +386,43 @@
     return `<section class="card" id="goal"><h2>Teilziel</h2>${g ? `<div class="rows"><div><span>${own ? 'Dein eigener Kurs' : W.goalWhat(g)}</span><b class="num">${goalLine(o, g)}</b></div></div>` : `<p class="soft">${goalPct() < 50 ? 'Die Erinnerung ist ausgeschaltet. Mit einem eigenen Kurs gilt sie nur für diesen Trade.' : 'Ohne geplanten Stop lässt sich keins berechnen. Trag einen eigenen Kurs ein.'}</p>`}
       <div class="chips" style="margin-top:12px"><input type="text" inputmode="decimal" id="goalpx" aria-label="Eigener Kurs" placeholder="Eigener Kurs" autocomplete="off"><button type="button" class="btn" data-act="goalset" data-id="${esc(t.id)}">Speichern</button>${own ? `<button type="button" class="btn second" data-act="goaloff" data-id="${esc(t.id)}">Eigenen Kurs löschen</button>` : ''}</div>${ui.goalError ? `<p class="neg" role="alert">${esc(ui.goalError)}</p>` : ''}</section>`;
   }
+  /** „Daytrade“ und „Swing“ zum Antippen, an drei Stellen am Trade (at). Ist schon eins gewählt, fragt das andere nach: überführt oder nur berichtigt. */
+  function holdPick(t, at) {
+    const m = data.marks[t.id] || {}, l = VS.turns(m.turn), q = ui.turn && ui.turn.id === t.id && ui.turn.at === at && ui.turn.v !== m.hold ? ui.turn.v : null, b = (how, text) => `<button type="button" class="btn second" data-act="turn" data-id="${esc(t.id)}" data-v="${q}" data-how="${how}">${text}</button>`;
+    const pair = `<div class="pair">${Object.entries(VS.HOLD).map(([k, n]) => `<button type="button" class="pick" data-act="hold" data-id="${esc(t.id)}" data-at="${at}" data-v="${k}" aria-pressed="${m.hold === k}">${n}</button>`).join('')}</div>`;
+    if (q) return `${pair}<div class="turn"><p class="small">Aus dem ${VS.HOLD[m.hold]} wird ein ${VS.HOLD[q]}?</p><div class="chips">${b('turn', TB.isOpen(t) ? `Jetzt zum ${VS.HOLD[q]} überführen` : `Wurde zum ${VS.HOLD[q]} überführt`)}${b('fix', `War von Anfang an ein ${VS.HOLD[q]}`)}<button type="button" class="link" data-act="turnoff">Abbrechen</button></div></div>`;
+    if (at === 'advise' && overnight(t)) return `${pair}<div class="turn"><p class="small">Der Trade läuft über den Tag hinaus. Dein Stop bleibt beim Überführen, wie er ist.</p><div class="chips"><button type="button" class="btn second" data-act="turn" data-id="${esc(t.id)}" data-v="swing" data-how="turn">Zum Swing überführen</button></div></div>`;
+    return pair + (l.length && at !== 'note' ? `<p class="soft small turned">${turnText(t, l)} <button type="button" class="link" data-act="turnback" data-id="${esc(t.id)}">Zurücknehmen</button></p>` : '');
+  }
+  /** Marcos Einteilung vom 26.12.2026: Ein Daytrade wird am selben Tag geschlossen, sonst ist es ein Swing. */
+  const overnight = t => TB.isOpen(t) && (data.marks[t.id] || {}).hold === 'day' && TB.dayOf(t.entryTs) !== today;
+  const turnText = (t, l) => `Als ${VS.HOLD[l[0].from]} eröffnet, ${l.map(x => `${x.ts ? `${TB.dayOf(x.ts) === TB.dayOf(t.entryTs) ? '' : `am ${short(TB.dayOf(x.ts))} `}um ${hm(x.ts)} Uhr ` : ''}zum ${VS.HOLD[x.to]} überführt`).join(', ')}.`;
   /** Karte „Stop und Ziele“: am offenen Trade der Vorschlag, am abgeschlossenen, was aus ihm geworden wäre. */
   function vAdvise(t) {
     const m = data.marks[t.id] || {}, op = TB.isOpen(t), v = adviceOf(t); if (!op && (t.entryTs < TB.FRESH || !K)) return '';
-    const picks = `<div class="pair">${Object.entries(VS.HOLD).map(([k, l]) => `<button type="button" class="pick" data-act="hold" data-id="${esc(t.id)}" data-v="${k}" aria-pressed="${m.hold === k}">${l}</button>`).join('')}</div>`, card = x => `<section class="card" id="advise"><h2>Stop und Ziele</h2>${picks}${x}</section>`;
+    const picks = holdPick(t, 'advise'), turned = VS.kindOf(m).includes('>'), card = x => `<section class="card" id="advise"><h2>Stop und Ziele</h2>${picks}${x}</section>`;
     if (!m.hold) return card(`<p class="soft small" style="margin-top:10px">${op ? 'Wie ist der Trade gedacht? Dann rechnet das Tagebuch einen Stop und zwei Ziele aus.' : 'Wähle, wie der Trade gedacht war. Dann siehst du, ob der Vorschlag gehalten hätte.'}</p>`);
     if (!v) return card('<p class="soft small" style="margin-top:10px">Die Kurse bis zum Einstieg fehlen hier noch. Der Vorschlag kommt, sobald sie da sind.</p>');
     const s = t.dir === 'long' ? 1 : -1, entry = entryOf(t), d = x => p0(Math.abs(x - entry), t.idx), line = (l, b, sub) => `<div><span>${l}${sub ? `<br><span class="soft small">${sub}</span>` : ''}</span><b class="num">${b}</b></div>`;
-    const place = (x, w) => `${d(x.level)} Punkte${x.at ? `, ${w} dem ${esc(x.at.replace(/^letztes /, 'letzten '))}` : ''}`, hit = VS.chance(t.idx, v.hold, t.entryTs);
-    let risk = '', state = '', after = null;
-    if (op) {
+    const place = (x, w) => `${d(x.level)} Punkte${x.at ? `, ${w} dem ${esc(x.at.replace(/^letztes /, 'letzten '))}` : ''}`, hit = turned ? null : VS.chance(t.idx, v.hold, t.entryTs); // Ausgezählt ab dem Einstieg, für einen überführten Trade gilt die Zahl nicht
+    let risk = '', state = '', after = null, kept = null;
+    if (op && turned) {
+      const l = TB.group.legsOf(t).filter(TB.isOpen).map(TB.stopOf), bare = l.filter(x => x == null).length, same = !bare && l.every(x => Math.abs(x - l[0]) < 1e-6);
+      kept = line('Stop', bare === l.length ? 'keiner' : same ? px(l[0]) : `${l.length} verschiedene`, bare ? `${bare === l.length ? '' : `Bei ${bare} von ${l.length} Positionen fehlt er. `}Ohne Stop ist der Trade nicht abgesichert` : 'bleibt, wie er bei Capital.com steht');
+    } else if (op) {
       const f = VS.factor(t, data.trades), n = TB.rest(t), r = f && n > 0 ? Math.max(0, s * (entry - v.stop.level)) * n * f : null, mine = TB.dayOf(t.entryTs) === today ? Math.max(TB.riskLeft(t) || 0, t.size > 0 ? (t.risk || 0) * n / t.size : 0) : null, cap = Math.min(data.rules.maxRisk, mine == null ? Infinity : data.state.budget + mine);
       risk = line('Risiko damit', r == null ? none : usd(r), r == null ? 'Der Wert je Punkt ist noch nicht bekannt' : r > cap + 0.5 ? `<span class="neg">Zu groß: ${cap > 0 && most(cap / r * n) ? `Für ${usd(cap)} dürfen es höchstens ${size(most(cap / r * n))} statt ${size(n)} Kontrakte sein` : 'Für heute ist kein Risiko mehr frei'}</span>` : `mit ${size(n)} ${n === 1 ? 'Kontrakt' : 'Kontrakten'}`);
       const l = TB.group.legsOf(t).filter(TB.isOpen).map(TB.stopOf), gap = Math.abs(entry - v.stop.level), off = l.filter(x => x != null).map(x => s * (x - v.stop.level)), bare = l.filter(x => x == null).length, now = K && (openNow().find(o => o.t === t) || {}).price;
       state = now != null && s * (now - v.stop.level) <= 0 ? 'Der Kurs ist schon hinter diesem Stop, der Vorschlag gilt nicht mehr.'
         : bare ? `${bare === l.length ? 'Bei Capital.com ist noch kein Stop bekannt' : `Bei ${bare} von ${l.length} Positionen ist noch kein Stop bekannt`}. Bis er dort steht, ist der Trade nicht abgesichert.`
-          : off.every(x => Math.abs(x) <= gap * 0.1) ? 'Dein Stop bei Capital.com passt zum Vorschlag.' : off.some(x => x < -gap * 0.1) ? 'Dein Stop bei Capital.com liegt weiter weg als der Vorschlag.' : 'Dein Stop bei Capital.com liegt näher am Einstieg als der Vorschlag.';
+          : off.every(x => Math.abs(x) <= gap * 0.1) ? 'Dein Stop bei Capital.com passt zum Vorschlag.' : off.some(x => x < -gap * 0.1) ? 'Dein Stop bei Capital.com liegt weiter weg als der Vorschlag.'
+            : 'Dein Stop bei Capital.com liegt näher am Einstieg als der Vorschlag.';
     } else {
       const end = VS.until(t.idx, v.hold, t.entryTs), b = candles(t.idx, t.entryTs - TB.konto.STEP, end, true); after = b && VS.outcome(v, t, b, spreadOf(t.idx), data.now);
     }
     const at = ts => `${TB.dayOf(ts) === TB.dayOf(t.entryTs) ? '' : `${short(TB.dayOf(ts))} `}${hm(ts)} Uhr`, was = (ts, late) => (!after ? '' : `<br>${ts == null ? `${after.done ? 'nicht' : 'bisher nicht'} erreicht` : `erreicht um ${at(ts)}${late ? ', aber erst nach dem Stop' : ''}`}`);
-    return card(`<div class="rows" style="margin-top:6px">${line('Stop', px(v.stop.level), place(v.stop, 'mit Abstand hinter') + was(after && after.stop))}${risk}${v.goals.map((g, i) => line(`Ziel ${i + 1}`, px(g.level), `${place(g, 'vor')}${op && hit ? `<br>früher bei ${hit[i]} von 100 Einstiegen vor dem Stop erreicht` : ''}${after ? was(after.goals[i].ts, after.goals[i].late) : ''}`)).join('')}</div>
-      ${state ? `<p class="note" style="margin-top:12px">${state}</p>` : ''}<p class="soft small" style="margin-top:10px">${op ? 'Stop und Ziele setzt du selbst bei Capital.com, das Tagebuch übernimmt sie von dort. ' : after ? '' : 'Für den Vergleich fehlen hier die Kurse nach dem Einstieg. '}Grundlage ist die Tagesspanne der letzten 14 Handelstage, im Schnitt ${p0(v.atr, t.idx)} Punkte.</p>`);
+    return card(`<div class="rows" style="margin-top:6px">${kept || line('Stop', px(v.stop.level), place(v.stop, 'mit Abstand hinter') + was(after && after.stop))}${risk}${v.goals.map((g, i) => line(`Ziel ${i + 1}`, px(g.level), `${place(g, 'vor')}${op && hit ? `<br>früher bei ${hit[i]} von 100 Einstiegen vor dem Stop erreicht` : ''}${after ? was(after.goals[i].ts, after.goals[i].late) : ''}`)).join('')}</div>
+      ${state ? `<p class="note" style="margin-top:12px">${state}</p>` : ''}<p class="soft small" style="margin-top:10px">${kept ? 'Die Ziele setzt du selbst bei Capital.com, das Tagebuch übernimmt sie von dort. ' : op ? 'Stop und Ziele setzt du selbst bei Capital.com, das Tagebuch übernimmt sie von dort. ' : after ? '' : 'Für den Vergleich fehlen hier die Kurse nach dem Einstieg. '}Grundlage ist die Tagesspanne der letzten 14 Handelstage, im Schnitt ${p0(v.atr, t.idx)} Punkte.</p>`);
   }
   /** Größe abgerundet, damit das Risiko nie über der Grenze liegt. */
   const most = v => { const k = v >= 10 ? 1 : v >= 1 ? 10 : 100; return Math.floor(v * k + 1e-9) / k; };
@@ -1123,7 +1139,7 @@
     const line = st.stopReason ? LIMIT[st.stopReason] : `${st.count ? pl(st.count, 'Trade', 'Trades') + ' heute, noch' : 'Noch kein Trade heute,'} ${st.left} im Limit`;
     // Auch Positionen von früheren Tagen, solange sie offen sind. Für die Tagesgrenzen zählen weiter nur Trades von heute.
     // Am PC stehen offene Trades links unter dem Markt. Am iPhone bleibt die Reihenfolge über styles.css wie gehabt.
-    const held = `${open.length ? `<section class="card"><h2>Offen</h2>${K && !host ? `<p class="soft small" id="valued">${valued()}</p>` : ''}<div class="rows">${open.map(t => `<a href="#trade-${t.id}"><span><b>${name(t)}</b><br><span class="soft small">${lotsNow(t)} seit ${TB.dayOf(t.entryTs) === today ? '' : `${short(TB.dayOf(t.entryTs))}, `}${hm(t.entryTs)} Uhr, <span style="white-space:nowrap">${TB.riskLeft(t) == null && t.risk != null ? 'ohne Stop' : `Risiko ${usd(TB.riskLeft(t))}`}</span>${TB.booked(t) == null ? '' : `<br>${usds(TB.booked(t))} schon gebucht<br>Trade gesamt <span${liveTag(t, 'total')}>${usds(TB.total(t))}</span>`}${adviceOf(t) ? '' : '<br><span class="ask">Stop und Ziele vorschlagen ›</span>'}</span></span><b class="num"${liveTag(t, 'now')}>${usds(nowNet(t))}</b></a>`).join('')}</div></section>` : ''}${data.opened.length ? `<section class="card"><h2>Von dir bestätigt</h2><div class="rows">${data.opened.map(c => `<div><span><b>${esc(TB.market(c.idx))} ${c.dir === 'long' ? 'Long' : 'Short'}</b><br><span class="soft small">Risiko ${usd(c.risk)}, wartet auf ${trip.login ? 'Capital.com' : 'den PC'}</span></span><button class="link" data-act="undo" data-v="${esc(c.id)}">Entfernen</button></div>`).join('')}</div></section>` : ''}`;
+    const held = `${open.length ? `<section class="card"><h2>Offen</h2>${K && !host ? `<p class="soft small" id="valued">${valued()}</p>` : ''}<div class="rows">${open.map(t => `<a href="#trade-${t.id}"><span><b>${name(t)}</b><br><span class="soft small">${lotsNow(t)} seit ${TB.dayOf(t.entryTs) === today ? '' : `${short(TB.dayOf(t.entryTs))}, `}${hm(t.entryTs)} Uhr, <span style="white-space:nowrap">${TB.riskLeft(t) == null && t.risk != null ? 'ohne Stop' : `Risiko ${usd(TB.riskLeft(t))}`}</span>${TB.booked(t) == null ? '' : `<br>${usds(TB.booked(t))} schon gebucht<br>Trade gesamt <span${liveTag(t, 'total')}>${usds(TB.total(t))}</span>`}${overnight(t) ? '<br><span class="ask">Läuft über Nacht: zum Swing überführen ›</span>' : adviceOf(t) ? '' : '<br><span class="ask">Stop und Ziele vorschlagen ›</span>'}</span></span><b class="num"${liveTag(t, 'now')}>${usds(nowNet(t))}</b></a>`).join('')}</div></section>` : ''}${data.opened.length ? `<section class="card"><h2>Von dir bestätigt</h2><div class="rows">${data.opened.map(c => `<div><span><b>${esc(TB.market(c.idx))} ${c.dir === 'long' ? 'Long' : 'Short'}</b><br><span class="soft small">Risiko ${usd(c.risk)}, wartet auf ${trip.login ? 'Capital.com' : 'den PC'}</span></span><button class="link" data-act="undo" data-v="${esc(c.id)}">Entfernen</button></div>`).join('')}</div></section>` : ''}`;
     const rest = `${others.length ? `<section class="card"><h2>${rate.length ? 'Weitere Trades heute' : 'Trades heute'}</h2><div class="rows">${others.map(row).join('')}</div></section>` : ''}${vNews(false)}`;
     const meter = max <= 12 ? `<div class="meter" aria-hidden="true">${Array.from({ length: max }, (_, i) => `<i class="${i < st.count ? 'on' : st.stopReason ? 'off' : ''}"></i>`).join('')}</div>` : '';
     return `<div class="top"><div><h1>${full(today)}</h1><div class="huge num">${hero(st.net, true)}</div><div class="soft small">${stand()}${K ? '' : ', Beispieldaten'}</div></div></div>
@@ -1141,7 +1157,7 @@
       </div></div>
     </div>`;
   }
-  const rating = t => { const m = data.marks[t.id] || {}, b = (k, v, l) => `<button type="button" class="pick" data-act="mark" data-id="${t.id}" data-k="${k}" data-v="${v}" aria-pressed="${m[k] === v}">${l}</button>`; return `<div class="pair rate">${Object.entries(TB.WHERE).map(([k, l]) => b('place', k, l)).join('')}${b('plan', 'plan', 'Nach Plan')}${b('plan', 'broken', 'Regel gebrochen')}</div>`; };
+  const rating = t => { const m = data.marks[t.id] || {}, b = (k, v, l) => `<button type="button" class="pick" data-act="mark" data-id="${t.id}" data-k="${k}" data-v="${v}" aria-pressed="${m[k] === v}">${l}</button>`; return `<div class="pair rate">${Object.entries(TB.WHERE).map(([k, l]) => b('place', k, l)).join('')}${b('plan', 'plan', 'Nach Plan')}${b('plan', 'broken', 'Regel gebrochen')}</div>${holdPick(t, 'rate')}`; };
   const FORMS_OF = { long: ['bottom', 'inverse', 'inverseEarly'], short: ['top', 'shoulders', 'shouldersEarly'] };
   const kinds = (items, attr, cur) => `<div class="kinds">${items.map(([k, l]) => `<button type="button" class="pick" ${attr} data-v="${k}" aria-pressed="${cur === k}">${l}</button>`).join('')}</div>`;
   const formsOf = dir => FORMS_OF[dir].map(k => [k, TB.lage.FORMS[k].replace('Schulter-Kopf-Schulter', 'SKS')]);
@@ -1228,11 +1244,11 @@
   }
   /** Was während des Trades geschah: Einstiege, Stop, Ziel, Teilausstiege. */
   function vCourse(t) {
-    const day = TB.dayOf(t.entryTs), l = TB.steps(t), at = ts => `${TB.dayOf(ts) === day ? '' : `${short(TB.dayOf(ts))} `}${hm(ts)}`, s = t.dir === 'long' ? 1 : -1, tol = t.stop == null ? 0 : Math.abs(t.entry - t.stop) * 0.1;
+    const day = TB.dayOf(t.entryTs), l = [...TB.steps(t), ...VS.turns((data.marks[t.id] || {}).turn).filter(x => x.ts).map(x => ({ ...x, kind: 'turn' }))].sort((a, b) => a.ts - b.ts), at = ts => `${TB.dayOf(ts) === day ? '' : `${short(TB.dayOf(ts))} `}${hm(ts)}`, s = t.dir === 'long' ? 1 : -1, tol = t.stop == null ? 0 : Math.abs(t.entry - t.stop) * 0.1;
     const spot = v => { const d = s * (v - t.entry); return t.stop == null ? '' : Math.abs(d) <= tol ? ', Break-Even' : d > 0 ? ', im Gewinn' : ''; };
-    const text = e => ({ in: () => `Einstieg, ${lots(e)}`, part: () => `Teilausstieg, ${lots(e)}`, out: () => `Ausstieg, ${lots(e)}`, target: () => (e.level == null ? 'Ziel entfernt' : e.was === undefined ? 'Ziel gesetzt' : 'Ziel geändert'),
+    const text = e => ({ turn: () => `Vom ${VS.HOLD[e.from]} zum ${VS.HOLD[e.to]} überführt`, in: () => `Einstieg, ${lots(e)}`, part: () => `Teilausstieg, ${lots(e)}`, out: () => `Ausstieg, ${lots(e)}`, target: () => (e.level == null ? 'Ziel entfernt' : e.was === undefined ? 'Ziel gesetzt' : 'Ziel geändert'),
       stop: () => (e.level == null ? 'Stop entfernt' : (e.was === undefined ? 'Stop gesetzt' : e.fixed ? 'Stop korrigiert, zählt als geplant' : 'Stop geändert') + spot(e.level)) }[e.kind]());
-    return `<section class="card" id="course"><h2>Verlauf</h2><div class="rows">${l.map(e => `<div><span><span class="soft num">${at(e.ts)}</span> ${text(e)}</span><b class="num">${e.level == null ? '–' : px(e.level)}</b></div>`).join('')}</div>${l.some(e => e.kind === 'stop') ? '' : '<p class="soft small">Einen Stop nennt Capital.com für diesen Trade nicht.</p>'}</section>`;
+    return `<section class="card" id="course"><h2>Verlauf</h2><div class="rows">${l.map(e => `<div><span><span class="soft num">${at(e.ts)}</span> ${text(e)}</span><b class="num">${e.kind === 'turn' ? '' : e.level == null ? '–' : px(e.level)}</b></div>`).join('')}</div>${l.some(e => e.kind === 'stop') ? '' : '<p class="soft small">Einen Stop nennt Capital.com für diesen Trade nicht.</p>'}</section>`;
   }
   /** Marktlage beim Einstieg nach eigener Rechnung, zum Vergleich mit den angehängten Bildern. */
   function vFacts(t) {
@@ -1283,14 +1299,14 @@
   function vTrade(id) {
     const t = byId(id); if (!t) return `<div class="top"><h1>${K ? 'Diesen Trade gibt es hier nicht.' : 'Diesen Trade gibt es in der gewählten Beispielsituation nicht.'}</h1></div><div class="body"><a class="back" href="#trades">Zu den Trades</a></div>`;
     id = t.id;
-    const day = TB.dayOf(t.entryTs), b = data.breaks[id], n = TB.group.noteOf(t, user.notes), op = TB.isOpen(t), cell = (l, v, s) => `<div><dt>${l}</dt><dd class="num">${v}</dd>${s ? `<div class="small">${s}</div>` : ''}</div>`;
-    return `<div class="top trade"><div><a class="back" href="#trades">‹ Trades</a><div class="huge name">${name(t)}</div><div class="soft">${phone() ? dfmt(day, { weekday: 'short', day: 'numeric', month: 'short' }) : full(day)}, ${hm(t.entryTs)} ${op ? 'Uhr, noch offen' : `bis ${hm(t.exitTs)} Uhr`}</div></div><div class="huge num"${liveTag(t, 'hero')}>${hero(nowNet(t), true)}</div></div>
+    const day = TB.dayOf(t.entryTs), b = data.breaks[id], n = TB.group.noteOf(t, user.notes), op = TB.isOpen(t), kind = VS.kindOf(data.marks[id]), cell = (l, v, s) => `<div><dt>${l}</dt><dd class="num">${v}</dd>${s ? `<div class="small">${s}</div>` : ''}</div>`;
+    return `<div class="top trade"><div><a class="back" href="#trades">‹ Trades</a><div class="huge name">${name(t)}</div><div class="soft">${phone() ? dfmt(day, { weekday: 'short', day: 'numeric', month: 'short' }) : full(day)}, ${hm(t.entryTs)} ${op ? 'Uhr, noch offen' : `bis ${hm(t.exitTs)} Uhr`}${VS.KINDS[kind] ? `<br>${VS.KINDS[kind]}` : ''}</div></div><div class="huge num"${liveTag(t, 'hero')}>${hero(nowNet(t), true)}</div></div>
     <div class="body">${op ? vAdvise(t) : ''}<section class="card"><div class="price" id="price"></div><div class="chips" style="margin-top:12px"><button type="button" class="pick" data-act="levels" aria-pressed="${ui.levels}">Zonen und Vortag</button></div></section>${op ? '' : vAdvise(t)}
       <dl class="kpis card">${cell('Ergebnis in R', op ? 'offen' : rr(TB.rOf(t)), t.risk || op ? '' : t.stop != null ? 'Das Risiko ließ sich nicht berechnen' : 'Capital.com nennt keinen Stop')}${op && TB.rest(t) < t.size * 0.999 ? cell('Noch offen', `${size(TB.rest(t))} von ${size(t.size)}`, `Kontrakte${t.legs ? `, eröffnet ${lotsOf(t)}` : ''}`) : cell(t.legs && t.size < TB.sum(t.legs.map(l => l.size)) * 0.999 ? 'Größe, höchstens zugleich' : 'Größe', lots(t), lotsOf(t))}${op && (TB.booked(t) != null || TB.rest(t) < t.size * 0.999) ? cell('Schon gebucht', usds(TB.booked(t)), TB.booked(t) == null ? 'Die Buchung fehlt noch' : `Trade gesamt <span${liveTag(t, 'total')}>${usds(TB.total(t))}</span>`) : ''}${cell('Risiko', usd(t.risk), op && t.risk != null && Math.round(TB.riskLeft(t)) !== Math.round(t.risk) ? (TB.riskLeft(t) == null ? 'jetzt ohne Stop' : `jetzt ${usd(TB.riskLeft(t))}`) : '')}${cell('Zwischendurch im Plus', op ? 'offen' : usds(t.mfe), t.mfe == null ? gap(t) : t.legs ? 'höchstens, Positionen addiert' : '')}${cell('Zwischendurch im Minus', op ? 'offen' : usd(neg(t.mae)), t.mae == null ? gap(t) : t.legs ? 'höchstens, Positionen addiert' : '')}${cell('Dauer', op ? 'offen' : dur((t.exitTs - t.entryTs) / TB.MIN))}</dl>
       ${asksWhy(t) ? vWhy(t) : ''}${vReview(t)}${K ? vPics(id) : ''}
       <div class="three"><section class="card"><h2>Bewertung</h2>${rating(t)}<p class="soft small" style="margin-top:12px">Welcher Einstieg war es?</p>${setupPick(t)}<div style="margin-top:12px">${b.length ? b.map(x => `<span class="tag">${TB.BREAKS[x]}</span>`).join('') : '<span class="tag ok">Alle Regeln eingehalten</span>'}</div></section>
       <section class="card"><h2>Kurse</h2><div class="rows"><div><span>Einstieg${t.legs ? ' im Schnitt' : ''}</span><b class="num">${px(t.entry)}</b></div>${op && t.legs && Math.abs(TB.openEntry(t) - t.entry) > 1e-6 ? `<div><span>Einstieg der offenen Position</span><b class="num">${px(TB.openEntry(t))}</b></div>` : ''}<div><span>Stop${t.legs ? ' im Schnitt' : ''}</span><b class="num">${px(t.stop)}</b></div>${stopNow(t)}<div><span>Ausstieg${t.legs ? ' im Schnitt' : ''}</span><b class="num">${op ? 'offen' : px(t.exit)}</b></div>${!op && N.KNOWN[t.exitReason] ? `<div><span>Grund</span><b>${N.KNOWN[t.exitReason]}</b></div>` : ''}<div><span>Spread, geschätzt</span><b class="num">${usd(neg(t.spreadCost))}</b></div></div>${stopFix(t)}</section>${vGoal(t)}
-      <section class="card"><h2>Notiz</h2><div class="chips" style="margin:12px 0"><button type="button" class="pick" data-act="mark" data-id="${id}" data-k="signal" data-v="yes" aria-pressed="${!!(data.marks[id] || {}).signal}">Signal</button>${[...new Set([...TAGS, ...n.tags])].map(x => `<button type="button" class="pick" data-act="tag" data-id="${id}" data-v="${esc(x)}" aria-pressed="${n.tags.includes(x)}">${esc(x)}</button>`).join('')}</div><textarea id="note" data-id="${id}" aria-label="Notiz" placeholder="Was hast du gesehen, was hast du gefühlt?">${esc(n.text)}</textarea>${vTones(t)}</section></div>${!asksWhy(t) && canWhy(t) ? vWhy(t) : ''}
+      <section class="card"><h2>Notiz</h2><div class="chips" style="margin:12px 0"><button type="button" class="pick" data-act="mark" data-id="${id}" data-k="signal" data-v="yes" aria-pressed="${!!(data.marks[id] || {}).signal}">Signal</button>${[...new Set([...TAGS, ...n.tags])].map(x => `<button type="button" class="pick" data-act="tag" data-id="${id}" data-v="${esc(x)}" aria-pressed="${n.tags.includes(x)}">${esc(x)}</button>`).join('')}</div><textarea id="note" data-id="${id}" aria-label="Notiz" placeholder="Was hast du gesehen, was hast du gefühlt?">${esc(n.text)}</textarea>${vTones(t)}${holdPick(t, 'note')}</section></div>${!asksWhy(t) && canWhy(t) ? vWhy(t) : ''}
       ${K ? `<div class="two">${vCourse(t)}${vFacts(t)}</div>${vAdviceBack(t)}${vExits(t)}${vLegs(t)}` : ''}
     </div>`;
   }
@@ -1385,6 +1401,7 @@
     weekday: ['Wochentag', t => TB.weekday(TB.dayOf(t.entryTs)), k => ['Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag', 'Sonntag'][k]],
     idx: ['Markt', t => t.idx, k => esc(TB.market(k))], dir: ['Richtung', t => t.dir, k => (k === 'long' ? 'Long' : 'Short')],
     place: ['Ort', t => (data.marks[t.id] || {}).place || 'x', k => TB.WHERE[k] || 'Unbewertet'],
+    hold: ['Daytrade oder Swing', t => VS.kindOf(data.marks[t.id]), k => VS.KINDS[k] || 'Nicht festgelegt'],
     signal: ['Signal', t => ((data.marks[t.id] || {}).signal ? 'a' : 'b'), k => (k === 'a' ? 'Mit Signal' : 'Kein Signal vermerkt')],
     stop: ['Stop', t => TB.stopWay(t), k => TB.STOPS[k]], parts: ['Teilgewinne', t => (TB.partial(t) ? 'a' : 'b'), k => (k === 'a' ? 'Mit Teilgewinn' : 'Ohne Teilgewinn')],
     trend: ['Trend', t => { const f = factsOf(t); return f ? TB.trendOf(f, t.dir) : 'x'; }, k => TB.TREND[k] || 'Nicht festgehalten'], range: ['Asia-Range', t => { const f = factsOf(t); return f ? TB.placeOf(f) : 'x'; }, k => TB.PLACE[k] || 'Nicht festgehalten'],
@@ -1618,7 +1635,20 @@
     filter: v => { ui.filter = v; ui.shown = 40; }, more: () => { ui.shown += 60; }, allDays: () => { ui.day = null; },
     calday: v => { ui.day = v; location.hash = 'trades'; }, look: v => { look = v; store(LOOK, v); applyLook(); }, scene: v => { user.scene = v; save(); },
     mark: (v, d) => { const cur = (data.marks[d.id] || {})[d.k]; gather(d.id); const m = user.marks[d.id] ||= {}; m[d.k] = cur === v ? null : v; if (d.k === 'setup' && (data.marks[d.id] || {}).form) m.form = null; save(); },
-    hold: (v, d) => { const cur = (data.marks[d.id] || {}).hold; gather(d.id); (user.marks[d.id] ||= {}).hold = cur === v ? null : v; if (cur === v) { const u = user.marks[d.id], was = VS.read(u.rat); if (was && u.goal === String(was.goals[0].level)) u.goal = null; u.rat = null; } save(); refresh(); settle(); sendGoals(); },
+    hold: (v, d) => {
+      const m = data.marks[d.id] || {}, cur = m.hold; if (cur && cur !== v) { ui.turn = { id: d.id, v, at: d.at }; return; }
+      if (ui.turn) { ui.turn = null; return; } if (cur && VS.turns(m.turn).length) return; // Eine Überführung nimmt nur „Zurücknehmen“ weg
+      gather(d.id); (user.marks[d.id] ||= {}).hold = cur === v ? null : v; if (cur === v) { const u = user.marks[d.id], was = VS.read(u.rat); if (was && u.goal === String(was.goals[0].level)) u.goal = null; u.rat = null; } save(); refresh(); settle(); sendGoals();
+    },
+    turnoff: () => { ui.turn = null; },
+    turn: (v, d) => {
+      const t = byId(d.id), m = data.marks[d.id] || {}, l = VS.turns(m.turn); ui.turn = null; if (!t || !VS.HOLD[m.hold] || m.hold === v) return;
+      gather(d.id); const u = user.marks[d.id] ||= {}; u.hold = v; u.turn = d.how === 'turn' ? VS.writeTurns([...l, { from: m.hold, to: v, ts: TB.isOpen(t) ? Date.now() : 0, rat: m.rat || '' }]) : null; save(); refresh(); settle(); sendGoals();
+    },
+    turnback: (v, d) => {
+      const m = data.marks[d.id] || {}, l = VS.turns(m.turn), x = l.pop(), now = VS.read(m.rat), was = x && VS.read(x.rat); if (!x) return;
+      gather(d.id); const u = user.marks[d.id] ||= {}; u.hold = x.from; u.turn = VS.writeTurns(l); u.rat = x.rat || null; if (now && was && u.goal === String(now.goals[0].level)) u.goal = String(was.goals[0].level); save(); refresh(); settle(); sendGoals();
+    },
     regeltest: () => startTest(),
     autostart: v => { window.TB_HOST.autostart = v === 'on'; tell({ type: 'autostart', on: v === 'on' }); },
     picclip: (v, d) => { pastePic(d.id, v); }, picskip: v => { noPic.add(v); picError = ''; },

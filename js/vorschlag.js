@@ -68,6 +68,13 @@
     const p = String(x || '').split('|'), n = p.slice(1, 5).map(Number); if (!SET[p[0]] || p.length !== 8 || p.slice(1, 5).includes('') || !n.every(v => Number.isFinite(v) && v > 0)) return null;
     return { hold: p[0], stop: { level: n[0], at: p[5] || null }, goals: [{ level: n[1], at: p[6] || null }, { level: n[2], at: p[7] || null }], atr: n[3] };
   }
+  // Überführungen am Trade, etwa vom Daytrade zum Swing: [{ from, to, ts, rat }], älteste zuerst. ts 0: Uhrzeit nicht festgehalten. rat: der Vorschlag davor
+  const TURN = /^(day|swing)>(day|swing)@(\d{1,14})@([^@~]*)$/;
+  const turns = x => String(x || '').split('~').map(s => TURN.exec(s)).filter(m => m && m[1] !== m[2]).map(m => ({ from: m[1], to: m[2], ts: +m[3], rat: m[4] }));
+  const writeTurns = l => l.map(x => `${x.from}>${x.to}@${x.ts}@${x.rat || ''}`).join('~') || null;
+  /** Wie der Trade gedacht war und wurde: 'day', 'swing', 'day>swing', 'swing>day' oder 'x'. Hin und zurück zählt wie nie überführt. */
+  function kindOf(mark) { const m = mark || {}, l = turns(m.turn); return !HOLD[m.hold] ? 'x' : l.length && l[0].from !== m.hold ? `${l[0].from}>${m.hold}` : m.hold; }
+  const KINDS = { day: 'Daytrade', swing: 'Swing', 'day>swing': 'Daytrade, zum Swing überführt', 'swing>day': 'Swing, zum Daytrade überführt' };
   /** Dollar je Punkt und Kontrakt, aus dem Trade selbst oder dem jüngsten desselben Markts mit bekanntem Risiko oder Ergebnis. */
   function factor(t, trades) {
     const of = x => { if (x.stop != null && x.risk > 0 && x.size > 0 && x.entry !== x.stop) return x.risk / (Math.abs(x.entry - x.stop) * x.size); const g = x.exit == null || x.net == null ? 0 : Math.abs(x.exit - x.entry); if (!(g > x.entry * 0.0003) || !(x.size > 0)) return null; const f = (x.net + (x.financing || 0)) / ((x.dir === 'long' ? 1 : -1) * (x.exit - x.entry) * x.size); return f > 0.05 && f < 20 ? f : null; };
@@ -86,6 +93,6 @@
     const first = f => { const b = l.find(f); return b ? b.ts : null; }, stop = first(b => (s > 0 ? b.l <= v.stop.level : b.h + add >= v.stop.level));
     return { stop, goals: v.goals.map(g => { const ts = first(b => (s > 0 ? b.h >= g.level : b.l + add <= g.level)); return { ts, late: ts !== null && stop !== null && ts >= stop }; }), done: now >= end };
   }
-  TB.vorschlag = { SET, HOLD, HIT, chance, until, outcome, daily, levels, pick, behind, widths, suggest, write, read, factor };
+  TB.vorschlag = { SET, HOLD, KINDS, turns, writeTurns, kindOf, HIT, chance, until, outcome, daily, levels, pick, behind, widths, suggest, write, read, factor };
   if (typeof module !== 'undefined') module.exports = TB.vorschlag;
 })(typeof window !== 'undefined' ? window : globalThis);
