@@ -86,12 +86,14 @@
   }
   /** Der gespeicherte Vorschlag eines Trades, wenn er zur Wahl passt. */
   const adviceOf = t => { const m = data.marks[t.id] || {}, v = m.hold ? VS.read(m.rat) : null; return v && v.hold === m.hold ? v : null; };
+  /** Einstieg, von dem der Vorschlag ausgeht. In der Rückschau der erste: Den Schnitt aus späteren Einstiegen kannte beim Eröffnen niemand. */
+  const entryOf = t => (TB.isOpen(t) ? TB.openEntry(t) ?? t.entry : TB.group.legsOf(t)[0].entry);
   /** Hält fehlende Vorschläge fest, sobald die Kurse da sind. Bei offenen Trades wird Ziel 1 zum Teilziel, außer Marco hat selbst eins eingetragen. */
   function settle() {
     let n = 0;
     for (const t of data.trades) {
       const m = data.marks[t.id] || {}; if (!VS.HOLD[m.hold] || adviceOf(t) || (!TB.isOpen(t) && data.now - t.entryTs > 25 * TB.DAY)) continue;
-      const v = suggest(t.idx, t.dir, TB.openEntry(t) ?? t.entry, t.entryTs, m.hold, t.salt); if (!v) continue;
+      const v = suggest(t.idx, t.dir, entryOf(t), t.entryTs, m.hold, t.salt); if (!v) continue;
       const old = VS.read(m.rat); gather(t.id); const u = user.marks[t.id] ||= {}; u.hold = m.hold; u.rat = VS.write(v); n++;
       if (K && TB.isOpen(t) && (!m.goal || (old && m.goal === String(old.goals[0].level)))) u.goal = String(v.goals[0].level);
     }
@@ -389,7 +391,7 @@
     const picks = `<div class="pair">${Object.entries(VS.HOLD).map(([k, l]) => `<button type="button" class="pick" data-act="hold" data-id="${esc(t.id)}" data-v="${k}" aria-pressed="${m.hold === k}">${l}</button>`).join('')}</div>`, card = x => `<section class="card" id="advise"><h2>Stop und Ziele</h2>${picks}${x}</section>`;
     if (!m.hold) return card(`<p class="soft small" style="margin-top:10px">${op ? 'Wie ist der Trade gedacht? Dann rechnet das Tagebuch einen Stop und zwei Ziele aus.' : 'Wähle, wie der Trade gedacht war. Dann siehst du, ob der Vorschlag gehalten hätte.'}</p>`);
     if (!v) return card('<p class="soft small" style="margin-top:10px">Die Kurse bis zum Einstieg fehlen hier noch. Der Vorschlag kommt, sobald sie da sind.</p>');
-    const s = t.dir === 'long' ? 1 : -1, entry = (op && TB.openEntry(t)) || t.entry, d = x => p0(Math.abs(x - entry), t.idx), line = (l, b, sub) => `<div><span>${l}${sub ? `<br><span class="soft small">${sub}</span>` : ''}</span><b class="num">${b}</b></div>`;
+    const s = t.dir === 'long' ? 1 : -1, entry = entryOf(t), d = x => p0(Math.abs(x - entry), t.idx), line = (l, b, sub) => `<div><span>${l}${sub ? `<br><span class="soft small">${sub}</span>` : ''}</span><b class="num">${b}</b></div>`;
     const place = (x, w) => `${d(x.level)} Punkte${x.at ? `, ${w} dem ${esc(x.at.replace(/^letztes /, 'letzten '))}` : ''}`, hit = VS.chance(t.idx, v.hold, t.entryTs);
     let risk = '', state = '', after = null;
     if (op) {
