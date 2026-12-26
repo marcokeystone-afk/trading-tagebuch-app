@@ -56,7 +56,7 @@
     K.show(trades);
     if (day !== today) { today = day; resetPeriods(); }
     const all = user.checks.filter(c => c.scene === 'real'), opened = all.filter(c => c.result === 'opened'), hit = TB.konto.match(opened, K.trades), said = {};
-    for (const c of opened) if (hit[c.id]) said[hit[c.id].id] = { place: c.place, setup: c.setup, form: c.form };                       // Was beim Check gesagt wurde, muss nicht noch einmal eingegeben werden
+    for (const c of opened) if (hit[c.id]) said[hit[c.id].id] = { place: c.place, setup: c.setup, form: c.form, hold: c.hold };         // Was beim Check gesagt wurde, muss nicht noch einmal eingegeben werden
     const marks = TB.group.marksOf(trades, said), own = TB.group.marksOf(trades, user.marks);
     for (const id in own) marks[id] = { ...marks[id], ...own[id] };
     const checks = all.filter(c => TB.dayOf(c.ts) === today), waiting = opened.filter(c => !hit[c.id] && TB.dayOf(c.ts) === today);
@@ -76,6 +76,26 @@
       if (f && t.entryTs - f.at < 15 * TB.MIN) { facts = { ...facts, [t.id]: f.z ? { ...f, ...TB.zonen.entry(f.z, t.dir, TB.group.legsOf(t)[0].entry) } : f }; n++; } // Bei einer Lücke in den Kursen lieber nichts als eine alte Lage
     }
     if (n) store(FACTS, facts);
+  }
+  // ── Vorschlag für Stop und Ziele (vorschlag.js): Marco sagt Daytrade oder Swing, das Programm rechnet. Der erste Vorschlag bleibt am Trade stehen ──
+  const VS = TB.vorschlag;
+  /** Rechnet mit den Kursen bis zum Einstieg. null, solange sie fehlen. */
+  function suggest(idx, dir, entry, ts, hold, salt) {
+    const b = barsTo(idx, ts, salt), last = b && b.list[b.list.length - 1]; if (!last || ts - last.ts > 65 * TB.MIN) return null;
+    return VS.suggest({ idx, dir, entry, ts, bars: b.list, m: lage(idx, ts, salt), spread: spreadOf(idx), hold });
+  }
+  /** Der gespeicherte Vorschlag eines Trades, wenn er zur Wahl passt. */
+  const adviceOf = t => { const m = data.marks[t.id] || {}, v = m.hold ? VS.read(m.rat) : null; return v && v.hold === m.hold ? v : null; };
+  /** Hält fehlende Vorschläge fest, sobald die Kurse da sind. Bei offenen Trades wird Ziel 1 zum Teilziel, außer Marco hat selbst eins eingetragen. */
+  function settle() {
+    let n = 0;
+    for (const t of data.trades) {
+      const m = data.marks[t.id] || {}; if (!VS.HOLD[m.hold] || adviceOf(t) || (!TB.isOpen(t) && data.now - t.entryTs > 25 * TB.DAY)) continue;
+      const v = suggest(t.idx, t.dir, TB.openEntry(t) ?? t.entry, t.entryTs, m.hold, t.salt); if (!v) continue;
+      const old = VS.read(m.rat); gather(t.id); const u = user.marks[t.id] ||= {}; u.hold = m.hold; u.rat = VS.write(v); n++;
+      if (K && TB.isOpen(t) && (!m.goal || (old && m.goal === String(old.goals[0].level)))) u.goal = String(v.goals[0].level);
+    }
+    if (n) { save(); refresh(); }
   }
   // ── Vier Ausstiege im Vergleich: Der PC rechnet jeden abgeschlossenen neuen Trade nach, das iPhone bekommt das Ergebnis ──
   const EXITS = 'tagebuch333.ausstieg', X = TB.ausstieg, tried = new Map(); let exits = host ? load(EXITS, {}) : {}, turn = null;
@@ -363,6 +383,31 @@
     return `<section class="card" id="goal"><h2>Teilziel</h2>${g ? `<div class="rows"><div><span>${own ? 'Dein eigener Kurs' : W.goalWhat(g)}</span><b class="num">${goalLine(o, g)}</b></div></div>` : `<p class="soft">${goalPct() < 50 ? 'Die Erinnerung ist ausgeschaltet. Mit einem eigenen Kurs gilt sie nur für diesen Trade.' : 'Ohne geplanten Stop lässt sich keins berechnen. Trag einen eigenen Kurs ein.'}</p>`}
       <div class="chips" style="margin-top:12px"><input type="text" inputmode="decimal" id="goalpx" aria-label="Eigener Kurs" placeholder="Eigener Kurs" autocomplete="off"><button type="button" class="btn" data-act="goalset" data-id="${esc(t.id)}">Speichern</button>${own ? `<button type="button" class="btn second" data-act="goaloff" data-id="${esc(t.id)}">Eigenen Kurs löschen</button>` : ''}</div>${ui.goalError ? `<p class="neg" role="alert">${esc(ui.goalError)}</p>` : ''}</section>`;
   }
+  /** Karte „Stop und Ziele“: am offenen Trade der Vorschlag, am abgeschlossenen, was aus ihm geworden wäre. */
+  function vAdvise(t) {
+    const m = data.marks[t.id] || {}, op = TB.isOpen(t), v = adviceOf(t); if (!op && (t.entryTs < TB.FRESH || !K)) return '';
+    const picks = `<div class="pair">${Object.entries(VS.HOLD).map(([k, l]) => `<button type="button" class="pick" data-act="hold" data-id="${esc(t.id)}" data-v="${k}" aria-pressed="${m.hold === k}">${l}</button>`).join('')}</div>`, card = x => `<section class="card" id="advise"><h2>Stop und Ziele</h2>${picks}${x}</section>`;
+    if (!m.hold) return card(`<p class="soft small" style="margin-top:10px">${op ? 'Wie ist der Trade gedacht? Dann rechnet das Tagebuch einen Stop und zwei Ziele aus.' : 'Wähle, wie der Trade gedacht war. Dann siehst du, ob der Vorschlag gehalten hätte.'}</p>`);
+    if (!v) return card('<p class="soft small" style="margin-top:10px">Die Kurse bis zum Einstieg fehlen hier noch. Der Vorschlag kommt, sobald sie da sind.</p>');
+    const s = t.dir === 'long' ? 1 : -1, entry = (op && TB.openEntry(t)) || t.entry, d = x => p0(Math.abs(x - entry), t.idx), line = (l, b, sub) => `<div><span>${l}${sub ? `<br><span class="soft small">${sub}</span>` : ''}</span><b class="num">${b}</b></div>`;
+    const place = (x, w) => `${d(x.level)} Punkte${x.at ? `, ${w} dem ${esc(x.at.replace(/^letztes /, 'letzten '))}` : ''}`, hit = VS.chance(t.idx, v.hold, t.entryTs);
+    let risk = '', state = '', after = null;
+    if (op) {
+      const f = VS.factor(t, data.trades), n = TB.rest(t), r = f && n > 0 ? Math.max(0, s * (entry - v.stop.level)) * n * f : null, mine = TB.dayOf(t.entryTs) === today ? Math.max(TB.riskLeft(t) || 0, t.size > 0 ? (t.risk || 0) * n / t.size : 0) : null, cap = Math.min(data.rules.maxRisk, mine == null ? Infinity : data.state.budget + mine);
+      risk = line('Risiko damit', r == null ? none : usd(r), r == null ? 'Der Wert je Punkt ist noch nicht bekannt' : r > cap + 0.5 ? `<span class="neg">Zu groß: ${cap > 0 && most(cap / r * n) ? `Für ${usd(cap)} dürfen es höchstens ${size(most(cap / r * n))} statt ${size(n)} Kontrakte sein` : 'Für heute ist kein Risiko mehr frei'}</span>` : `mit ${size(n)} ${n === 1 ? 'Kontrakt' : 'Kontrakten'}`);
+      const l = TB.group.legsOf(t).filter(TB.isOpen).map(TB.stopOf), gap = Math.abs(entry - v.stop.level), off = l.filter(x => x != null).map(x => s * (x - v.stop.level)), bare = l.filter(x => x == null).length, now = K && (openNow().find(o => o.t === t) || {}).price;
+      state = now != null && s * (now - v.stop.level) <= 0 ? 'Der Kurs ist schon hinter diesem Stop, der Vorschlag gilt nicht mehr.'
+        : bare ? `${bare === l.length ? 'Bei Capital.com ist noch kein Stop bekannt' : `Bei ${bare} von ${l.length} Positionen ist noch kein Stop bekannt`}. Bis er dort steht, ist der Trade nicht abgesichert.`
+          : off.every(x => Math.abs(x) <= gap * 0.1) ? 'Dein Stop bei Capital.com passt zum Vorschlag.' : off.some(x => x < -gap * 0.1) ? 'Dein Stop bei Capital.com liegt weiter weg als der Vorschlag.' : 'Dein Stop bei Capital.com liegt näher am Einstieg als der Vorschlag.';
+    } else {
+      const end = VS.until(t.idx, v.hold, t.entryTs), b = candles(t.idx, t.entryTs - TB.konto.STEP, end, true); after = b && VS.outcome(v, t, b, spreadOf(t.idx), data.now);
+    }
+    const at = ts => `${TB.dayOf(ts) === TB.dayOf(t.entryTs) ? '' : `${short(TB.dayOf(ts))} `}${hm(ts)} Uhr`, was = (ts, late) => (!after ? '' : `<br>${ts == null ? `${after.done ? 'nicht' : 'bisher nicht'} erreicht` : `erreicht um ${at(ts)}${late ? ', aber erst nach dem Stop' : ''}`}`);
+    return card(`<div class="rows" style="margin-top:6px">${line('Stop', px(v.stop.level), place(v.stop, 'hinter') + was(after && after.stop))}${risk}${v.goals.map((g, i) => line(`Ziel ${i + 1}`, px(g.level), `${place(g, 'vor')}${op && hit ? `<br>früher bei ${hit[i]} von 100 Einstiegen vor dem Stop erreicht` : ''}${after ? was(after.goals[i].ts, after.goals[i].late) : ''}`)).join('')}</div>
+      ${state ? `<p class="note" style="margin-top:12px">${state}</p>` : ''}<p class="soft small" style="margin-top:10px">${op ? 'Stop und Ziele setzt du selbst bei Capital.com, das Tagebuch übernimmt sie von dort. ' : after ? '' : 'Für den Vergleich fehlen hier die Kurse nach dem Einstieg. '}Grundlage ist die Tagesspanne der letzten 14 Handelstage, im Schnitt ${p0(v.atr, t.idx)} Punkte.</p>`);
+  }
+  /** Größe abgerundet, damit das Risiko nie über der Grenze liegt. */
+  const most = v => { const k = v >= 10 ? 1 : v >= 1 ? 10 : 100; return Math.floor(v * k + 1e-9) / k; };
   const movedAt = {}, reasons = new Map();
   /** Antwort der KI auf die Suche nach dem Grund. Gilt nur mit Quelle und ohne Rat. */
   function gotReason(m) {
@@ -912,7 +957,7 @@
     catch (e) { trip.error = e.message; trip.halted = /^error\.(invalid|null)/.test(e.code || ''); } // Einen abgelehnten Zugang nicht ständig wieder probieren
     trip.busy = false; trip.progress = ''; if (!pcStand) return;
     const r = route(), one = () => r[0] === 'trade' && JSON.stringify([byId(r[1]), data.marks[(byId(r[1]) || {}).id]]), before = one();
-    takeSnapshot(TB.unterwegs.overlay(pcStand)); refresh(); if (r[0] !== 'trade' || before !== one()) redraw(); else stamp();
+    takeSnapshot(TB.unterwegs.overlay(pcStand)); refresh(); settle(); if (r[0] !== 'trade' || before !== one()) redraw(); else stamp();
   }
   /** Schaut nur nach den offenen Positionen, damit ihre Werte mit Capital.com mitlaufen, auch wenn der PC an ist. Kam etwas dazu oder weg, holt travel den Rest. */
   let peeking = false, peekAt = 0, handled = '', peekError = '';
@@ -940,7 +985,7 @@
   /** Neuer Stand vom Konto. Einen offenen Kurschart nur neu zeichnen, wenn sich dieser Trade geändert hat. */
   function tookKonto(m) {
     const was = data, had = !!K, r = route(), one = () => r[0] === 'trade' && JSON.stringify([byId(r[1]), data.marks[(byId(r[1]) || {}).id]]), before = one();
-    if (m.snapshot) { takeSnapshot(JSON.parse(m.snapshot)); refresh(); record(); replay(); placePics(); if (!remindWarn() && !remindWatch() && !remindKnow()) remindPics(); soon(); } // Eine Meldung nach der anderen, die Erinnerung ans Bild kommt sonst mit dem nächsten Stand
+    if (m.snapshot) { takeSnapshot(JSON.parse(m.snapshot)); refresh(); record(); settle(); replay(); placePics(); if (!remindWarn() && !remindWatch() && !remindKnow()) remindPics(); soon(); } // Eine Meldung nach der anderen, die Erinnerung ans Bild kommt sonst mit dem nächsten Stand
     autoKi(); askEarlier(); askValues(); askQuick(); sendGoals();
     if (!had && K) { resetPeriods(); refresh(); return ck ? closeSheet() || draw() : draw(); }
     if (r[0] !== 'trade' || before !== one() || $('#price.wait')) redraw(); else stamp();
@@ -1076,7 +1121,7 @@
     const line = st.stopReason ? LIMIT[st.stopReason] : `${st.count ? pl(st.count, 'Trade', 'Trades') + ' heute, noch' : 'Noch kein Trade heute,'} ${st.left} im Limit`;
     // Auch Positionen von früheren Tagen, solange sie offen sind. Für die Tagesgrenzen zählen weiter nur Trades von heute.
     // Am PC stehen offene Trades links unter dem Markt. Am iPhone bleibt die Reihenfolge über styles.css wie gehabt.
-    const held = `${open.length ? `<section class="card"><h2>Offen</h2>${K && !host ? `<p class="soft small" id="valued">${valued()}</p>` : ''}<div class="rows">${open.map(t => `<a href="#trade-${t.id}"><span><b>${name(t)}</b><br><span class="soft small">${lotsNow(t)} seit ${TB.dayOf(t.entryTs) === today ? '' : `${short(TB.dayOf(t.entryTs))}, `}${hm(t.entryTs)} Uhr, <span style="white-space:nowrap">${TB.riskLeft(t) == null && t.risk != null ? 'ohne Stop' : `Risiko ${usd(TB.riskLeft(t))}`}</span>${TB.booked(t) == null ? '' : `<br>${usds(TB.booked(t))} schon gebucht<br>Trade gesamt <span${liveTag(t, 'total')}>${usds(TB.total(t))}</span>`}</span></span><b class="num"${liveTag(t, 'now')}>${usds(nowNet(t))}</b></a>`).join('')}</div></section>` : ''}${data.opened.length ? `<section class="card"><h2>Von dir bestätigt</h2><div class="rows">${data.opened.map(c => `<div><span><b>${esc(TB.market(c.idx))} ${c.dir === 'long' ? 'Long' : 'Short'}</b><br><span class="soft small">Risiko ${usd(c.risk)}, wartet auf ${trip.login ? 'Capital.com' : 'den PC'}</span></span><button class="link" data-act="undo" data-v="${esc(c.id)}">Entfernen</button></div>`).join('')}</div></section>` : ''}`;
+    const held = `${open.length ? `<section class="card"><h2>Offen</h2>${K && !host ? `<p class="soft small" id="valued">${valued()}</p>` : ''}<div class="rows">${open.map(t => `<a href="#trade-${t.id}"><span><b>${name(t)}</b><br><span class="soft small">${lotsNow(t)} seit ${TB.dayOf(t.entryTs) === today ? '' : `${short(TB.dayOf(t.entryTs))}, `}${hm(t.entryTs)} Uhr, <span style="white-space:nowrap">${TB.riskLeft(t) == null && t.risk != null ? 'ohne Stop' : `Risiko ${usd(TB.riskLeft(t))}`}</span>${TB.booked(t) == null ? '' : `<br>${usds(TB.booked(t))} schon gebucht<br>Trade gesamt <span${liveTag(t, 'total')}>${usds(TB.total(t))}</span>`}${adviceOf(t) ? '' : '<br><span class="ask">Stop und Ziele vorschlagen ›</span>'}</span></span><b class="num"${liveTag(t, 'now')}>${usds(nowNet(t))}</b></a>`).join('')}</div></section>` : ''}${data.opened.length ? `<section class="card"><h2>Von dir bestätigt</h2><div class="rows">${data.opened.map(c => `<div><span><b>${esc(TB.market(c.idx))} ${c.dir === 'long' ? 'Long' : 'Short'}</b><br><span class="soft small">Risiko ${usd(c.risk)}, wartet auf ${trip.login ? 'Capital.com' : 'den PC'}</span></span><button class="link" data-act="undo" data-v="${esc(c.id)}">Entfernen</button></div>`).join('')}</div></section>` : ''}`;
     const rest = `${others.length ? `<section class="card"><h2>${rate.length ? 'Weitere Trades heute' : 'Trades heute'}</h2><div class="rows">${others.map(row).join('')}</div></section>` : ''}${vNews(false)}`;
     const meter = max <= 12 ? `<div class="meter" aria-hidden="true">${Array.from({ length: max }, (_, i) => `<i class="${i < st.count ? 'on' : st.stopReason ? 'off' : ''}"></i>`).join('')}</div>` : '';
     return `<div class="top"><div><h1>${full(today)}</h1><div class="huge num">${hero(st.net, true)}</div><div class="soft small">${stand()}${K ? '' : ', Beispieldaten'}</div></div></div>
@@ -1233,7 +1278,7 @@
     id = t.id;
     const day = TB.dayOf(t.entryTs), b = data.breaks[id], n = TB.group.noteOf(t, user.notes), op = TB.isOpen(t), cell = (l, v, s) => `<div><dt>${l}</dt><dd class="num">${v}</dd>${s ? `<div class="small">${s}</div>` : ''}</div>`;
     return `<div class="top trade"><div><a class="back" href="#trades">‹ Trades</a><div class="huge name">${name(t)}</div><div class="soft">${phone() ? dfmt(day, { weekday: 'short', day: 'numeric', month: 'short' }) : full(day)}, ${hm(t.entryTs)} ${op ? 'Uhr, noch offen' : `bis ${hm(t.exitTs)} Uhr`}</div></div><div class="huge num"${liveTag(t, 'hero')}>${hero(nowNet(t), true)}</div></div>
-    <div class="body"><section class="card"><div class="price" id="price"></div><div class="chips" style="margin-top:12px"><button type="button" class="pick" data-act="levels" aria-pressed="${ui.levels}">Zonen und Vortag</button></div></section>
+    <div class="body">${op ? vAdvise(t) : ''}<section class="card"><div class="price" id="price"></div><div class="chips" style="margin-top:12px"><button type="button" class="pick" data-act="levels" aria-pressed="${ui.levels}">Zonen und Vortag</button></div></section>${op ? '' : vAdvise(t)}
       <dl class="kpis card">${cell('Ergebnis in R', op ? 'offen' : rr(TB.rOf(t)), t.risk || op ? '' : t.stop != null ? 'Das Risiko ließ sich nicht berechnen' : 'Capital.com nennt keinen Stop')}${op && TB.rest(t) < t.size * 0.999 ? cell('Noch offen', `${size(TB.rest(t))} von ${size(t.size)}`, `Kontrakte${t.legs ? `, eröffnet ${lotsOf(t)}` : ''}`) : cell(t.legs && t.size < TB.sum(t.legs.map(l => l.size)) * 0.999 ? 'Größe, höchstens zugleich' : 'Größe', lots(t), lotsOf(t))}${op && (TB.booked(t) != null || TB.rest(t) < t.size * 0.999) ? cell('Schon gebucht', usds(TB.booked(t)), TB.booked(t) == null ? 'Die Buchung fehlt noch' : `Trade gesamt <span${liveTag(t, 'total')}>${usds(TB.total(t))}</span>`) : ''}${cell('Risiko', usd(t.risk), op && t.risk != null && Math.round(TB.riskLeft(t)) !== Math.round(t.risk) ? (TB.riskLeft(t) == null ? 'jetzt ohne Stop' : `jetzt ${usd(TB.riskLeft(t))}`) : '')}${cell('Zwischendurch im Plus', op ? 'offen' : usds(t.mfe), t.mfe == null ? gap(t) : t.legs ? 'höchstens, Positionen addiert' : '')}${cell('Zwischendurch im Minus', op ? 'offen' : usd(neg(t.mae)), t.mae == null ? gap(t) : t.legs ? 'höchstens, Positionen addiert' : '')}${cell('Dauer', op ? 'offen' : dur((t.exitTs - t.entryTs) / TB.MIN))}</dl>
       ${asksWhy(t) ? vWhy(t) : ''}${vReview(t)}${K ? vPics(id) : ''}
       <div class="three"><section class="card"><h2>Bewertung</h2>${rating(t)}<p class="soft small" style="margin-top:12px">Welcher Einstieg war es?</p>${setupPick(t)}<div style="margin-top:12px">${b.length ? b.map(x => `<span class="tag">${TB.BREAKS[x]}</span>`).join('') : '<span class="tag ok">Alle Regeln eingehalten</span>'}</div></section>
@@ -1502,6 +1547,9 @@
       confirm: () => ask('confirm', early ? `Dreht ${WAY[ck.dir]}?` : kind === 'retest' ? `Dreht wieder ${WAY[ck.dir]}?` : 'Wende bestätigt?', early ? `5-Minuten-Kerze schließt ${long ? 'über' : 'unter'} allen Kursen seit der Schulter` : kind === 'retest' ? `5-Minuten-Kerze schließt ${long ? 'über dem letzten Hoch' : 'unter dem letzten Tief'}` : `Schlusskurs auf 5 Minuten. ${L(() => (m.turn ? `Letzte Wende ${WAY[m.turn.dir]}, ${when(m.turn.ts)}` : 'Noch keine Wende'))}`),
       stop: () => ask('stop', { zone: 'Stop hinter der Zone?', sweep: 'Stop hinter der Spitze?', retest: 'Stop hinter dem Level?', pattern: `Stop ${long ? 'unter dem letzten Tief' : 'über dem letzten Hoch'}?` }[kind] || 'Stop festgelegt?', kind === 'break' ? 'Vor dem Einstieg' : far),
     };
+    // Weite und Größe schon vor dem Einstieg: Danach steht die Größe fest und der passende Stop kostet womöglich zu viel
+    const mk = ck.hold ? lageNow(ck.idx) : null, v = mk && mk.last ? suggest(ck.idx, ck.dir, mk.last.c + (long ? sp || 0 : 0), nowArgs(ck.idx)[1], ck.hold, nowArgs(ck.idx)[2]) : null, far2 = v && Math.abs(v.stop.level - mk.last.c - (long ? sp || 0 : 0)), fk = v && VS.factor({ idx: ck.idx, legs: [] }, data.trades);
+    const width = !ck.hold ? 'Dann siehst du Stop-Abstand und passende Größe' : !v ? 'Dafür fehlen gerade die Kurse' : `${old}Stop etwa ${p0(far2, ck.idx)} Punkte weg, Ziele ${v.goals.map(g => p0(Math.abs(g.level - mk.last.c), ck.idx)).join(' und ')}. ${!fk ? '' : ck.risk > 0 ? `Bei ${usd(ck.risk)} Risiko höchstens ${size(most(ck.risk / far2 / fk))} Kontrakte` : 'Mit deinem Risiko unten kommt die Größe dazu'}`;
     const tips = sheetHints().map(h => `<div class="tip"><b>${esc(h.text)}</b><span class="soft small">${h.open ? 'Hier fehlen gerade die Kurse dafür, schau selbst nach.' : old}${h.from ? ` Aus „${esc(h.from)}“.` : ''}</span></div>`).join('');
     el.innerHTML = `<div class="in" role="dialog" aria-modal="true" aria-labelledby="ckh"><div class="head"><h1 id="ckh">Check vor dem Trade</h1><button class="x" data-act="close" aria-label="Schließen">${IC.x}</button></div>
       <div class="sel">${seg('ckidx', IDXS.map(i => [i, TB.market(i)]), ck.idx, true)}${seg('ckdir', [['long', 'Long'], ['short', 'Short']], ck.dir, true)}</div>
@@ -1509,6 +1557,7 @@
       ${timed ? q(stat('session'), 'Handelszeit', shut(m) ? 'Dieser Markt ist gerade zu' : sessionLine(data.now, ck.idx).join(', ')) : kind !== 'break' ? '' : q(stat('range'), 'Range abgeschlossen', `${hm(rg.start)} bis ${hm(rg.end)} Uhr in Dubai`)}
       ${q(lim, 'Tageslimit frei', st.stopReason ? LIMIT[st.stopReason] : `${st.count} von ${data.rules.maxTrades} Trades, noch ${usd(st.budget)} riskierbar`)}
       ${kind === 'pattern' ? Q.form() : ''}${TB.asks(kind, ck.form).map(k => Q[k]()).join('')}${tips}
+      ${q(ck.hold ? 'ok' : 'off', 'Wie ist er gedacht?', width, two('hold', ['day', 'Daytrade'], ['swing', 'Swing']))}
       ${q(stat('place'), 'Wo bist du?', 'Wird nur vermerkt', two('place', ['desk', 'Desk'], ['away', 'Unterwegs'], ['phone', 'iPhone']))}
       <div class="q" style="border:0">${mark(rk)}<div class="t" style="grid-column:2/4">Wie viel riskierst du?</div><div class="wide">${[500, 1000, 1500, 2000].map(v => pick('risk', v, nf(v, 0))).join('')}<input type="number" inputmode="numeric" min="1" id="ckrisk" aria-label="Eigener Betrag in Dollar" placeholder="Betrag" value="${[500, 1000, 1500, 2000].includes(ck.risk) ? '' : ck.risk || ''}"></div></div>
       <div class="foot ${V[0]}"><div role="status"><div class="v">${V[1]}</div><div class="w">${why}</div>${seenToo}</div><div class="pair"><button class="btn ${res.verdict === 'ok' ? 'second' : ''}" data-act="done" data-v="skipped">Ausgelassen</button><button class="btn ${res.verdict === 'ok' ? '' : 'second'}" data-act="done" data-v="opened" ${ck.risk > 0 ? '' : 'disabled'}>${res.verdict === 'ok' ? 'Trade eröffnet' : 'Trotzdem eröffnet'}</button></div></div></div>`;
@@ -1562,6 +1611,7 @@
     filter: v => { ui.filter = v; ui.shown = 40; }, more: () => { ui.shown += 60; }, allDays: () => { ui.day = null; },
     calday: v => { ui.day = v; location.hash = 'trades'; }, look: v => { look = v; store(LOOK, v); applyLook(); }, scene: v => { user.scene = v; save(); },
     mark: (v, d) => { const cur = (data.marks[d.id] || {})[d.k]; gather(d.id); const m = user.marks[d.id] ||= {}; m[d.k] = cur === v ? null : v; if (d.k === 'setup' && (data.marks[d.id] || {}).form) m.form = null; save(); },
+    hold: (v, d) => { const cur = (data.marks[d.id] || {}).hold; gather(d.id); (user.marks[d.id] ||= {}).hold = cur === v ? null : v; if (cur === v) { const u = user.marks[d.id], was = VS.read(u.rat); if (was && u.goal === String(was.goals[0].level)) u.goal = null; u.rat = null; } save(); refresh(); settle(); sendGoals(); },
     regeltest: () => startTest(),
     autostart: v => { window.TB_HOST.autostart = v === 'on'; tell({ type: 'autostart', on: v === 'on' }); },
     picclip: (v, d) => { pastePic(d.id, v); }, picskip: v => { noPic.add(v); picError = ''; },
@@ -1614,7 +1664,7 @@
     const b = e.target.closest('[data-act]'); if (!b || b.disabled) return;
     const { act, v } = b.dataset;
     if (act === 'pic') { if (shown.has(v)) TB.bilder.view(`data:image/jpeg;base64,${shown.get(v)}`, () => { delete user.pics[v]; shown.delete(v); if (!host) { TB.bilder.box.del(v).catch(() => {}); } else tell({ type: 'picgone', id: v }); save(); draw(); }); return; }
-    if (act === 'check') { opener = b; ck = { setup: null, idx: 'DE40', dir: 'long', ...unanswered(), risk: null, place: null }; const sh = $('#sheet'); sh.classList.add('open'); setTimeout(() => sh.classList.remove('open'), 400); sheet(); sh.scrollTop = 0; $('#sheet [data-act=close]').focus(); return; }
+    if (act === 'check') { opener = b; ck = { setup: null, idx: 'DE40', dir: 'long', ...unanswered(), risk: null, place: null, hold: null }; const sh = $('#sheet'); sh.classList.add('open'); setTimeout(() => sh.classList.remove('open'), 400); sheet(); sh.scrollTop = 0; $('#sheet [data-act=close]').focus(); return; }
     if (act === 'close') return closeSheet();
     if (act === 'ckidx') { ck.idx = v; Object.assign(ck, unanswered()); return again(b); }
     if (act === 'cksetup') { ck.setup = v; Object.assign(ck, unanswered()); return again(b); }
@@ -1650,7 +1700,7 @@
     else history.replaceState(null, '', p && old ? '#heute' : '#mehr');
   }
   if (host) takeSnapshot(window.TB_HOST.snapshot); else if (hosted && Y.phone.pairing()) { try { takeSnapshot(withTrip(JSON.parse(localStorage.getItem(SNAP)))); } catch { /* Unlesbar: kommt mit dem nächsten Abgleich neu */ } }
-  refresh(); record(); applyLook();
+  refresh(); record(); settle(); applyLook();
   if (hosted) Y.phone.returned().catch(e => { link.error = e.message; draw(); }).then(opened); else sync();
   // Das iPhone hält die App oft tagelang im Speicher. Deshalb beim Öffnen nach einer neuen Fassung sehen und sie laden, sobald nichts eingegeben wird.
   if ('serviceWorker' in navigator && /(^localhost$|github\.io$)/.test(location.hostname)) {

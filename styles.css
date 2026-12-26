@@ -55,6 +55,7 @@ b,strong{font-weight:550}
 .seg.wide{width:100%}.seg.wide button{flex:1;padding:0 4px}
 .btn{min-height:46px;border-radius:14px;background:var(--action);color:#fff;font-weight:550;padding:0 18px;text-align:center}
 .btn.second{background:var(--fill);color:var(--ink)}
+.ask{color:var(--pos);font-weight:550}
 .link{color:var(--pos);font-weight:550;min-height:44px}
 
 .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:18px}
