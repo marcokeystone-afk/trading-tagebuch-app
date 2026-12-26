@@ -82,6 +82,18 @@
     const all = moments(t), has = new Set(pics.map(p => all.filter(m => m.art === p.art).sort((a, b) => Math.abs(a.ts - p.ts) - Math.abs(b.ts - p.ts))[0]));
     return all.filter(m => !has.has(m));
   }
-  TB.group = { moments, missing, fixable, build, marksOf, noteOf, gather, before, legsOf };
+  /** Trennt eine Position ab. Wurde ein Trade aus mehreren Positionen von Hand angehängt, geht er als Ganzes wieder heraus. */
+  function apart(id, t, marks) {
+    const join = (marks[id] || {}).join, legs = legsOf(t), more = legs.filter(l => (marks[l.id] || {}).join === join);
+    const own = join && legs.some(l => l.id === join) && !more.some(l => l.id === join) ? legsOf(build(more, {}).find(x => legsOf(x).some(l => l.id === id))).map(l => l.id) : [id];
+    for (const x of own) (marks[x] ||= {}).join = own[0];
+  }
+  /** Wohin ein Bild gehört, nachdem ein Trade getrennt oder zusammengefasst wurde: zum nächstgelegenen Zeitpunkt, Einstiege und Ausstiege je für sich.
+      null heißt, es bleibt, wo es ist: Mehrere Trades kommen gleich gut in Frage, oder es entstand über eine Stunde daneben. Beides wäre geraten. */
+  function place(p, trades) {
+    const into = a => a === 'ein' || a === 'auf', l = trades.flatMap(t => moments(t).filter(m => !p.art || into(m.art) === into(p.art)).map(m => ({ trade: t.id, art: m.art, d: Math.abs(m.ts - p.ts) }))).sort((a, b) => a.d - b.d), [x] = l;
+    return !x || x.d > 60 * TB.MIN || l.some(y => y.trade !== x.trade && y.d === x.d) ? null : { trade: x.trade, art: p.art && x.art };
+  }
+  TB.group = { apart, place, moments, missing, fixable, build, marksOf, noteOf, gather, before, legsOf };
   if (typeof module !== 'undefined') module.exports = TB.group;
 })(typeof window !== 'undefined' ? window : globalThis);
