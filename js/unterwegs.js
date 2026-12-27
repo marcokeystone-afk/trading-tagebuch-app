@@ -7,7 +7,7 @@
 
   // ── Sperre ──
   // Capital.com bietet keine reinen Lese-Schlüssel an. Durch kommt nur das Lesen dieser Adressen und als einzige Ausnahme die Anmeldung,
-  // wie bei ReadOnlyLock in Capital.cs. Alles andere bricht ab, bevor es das iPhone verlässt.
+  // wie bei CapitalLock in Capital.cs. Alles andere bricht ab, bevor es das iPhone verlässt.
   const READ = /^\/api\/v1\/(accounts|positions|history\/activity|history\/transactions|prices\/[A-Za-z0-9_.-]{1,40})(\?[A-Za-z0-9_=&:.-]*)?$/;
   function allowed(method, url) {
     if (typeof url !== 'string' || !url.startsWith(HOST + API) || /\s/.test(url)) return false;
@@ -99,7 +99,7 @@
   /** Nur die offenen Positionen, wie Capital.com sie in diesem Moment zeigt. Ein einziger Abruf, deshalb alle paar Sekunden möglich. */
   async function live() {
     const l = await read('positions', 'positions');
-    return { at: Date.now(), pos: new Map(l.map(p => p.position).filter(p => p && p.dealId).map(p => [p.dealId, { net: num(p.upl ?? null), size: num(p.size ?? null), stop: num(p.stopLevel ?? null) }])) };
+    return { at: Date.now(), raw: l, pos: new Map(l.map(p => p.position).filter(p => p && p.dealId).map(p => [p.dealId, { net: num(p.upl ?? null), size: num(p.size ?? null), stop: num(p.stopLevel ?? null) }])) };
   }
   /** Setzt die Werte von eben in die Trades ein. book: Dazu oder weg kam etwas, oder eine Größe ist anders. Dann reicht der eine Abruf nicht. stops: Ein Stop ist anders. */
   function current(trades, l) {

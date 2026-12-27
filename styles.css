@@ -56,6 +56,7 @@ b,strong{font-weight:550}
 .btn{min-height:46px;border-radius:14px;background:var(--action);color:#fff;font-weight:550;padding:0 18px;text-align:center}
 .btn.second{background:var(--fill);color:var(--ink)}
 .ask{color:var(--pos);font-weight:550}
+.todo{margin:10px 0 0;padding-left:20px}.todo li{margin:5px 0}.mgline{margin-top:10px}.mgline input{flex:1 1 130px;min-width:0;max-width:300px}a.btn.link{display:inline-flex;align-items:center}
 .turn{margin-top:12px}.turn .chips{margin-top:8px;align-items:center}.turned{margin-top:8px}.turned .link{padding:0 0 0 6px}
 .link{color:var(--pos);font-weight:550;min-height:44px}
 

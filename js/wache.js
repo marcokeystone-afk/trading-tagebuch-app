@@ -112,11 +112,19 @@
     const s = t.dir === 'long' ? 1 : -1, v = priceOf(own); if (v !== null) return { level: v, own: true };
     const d = t.stop == null ? 0 : s * (t.entry - t.stop); return pct >= 50 && d >= t.entry * 0.0005 ? { level: t.entry + s * d * pct / 100, own: false, pct } : null; // Ein Stop am Einstieg ist Absicherung, kein geplantes Risiko
   }
+  /** Das zweite Ziel, für den Rest nach dem Teilgewinn: Ziel 2 aus dem Vorschlag (level), sonst das Doppelte des geplanten Stop-Abstands. null, wenn es nicht hinter dem ersten liegt. */
+  function nextOf(t, pct, own, level) {
+    const a = goalOf(t, pct, own), s = t.dir === 'long' ? 1 : -1; if (!a) return null;
+    const v = priceOf(level), b = v !== null ? { level: v, own: true, second: true } : goalOf(t, 200, null); return b && s * (b.level - a.level) > 0 ? { ...b, second: true } : null;
+  }
   const reached = (dir, level, price) => price != null && (dir === 'long' ? price >= level : price <= level);
   /** Kennzeichen, damit jedes Teilziel nur einmal gemeldet wird. Ein neuer eigener Kurs zählt neu. */
-  const goalKey = g => (g.own ? String(g.level) : 'auto');
-  const goalWhat = g => (g.own ? 'dein eigener Kurs' : `${(g.pct / 100).toLocaleString('de-DE')}-faches Risiko`);
-  const goalText = (o, g) => ({ title: `${TB.market(o.idx)} ${o.dir === 'long' ? 'Long' : 'Short'}: Teilziel erreicht`, text: `Dein Teilziel war ${num(g.level, o.idx)}, ${goalWhat(g)}. ${where(o)}` });
+  const goalKey = g => (g.second ? '2:' : '') + (g.own ? String(g.level) : 'auto');
+  const goalWhat = g => (g.own ? (g.second ? 'Ziel 2 aus dem Vorschlag' : 'dein eigener Kurs') : `${(g.pct / 100).toLocaleString('de-DE')}-faches Risiko`);
+  // Der Plan dahinter, von Marco am 27.12.2026 bestätigt: beim ersten Ziel die Hälfte schließen und den Rest auf Break-Even, beim zweiten den Rest schließen
+  const goalText = (o, g) => ({ title: `${TB.market(o.idx)} ${o.dir === 'long' ? 'Long' : 'Short'}: ${g.second ? 'Ziel 2' : 'Teilziel'} erreicht`, text: `${g.second ? 'Dein zweites Ziel' : 'Dein Teilziel'} war ${num(g.level, o.idx)}, ${goalWhat(g)}. ${where(o)} Dein Plan: ${g.second ? 'den Rest schließen' : o.stops.length > 1 ? 'die Hälfte schließen, den Rest auf Break-Even' : 'Stop auf Break-Even'}.` });
+  /** Eine Position mit Ziel ist nicht mehr offen, und der Kurs war zuletzt schon nah am Ziel. */
+  const shutText = o => ({ title: `${TB.market(o.idx)} ${o.dir === 'long' ? 'Long' : 'Short'}: Position geschlossen`, text: `Ihr Ziel lag bei ${num(o.goal, o.idx)}, der Kurs stand zuletzt bei ${num(o.price, o.idx)}. Das Ergebnis steht im Tagebuch.` });
 
   // ── Grund einer Bewegung, den die KI im Netz sucht ──
   const NAMES = { DE40: 'Deutscher Aktienindex DAX' };
@@ -131,6 +139,6 @@
   }
   const reasonNote = (idx, r) => ({ title: `Möglicher Grund: ${TB.market(idx)}`, text: `${r.text} Quelle: ${r.source}. Ob das der Auslöser war, ist nicht sicher.` });
 
-  TB.wache = { EVENTS, END, BEFORE, SPAN, PAUSE, upcoming, due, swing, closes, norm, unusual, moves, where, eventText, moveText, affects, way, current, eventNews, agenda, briefing, clock, reasonText, pick, reasonNote, GOAL, priceOf, goalOf, reached, goalKey, goalWhat, goalText };
+  TB.wache = { EVENTS, END, BEFORE, SPAN, PAUSE, upcoming, due, swing, closes, norm, unusual, moves, where, eventText, moveText, affects, way, current, eventNews, agenda, briefing, clock, reasonText, pick, reasonNote, GOAL, priceOf, goalOf, nextOf, shutText, reached, goalKey, goalWhat, goalText };
   if (typeof module !== 'undefined') module.exports = TB.wache;
 })(typeof window !== 'undefined' ? window : globalThis);
