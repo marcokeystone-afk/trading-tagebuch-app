@@ -1079,14 +1079,39 @@
     const ctl = host ? p('Ein- und ausschalten kannst du den Bot am iPhone.') : !hosted ? '' : !guard.linked ? `${p('Der Bot läuft in deinem Internetdienst. Er ist hier noch nicht verbunden.')}<div class="chips" style="margin-top:12px"><a class="btn link" href="#mehr">Zu den Einstellungen</a></div>` : guard.state && !guard.state.bot ? p('Dein Internetdienst kennt den Bot noch nicht. Er aktualisiert sich gerade.')
       : !guard.state ? (guard.busy ? p('Fragt den Dienst …') : '<div class="chips" style="margin-top:12px"><button type="button" class="btn second" data-act="glook">Neu prüfen</button></div>')
         : `<div class="chips" style="margin-top:12px"><button type="button" class="btn${b.on ? ' second' : ''}" data-act="${b.on ? 'botoff' : 'boton'}" ${off}>${guard.busy ? 'Einen Moment …' : b.on ? (ui.sureBot ? 'Offenen Trade schließen und ausschalten?' : 'Ausschalten') : 'Einschalten'}</button></div>`;
-    const t = b && b.trade, open = t ? `<div class="rows" style="margin-top:8px"><div><span>Einstieg</span><b class="num">${px(t.entry)}</b></div><div><span>Stop</span><b class="num">${px(t.stop)}</b></div><div><span>Ziel</span><b class="num">${px(t.goal)}</b></div><div><span>Risiko</span><b class="num">${usd(t.risk)}</b></div></div>` : '';
+    const t = b && b.trade, open = t ? `<div class="rows" style="margin-top:8px"><div><span>Einstieg</span><b class="num">${px(t.entry)}</b></div><div><span>Stop</span><b class="num">${px(t.stop)}</b></div><div><span>Ziel</span><b class="num">${px(t.goal)}</b></div><div><span>Risiko</span><b class="num">${usd(t.risk)}</b></div><a href="#bot-${esc(t.id)}"><span class="ask">Chart ansehen</span><span aria-hidden="true">›</span></a></div>` : '';
     const acc = b && b.account, cash = !acc ? '' : acc.currency ? `<div class="rows" style="margin-top:8px"><div><span>Demokonto</span><b>${esc(acc.name) || none}</b></div>${acc.balance == null ? '' : `<div><span>Kontostand<br><span class="soft small">${when(acc.at)}, mit offenen Trades</span></span><b class="num">${acc.balance < 0 ? '−' : ''}${nf(acc.balance, 2)} ${esc(acc.currency)}</b></div>`}<div><span>Währung</span><b>${esc(acc.currency)}</b></div></div>${acc.currency === 'USD' ? '' : `<p class="note" style="margin-top:12px">Dieses Konto läuft in ${esc(acc.currency)}. Ergebnisse in $ sind hier eigentlich ${esc(acc.currency)}.</p>`}` : '<p class="note" style="margin-top:12px">Welches Demokonto aktiv ist, nennt Capital.com gerade nicht eindeutig.</p>';
     const verdict = { plus: 'Im Plus, durch Zufall kaum zu erklären.', minus: 'Im Minus, durch Zufall kaum zu erklären. Diese Regel gehört abgeschaltet.', offen: 'Nicht von Zufall zu unterscheiden.' }[s.verdict] || `Vor ${BOT.NEED} Trades sagt das Ergebnis noch nichts Sicheres.`;
     const sum = s.n ? `<section class="card"><h2>Ergebnis</h2><dl class="kpis"><div><dt>Pro Trade</dt><dd class="num">${rr(s.avg, 2)}</dd>${s.band == null ? '' : `<span class="small">± ${n1(s.band)}</span>`}</div><div><dt>Gewonnen</dt><dd class="num">${pc(s.wins)}</dd></div><div><dt>Im Demokonto</dt><dd class="num">${usds(s.net)}</dd></div></dl><p class="soft small" style="margin-top:12px">${verdict} 1 R ist das Risiko eines Trades.${s.missing ? ` Bei ${pl(s.missing, 'Trade', 'Trades')} fehlt das Ergebnis, sie zählen nicht mit.` : ''}</p></section>` : '';
-    const list = b && b.trades.length ? `<section class="card"><h2>Trades</h2><div class="rows">${b.trades.slice(-ui.shown).reverse().map(x => `<div><span><b>${botWay(x)}</b><br><span class="soft small">${short(TB.dayOf(x.ts))}, ${hm(x.ts)} Uhr${HOW[x.how] ? `, ${HOW[x.how]}` : ''}</span></span><span class="r"><b class="num">${x.net == null ? none : usds(x.net)}</b><br><span class="soft small num">${x.r == null ? '' : rr(x.r, 2)}</span></span></div>`).join('')}</div></section>` : '';
+    const list = b && b.trades.length ? `<section class="card"><h2>Trades</h2><div class="rows">${b.trades.slice(-ui.shown).reverse().map(x => `<a href="#bot-${esc(x.id)}"><span><b>${botWay(x)}</b><br><span class="soft small">${short(TB.dayOf(x.ts))}, ${hm(x.ts)} Uhr${HOW[x.how] ? `, ${HOW[x.how]}` : ''}</span></span><span class="r"><b class="num">${x.net == null ? none : usds(x.net)}</b><br><span class="soft small num">${x.r == null ? '' : rr(x.r, 2)}</span></span></a>`).join('')}</div></section>` : '';
     const risk = able && b && guard.state && guard.state.bot ? `<h2 style="margin-top:20px">Risiko pro Trade in $</h2><div class="seg wide" role="group">${BOT.RISKS.map(v => `<button type="button" data-act="botrisk" data-v="${v}" aria-pressed="${v === b.risk}" ${off}>${nf(v, 0)}</button>`).join('')}</div>` : '';
     return `${top}<div class="body"><div class="two"><div class="col"><section class="card" id="bot"><h2>Heute</h2><p>${b ? botToday(b) : 'Ausgeschaltet.'}</p>${open}${host && user.bot ? `<p class="soft small" style="margin-top:8px">Stand vom iPhone: ${when(user.bot.at)}.</p>` : ''}${cash}${ctl}${why}</section>${sum}</div><div class="col">
       <section class="card"><h2>So handelt der Bot</h2><ul class="todo"><li>Nur Gold, höchstens ein Trade am Tag, nur im Demokonto.</li><li>Einstieg, sobald ab ${clock(9)} eine 5-Minuten-Kerze außerhalb der Asia-Range schließt und die Richtung zum Trend der letzten 50 Tage passt.</li><li>Stop bei einem Viertel der üblichen Tagesspanne, Ziel doppelt so weit. Sonst schließt er um ${clock(22)}.</li></ul><p class="soft small" style="margin-top:12px">Test an alten Kursen: 2024 bis 2026 im Schnitt +0,24 R, 2010 bis 2023 −0,03 R. Ob die Regel trägt, zeigt erst das Demokonto.</p>${risk}</section>${list}</div></div></div>`;
+  }
+  // ── Ein Trade des Bots mit Chart. Das iPhone holt die Kurse über den Dienst aus dem Demokonto, der PC nimmt seine eigenen ──
+  let botLive = false; // zeigt die Ansicht gerade einen offenen Trade?
+  const botBars = {}, botTrade = id => { const b = botNow(); return b ? [...b.trades, ...(b.trade ? [b.trade] : [])].find(t => t.id === id) : null; };
+  function vBotTrade(id) {
+    const t = botTrade(id); if (!t) return `<div class="top"><h1>Diesen Trade gibt es hier nicht.</h1></div><div class="body"><a class="back" href="#bot">Zum Gold-Bot</a></div>`;
+    const live = !!(botNow().trade && botNow().trade.id === id); botLive = live; const net = live ? t.upl : t.net, row = (l, v) => `<div><span>${l}</span><b class="num">${v}</b></div>`;
+    return `<div class="top trade"><div><a class="back" href="#bot">‹ Gold-Bot</a><div class="huge name">${botWay(t)}</div><div class="soft">Demokonto, ${short(TB.dayOf(t.ts))}, ${hm(t.ts)} ${live ? 'Uhr, noch offen' : t.end ? `bis ${hm(t.end)} Uhr` : 'Uhr'}</div></div>${net == null ? '' : `<div class="huge num">${hero(net, true)}</div>`}</div>
+    <div class="body"><section class="card"><div class="price" id="price"></div><p class="soft small" style="margin-top:10px">Die Fläche ist die Asia-Range. Gestrichelt: Einstieg, Stop und Ziel. Die Pfeile und Punkte zeigen Ein- und Ausstieg.</p></section>
+    <section class="card"><div class="rows">${row('Einstieg', px(t.entry))}${live ? '' : row(`Ausstieg${HOW[t.how] ? `, ${HOW[t.how]}` : ''}`, px(t.exit))}${row('Stop', px(t.stop))}${row('Ziel', px(t.goal))}${row('Risiko', usd(t.risk))}${live ? '' : row('Ergebnis in R', rr(t.r, 2))}</div></section></div>`;
+  }
+  function botChart(id) {
+    const el = $('#price'), t = botTrade(id), now = Date.now(), asia = { start: TB.zoned(t.day, 2, 0, TB.AMS), end: TB.zoned(t.day, 6, 0, TB.AMS) }, live = !t.end, to = Math.min(now, (t.end || now) + 90 * TB.MIN), c = botBars[t.day], wait = x => { el.classList.add('wait'); el.innerHTML = `<p class="soft">${esc(x)}</p>`; };
+    let l = null;
+    if (host) { l = K && (K.candles(BOT.EPIC, asia.start, to, true) || candles(BOT.EPIC, asia.start, asia.start + 22 * 60 * TB.MIN, true)); if (!l) return wait('Kurse werden geladen …'); }
+    else {
+      const old = c && !c.busy && (c.error ? now - c.at > 30000 : now - c.at > 5 * TB.MIN && c.at < (t.end || now) + 90 * TB.MIN);
+      if ((!c || old) && hosted && guard.linked) {
+        botBars[t.day] = { busy: true, bars: c && c.bars }; const done = x => { botBars[t.day] = { at: Date.now(), ...x }; const r = route(); if (r[0] === 'bot' && r[1] === id) redraw(); };
+        TB.dienst.botBars(t.day).then(b => done({ bars: b.map(([ts, o, h, lo, k]) => ({ ts, o, h, l: lo, c: k })) }), e => done({ error: e.message }));
+      }
+      const n = botBars[t.day]; l = n && n.bars; if (!l) return wait(n && n.error ? n.error : 'Kurse werden geladen …');
+    }
+    const b = l.filter(x => x.ts >= asia.start && x.ts < to), a = b.filter(x => x.ts < asia.end); if (!b.length) return wait('Für diesen Trade liegen keine Kurse vor.');
+    C.price(el, b, a.length ? { hi: Math.max(...a.map(x => x.h)), lo: Math.min(...a.map(x => x.l)), ...asia } : null, { idx: BOT.EPIC, dir: t.dir, entry: t.entry, stop: t.stop, aim: t.goal, entryTs: t.ts, exitTs: t.end || null }, null);
   }
   /** Eine Zeile auf „Heute“, nur solange der Bot läuft. */
   function vBotLine() { const b = botNow(); return b && (b.on || b.trade) ? `<a class="card botline" href="#bot"><span><b>Gold-Bot, Demokonto</b><br><span class="soft small">${botToday(b)}</span></span><span aria-hidden="true">›</span></a>` : ''; }
@@ -1097,10 +1122,10 @@
     if (m.snapshot) { takeSnapshot(JSON.parse(m.snapshot)); refresh(); record(); settle(); replay(); placePics(); if (!remindWarn() && !remindWatch() && !remindKnow()) remindPics(); soon(); } // Eine Meldung nach der anderen, die Erinnerung ans Bild kommt sonst mit dem nächsten Stand
     autoKi(); askEarlier(); askValues(); askQuick(); sendGoals();
     if (!had && K) { resetPeriods(); refresh(); return ck ? closeSheet() || draw() : draw(); }
-    if (r[0] !== 'trade' || before !== one() || $('#price.wait')) redraw(); else stamp();
+    if ((r[0] !== 'trade' && !(r[0] === 'bot' && r[1])) || before !== one() || $('#price.wait')) redraw(); else stamp();
     announce();
   }
-  setInterval(() => { if (K && document.visibilityState === 'visible') { refresh(); if (route()[0] !== 'trade') redraw(); else stamp(); } }, 60000);
+  setInterval(() => { if (K && document.visibilityState === 'visible') { refresh(); const r = route(); if (r[0] !== 'trade' && !(r[0] === 'bot' && r[1] && !botLive)) redraw(); else stamp(); } }, 60000);
   setInterval(() => { if (document.visibilityState === 'visible' || host) askValues(); }, 60000);
   setInterval(() => { if (document.visibilityState === 'visible' || host) askQuick(); }, 5000);
   if (hosted) setInterval(() => { peek(); }, 5000);
@@ -1175,7 +1200,7 @@
   const months = () => ({ month: today.slice(0, 7), week: TB.addDays(TB.monday(today), -7) });
   const ui = { period: 'd30', filter: 'all', part: 'zahlen', dim: 'setup', ap: 'all', lage: 'DE40', levels: true, ...months(), shown: 40 };
   function resetPeriods() { Object.assign(ui, months(), { day: null }); }
-  const route = () => { const h = decodeURIComponent(location.hash.slice(1)) || 'heute'; if (h.startsWith('koppeln=')) return ['mehr']; return h.startsWith('trade-') ? ['trade', h.slice(6)] : [NAV.some(n => n[0] === h) ? h : 'heute']; };
+  const route = () => { const h = decodeURIComponent(location.hash.slice(1)) || 'heute'; if (h.startsWith('koppeln=')) return ['mehr']; if (h.startsWith('bot-')) return ['bot', h.slice(4)]; return h.startsWith('trade-') ? ['trade', h.slice(6)] : [NAV.some(n => n[0] === h) ? h : 'heute']; };
   const stand = () => { const d = TB.dayOf(data.synced); return `Stand ${K && (host || K.unterwegs) ? 'vom Konto' : 'vom PC'}: ${d === today ? 'heute' : short(d)}, ${hm(data.synced)} Uhr`; };
 
   /** Bei offenen Trades steht groß nur das Schwebende, dieselbe Zahl wie bei Capital.com (Marco, 24.12.2026). Schon Gebuchtes und der ganze Trade stehen klein darunter. LIVE: Zahlen, die ohne neues Zeichnen der Seite mitlaufen. */
@@ -1687,7 +1712,7 @@
     $('#nav').innerHTML = `<div class="brand">${ICON}Tagebuch</div><button class="fab" data-act="check" ${pending() ? 'disabled' : ''}>${IC.check}<span>Check vor dem Trade</span></button><div class="tabs">${NAV.map(([k, l]) => `<a href="#${k}" ${k === cur ? 'aria-current="page"' : ''}${k === 'assistent' && cur === 'wissen' ? 'class="near"' : ''}>${IC[k]}<span>${l}</span></a>`).join('')}</div><div class="state">${pending() ? 'Dein Konto bei Capital.com<br><span id="stamp">wird geladen</span>' : `${K ? 'Dein Konto bei Capital.com' : 'Beispieldaten, frei erfunden'}<br><span id="stamp">${stand()}</span>`}</div>`;
     const unfolded = focus ? [] : $$('#view details[open] summary span').map(x => x.textContent); // Aufgeklapptes bleibt beim Auffrischen offen
     const v = $('#view'); v.className = focus ? 'enter' : '';
-    v.innerHTML = pending() && r !== 'mehr' ? vPending() : { heute: vToday, uebersicht: vOverview, trades: vTrades, trade: vTrade, auswertung: vAnalysis, assistent: () => vInsight(kiParts(r)), wissen: () => vKnow(kiParts(r)), bot: vBot, mehr: vMore }[r](id);
+    v.innerHTML = pending() && r !== 'mehr' ? vPending() : { heute: vToday, uebersicht: vOverview, trades: vTrades, trade: vTrade, auswertung: vAnalysis, assistent: () => vInsight(kiParts(r)), wissen: () => vKnow(kiParts(r)), bot: x => (x ? vBotTrade(x) : vBot()), mehr: vMore }[r](id);
     for (const d of $$('#view details')) if (unfolded.includes(d.querySelector('summary span').textContent)) d.open = true;
     if (r !== 'mehr' && r !== 'trade') v.querySelector('.top').insertAdjacentHTML('beforeend', `<a class="gear" href="#mehr" aria-label="Einstellungen">${IC.mehr}</a>`);
     for (const b of $$('#view [data-act=toneplay]')) if (!tones2.has(b.dataset.v)) wantNote(b.dataset.v);
@@ -1707,6 +1732,7 @@
     }
     if ($('#hist')) C.histogram($('#hist'), TB.stats(inPeriod(ui.ap), 1e5).rs);
     for (const b of document.querySelectorAll('.shots [data-act=pic]')) if (!shown.has(b.dataset.v)) wantPic(b.dataset.v);
+    if ($('#price') && r === 'bot') return botChart(id);
     if ($('#price') && K) return priceReal(byId(id));
     if ($('#price')) { const t = byId(id), day = TB.dayOf(t.entryTs), all = S.bars(day, t.idx, t.salt), rg = S.rangeOf(day, all); C.price($('#price'), all.filter(b => b.ts < data.now && b.ts < (t.exitTs || data.now) + 90 * TB.MIN), { ...rg, end: TB.asiaRange(day).end }, t, ui.levels ? chartLage(t) : null); }
   }
