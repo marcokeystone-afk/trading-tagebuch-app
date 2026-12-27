@@ -9,7 +9,7 @@
   /** Der erkannte Grund als Satz oder ''. Lag der Stop zuletzt am Einstieg, heißt er auch so, selbst wenn Kosten ein kleines Minus ergeben. */
   function known(t) {
     const hit = (t.legs || [t]).filter(l => !TB.isOpen(l) && (l.exitReason === 'stop' || l.exitReason === 'trail'));
-    const atEntry = l => { const v = TB.stopsOf(l), last = v.length ? v[v.length - 1].level : null; return last != null && Math.abs(last - l.entry) <= Math.max(Math.abs(l.entry - (l.stop ?? l.entry)) * 0.1, l.entry * 0.0002); };
+    const atEntry = l => { const v = TB.stopsOf(l); return TB.evened(l) && (l.exitReason === 'stop' || (l.dir === 'long' ? 1 : -1) * (v[v.length - 1].level - l.entry) <= Math.max(Math.abs(l.entry - (l.stop ?? l.entry)) * 0.25, l.entry * 0.0002)); }; // Der Puffer beim Break-Even gehört noch zum Einstieg
     return (t.exitReason === 'stop' || t.exitReason === 'trail') && hit.length && hit.every(atEntry) ? 'Stop auf Einstieg erreicht' : KNOWN[t.exitReason] || '';
   }
   const NAMES = { ein: 'Einstieg', auf: 'Aufstocken', ab: 'Reduzieren', aus: 'Ausstieg' }, MAX_PICS = 8; // Ein Bild kostet höchstens etwa 0,02 $

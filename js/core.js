@@ -113,7 +113,7 @@
         const b = [], m = (marks && marks[t.id]) || {};
         const closed = list.filter(x => x !== t && x.exitTs != null && x.exitTs <= t.entryTs);
         if (i >= rules.maxTrades) b.push('tooMany');
-        if (closed.filter(x => x.exitReason === 'stop').length >= rules.maxStops) b.push('afterStop');
+        if (closed.filter(lossStop).length >= rules.maxStops) b.push('afterStop');
         if (-list.filter(x => x !== t).flatMap(legs).reduce((s, x) => s + (x.exitTs != null && x.exitTs <= t.entryTs ? x.net || 0 : 0), 0) >= rules.maxLoss) b.push('afterLoss');
         if (t.risk != null && t.risk > rules.maxRisk + 0.5) b.push('risk');
         if (m.plan === 'broken') b.push('manual');
@@ -162,6 +162,13 @@
   }
   /** Der Verlauf des Stops ab dem geplanten Stop, ohne den korrigierten Irrtum davor. */
   const stopsOf = l => (l.stops || []).filter(x => !l.planTs || x.ts >= l.planTs);
+  /** Lag der Stop zuletzt am Einstieg oder schon im Gewinn? Dann war kein Risiko mehr im Trade, auch wenn Kosten oder ein Kurssprung ein Minus ergeben. */
+  function evened(l) {
+    const v = stopsOf(l), last = v.length ? v[v.length - 1].level : null, s = l.dir === 'long' ? 1 : -1;
+    return last != null && s * (last - l.entry) >= -Math.max(Math.abs(l.entry - (l.stop ?? l.entry)) * 0.1, l.entry * 0.0002);
+  }
+  /** Zählt der Trade als Stop-Loss des Tages? Marco am 27.12.2026: Ein Stop auf Einstieg zählt nicht, auch nicht mit knappem Minus. Der Tagesverlust zählt den Betrag trotzdem. */
+  const lossStop = t => t.exitReason === 'stop' && (!legs(t).some(l => l.exitReason === 'stop') || legs(t).some(l => l.exitReason === 'stop' && !evened(l)));
   /** Umgang mit dem Stop. be: Einstieg erreicht, trail: in den Gewinn gezogen, wide: vom Einstieg weiter weg gesetzt, tight: näher heran, same: unverändert, none: nie einer bekannt.
       Bei mehreren Positionen zählt der Schritt, der am weitesten ging. Weiter weg geht vor, weil es das Risiko erhöht hat. */
   function stopWay(t) {
@@ -170,7 +177,7 @@
       if (!v.length) return l.stop == null ? 'none' : 'same';
       const d = v.map(x => (x == null ? -Infinity : s * (x - l.entry))), first = Math.abs(l.entry - (l.stop ?? v[0])), tol = first * 0.1, best = Math.max(...d);
       if (d.some((x, i) => i && x < Math.min(...d.slice(0, i)) - tol)) return 'wide';
-      return d.length < 2 && d[0] < -tol ? 'same' : best > tol ? 'trail' : best >= -tol ? 'be' : best > d[0] + tol ? 'tight' : 'same';
+      return d.length < 2 && d[0] < -tol ? 'same' : best > first * 0.25 ? 'trail' : best >= -tol ? 'be' : best > d[0] + tol ? 'tight' : 'same';
     });
     return ['wide', 'trail', 'be', 'tight', 'same'].find(k => way.includes(k)) || 'none';
   }
@@ -279,7 +286,7 @@
   function dayState(trades, day, rules, counted) {
     const list = trades.filter(t => dayOf(t.entryTs) === day), closed = list.filter(t => !isOpen(t)), extra = counted || [];
     // Ein späterer Einstieg gehört zum laufenden Trade, sein Ergebnis und Risiko zählen aber an dem Tag, an dem er gemacht wurde.
-    const mine = trades.flatMap(legs).filter(l => dayOf(l.entryTs) === day), net = sum(mine.map(t => ((isOpen(t) ? t.booked : t.net) || 0))), stops = closed.filter(t => t.exitReason === 'stop').length;
+    const mine = trades.flatMap(legs).filter(l => dayOf(l.entryTs) === day), net = sum(mine.map(t => ((isOpen(t) ? t.booked : t.net) || 0))), stops = closed.filter(lossStop).length;
     // Für die Tagesgrenze zählt das größere von geplantem und jetzigem Risiko: Ein nachgezogener Stop gibt nichts frei, ein weiter weg gesetzter kostet.
     const openRisk = sum(mine.filter(isOpen).map(t => Math.max(share(t) || 0, legRisk(t) || 0))) + sum(extra.map(c => c.risk || 0));
     const count = list.length + extra.length;
@@ -334,8 +341,8 @@
     return [head.join(';'), ...rows].join('\r\n') + '\r\n';
   }
 
-  const VERSION = '0.55.0'; // Gleich in Directory.Build.props und sw.js, ein Test prüft das
+  const VERSION = '0.56.0'; // Gleich in Directory.Build.props und sw.js, ein Test prüft das
   root.TB = root.TB || {};
-  Object.assign(root.TB, { VERSION, market, DUBAI, AMS, MIN, DAY, DEFAULT_RULES, BREAKS, WHERE, ENTRIES, ASK, early, asks, TIMED, FRESH, rest, total, floating, booked, riskLeft, stopOf, openEntry, steps, planned, stopsOf, stopWay, partial, STOPS, TREND, PLACE, SEEN, SPOT, trendOf, placeOf, seenOf, spotOf, TIMES, HOURS, hours, session, tradable, parts, dayOf, zoned, asiaRange, addDays, weekday, monday, isOpen, rOf, findBreaks, stats, t95, drawdown, roi, confidence, groupBy, periodFrom, dayState, check, csv, sum, mean });
+  Object.assign(root.TB, { VERSION, market, DUBAI, AMS, MIN, DAY, DEFAULT_RULES, BREAKS, WHERE, ENTRIES, ASK, early, asks, TIMED, FRESH, rest, total, floating, booked, riskLeft, stopOf, openEntry, steps, planned, stopsOf, stopWay, evened, lossStop, partial, STOPS, TREND, PLACE, SEEN, SPOT, trendOf, placeOf, seenOf, spotOf, TIMES, HOURS, hours, session, tradable, parts, dayOf, zoned, asiaRange, addDays, weekday, monday, isOpen, rOf, findBreaks, stats, t95, drawdown, roi, confidence, groupBy, periodFrom, dayState, check, csv, sum, mean });
   if (typeof module !== 'undefined') module.exports = root.TB;
 })(typeof window !== 'undefined' ? window : globalThis);
