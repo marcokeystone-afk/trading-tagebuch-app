@@ -49,6 +49,6 @@
     const avg = mean(l.map(t => t.r)), band = n > 1 ? 1.96 * Math.sqrt(TB.sum(l.map(t => (t.r - avg) ** 2)) / (n - 1) / n) : null;
     return { n, missing, net: TB.sum(l.map(t => t.net || 0)), sum: avg * n, avg, band, wins: l.filter(t => t.r > 0).length / n, verdict: n < NEED ? null : avg - band > 0 ? 'plus' : avg + band < 0 ? 'minus' : 'offen' };
   }
-  TB.bot = { EPIC, RISKS, RISK, NEED, OPEN, LAST, LATE, local, base, signal, order, due, stats };
+  TB.bot = { EPIC, RISKS, RISK, NEED, OPEN, LAST, CLOSE, STOP, GOAL, MAXSPREAD, LATE, local, base, signal, order, due, stats };
   if (typeof module !== 'undefined') module.exports = TB.bot;
 })(typeof window !== 'undefined' ? window : globalThis);
