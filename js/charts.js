@@ -87,6 +87,11 @@
     }
     s.createPriceLine({ price: t.entry, color: ink, lineWidth: 1, lineStyle: 2, title: small ? '' : 'Einstieg' });
     if (t.stop != null) s.createPriceLine({ price: t.stop, color: css('--loss'), lineWidth: 1, lineStyle: 2, title: small ? '' : 'Stop' });
+    if (t.aim != null) { // Trade des Bots: Stop und Ziel gehören immer ins Bild
+      const all = [t.entry, t.stop, t.aim].filter(Number.isFinite);
+      s.applyOptions({ autoscaleInfoProvider: old => { const x = old(); if (x && x.priceRange) x.priceRange = { minValue: Math.min(x.priceRange.minValue, ...all), maxValue: Math.max(x.priceRange.maxValue, ...all) }; return x; } });
+      s.createPriceLine({ price: t.aim, color: css('--gain'), lineWidth: 1, lineStyle: 2, title: small ? '' : 'Ziel' });
+    }
     // Bei mehreren Positionen jeder Ein- und Ausstieg für sich, beschriftet nur der erste Einstieg und der letzte Ausstieg
     const shift = t.salt === undefined ? 0 : TB.sample.STEP, long = t.dir === 'long', at = ts => Math.floor(sec(ts - shift) / 300) * 300, legs = t.legs || [t], marks = [];
     const put = (list, look, name) => { const l = [...new Set(list.map(at))].sort((a, b) => a - b), k = name === 'Einstieg' ? 0 : l.length - 1; l.forEach((time, i) => marks.push({ time, color: ink, ...look, text: i !== k ? '' : list.length > 1 ? `${list.length} ${name}e` : name })); };

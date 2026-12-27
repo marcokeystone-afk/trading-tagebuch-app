@@ -37,8 +37,10 @@
   const steer = (demo, steps) => call(get(), 'POST', '/lenken', { demo, steps }, 60000);
   /** Gold-Bot im Demokonto: { on } schaltet ihn, { risk } ändert sein Risiko je Trade, siehe dienst/bot.mjs. */
   const bot = q => call(get(), 'POST', '/bot', q, 60000);
+  /** Kurse eines Tages zu einem Trade des Bots, für den Chart. */
+  const botBars = day => call(get(), 'POST', '/bot/kurse', { day }, 40000).then(r => r.bars);
   async function off() { const d = get(); set(null); if (d) await call(d, 'DELETE', '/meldungen').catch(() => {}); if (able()) { const reg = await navigator.serviceWorker.getRegistration(), sub = reg && await reg.pushManager.getSubscription(); if (sub) await sub.unsubscribe(); } }
 
-  TB.dienst = { address, linked: () => !!get(), connect, on, look, plan, probe, steer, bot, off };
+  TB.dienst = { address, linked: () => !!get(), connect, on, look, plan, probe, steer, bot, botBars, off };
   if (typeof module !== 'undefined') module.exports = TB.dienst;
 })(typeof window !== 'undefined' ? window : globalThis);
