@@ -37,8 +37,15 @@
     for (let m = 1; m < 2 ** l.length; m++) { const x = l.filter((_, i) => m >> i & 1); if (x.length === list.length) continue; const d = Math.abs(TB.sum(x.map(p => p.size)) - all / 2); if (!best || d < best.d - 1e-9) best = { d, x }; }
     return best ? best.x : [];
   }
-  /** Plan zu einem Knopf: { steps, lines, error }. l: offene Positionen des Trades von eben. next: Kurs des zweiten Ziels oder null. value: eingetippter Kurs. id: einzelne Position. */
-  function plan(kind, l, { next = null, value = null, id = null } = {}) {
+  const digits = v => (String(v).split('.')[1] || '').length;
+  /** Kurs, bei dem auch die Nachtkosten dieser Position (cost, in Kontowährung) gedeckt sind, zum Gewinn hin gerundet. null ohne Kosten oder wenn er sich gerade nicht rechnen lässt. */
+  function lift(p, cost) {
+    if (!(cost > 0) || p.upl === null || p.price === null || !(p.size > 0)) return null; const d = side(p), way = d * (p.price - p.entry); if (!(way > p.entry * 0.0003)) return null;
+    const f = p.upl / (way * p.size); if (!(f > 0.05 && f < 20)) return null; const n = Math.min(8, Math.max(digits(p.entry), digits(p.price))), k = 10 ** n, x = (p.entry + d * cost / (f * p.size)) * k, v = +((d > 0 ? Math.ceil(x - 1e-6) : Math.floor(x + 1e-6)) / k).toFixed(n);
+    return d * (p.price - v) > 0 ? v : null;
+  }
+  /** Plan zu einem Knopf: { steps, lines, error }. l: offene Positionen des Trades von eben. next: Kurs des zweiten Ziels oder null. value: eingetippter Kurs. id: einzelne Position. costs: Nachtkosten je Position, für Break-Even. */
+  function plan(kind, l, { next = null, value = null, id = null, costs = {} } = {}) {
     const no = error => ({ steps: [], lines: [], error }), of = l.length; if (!of) return no('Dieser Trade ist bei Capital.com nicht mehr offen.');
     if (l.some(p => p.size === null || p.entry === null)) return no('Capital.com nennt zu einer Position keine Größe oder keinen Einstieg.');
     const steps = [], lines = [], shut = x => { for (const p of x) { steps.push({ do: 'close', id: p.id }); lines.push(`${lot(p.size)} ab ${px(p.entry)} schließen${usd(p.upl)}`); } };
@@ -49,7 +56,7 @@
       const bad = check(s, p); if (bad) { lines.push(`${tag}${bad}`); return bad; }
       steps.push(s); lines.push(`${tag}${[s.stop != null && `Stop auf ${px(s.stop)}${what || ''}`, s.goal != null && `Ziel auf ${px(s.goal)}`].filter(Boolean).join(', ')}`); return null;
     };
-    const even = (p, goal) => (goal != null && p.price !== null && side(p) * (goal - p.price) > 0 ? change(p, p.entry, goal, ', Einstieg') : change(p, p.entry, null, ', Einstieg'));
+    const even = (p, goal) => { const up = lift(p, costs[p.id]), to = up ?? p.entry, what = up === null ? ', Einstieg' : ', Einstieg und Nachtkosten'; return change(p, to, goal != null && p.price !== null && side(p) * (goal - p.price) > 0 ? goal : null, what); };
     if (kind === 'close') { const p = l.find(x => x.id === id); if (!p) return no('Diese Position ist nicht mehr offen.'); shut([p]); }
     else if (kind === 'all') shut(l);
     else if (kind === 'be') l.forEach(p => even(p, null));
@@ -69,6 +76,6 @@
     const by = new Map(); for (const p of l) if (p.entry !== null && p.size > 0) { const k = `${p.idx}/${p.dir}`; by.set(k, [...(by.get(k) || []), p]); }
     return [...by].map(([k, x]) => { const n = TB.sum(x.map(p => p.size)), mid = f => TB.sum(x.map(p => f(p) * p.size)) / n, entry = mid(p => p.entry), stop = x.every(p => p.stop !== null) ? mid(p => p.stop) : null, s = side(x[0]); return { id: 'demo:' + k, demo: true, idx: x[0].idx, dir: x[0].dir, entry, stop: stop !== null && s * (entry - stop) > 0 ? stop : null, size: n, ids: x.map(p => p.id), open: x }; });
   }
-  TB.lenken = { positions, check, body, worked, half, plan, read, trades, lot };
+  TB.lenken = { positions, check, body, worked, half, lift, plan, read, trades, lot };
   if (typeof module !== 'undefined') module.exports = TB.lenken;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -209,6 +209,6 @@
     return { ...base, trades: all, synced: d.at, unterwegs: true, account: { ...base.account, ...(d.cash === null ? {} : { cash: d.cash }), ...(d.currency ? { currency: d.currency } : {}) }, notes: [...(base.notes || []), ...notes], flows, control: { ...base.control, rest }, bars, fine: Math.max(base.fine || 0, Math.min(d.at, fineFrom(d.at))) };
   }
 
-  TB.unterwegs = { allowed, status, connect, off, refresh, live, current, overlay, forget: () => { memory = null; set(DATA, null); }, news: base => { const d = stored(); return d && d.at && usable(d, base) ? d.at : 0; }, set pace(v) { pace = v; } };
+  TB.unterwegs = { allowed, status, connect, off, refresh, live, current, overlay, shares, forget: () => { memory = null; set(DATA, null); }, news: base => { const d = stored(); return d && d.at && usable(d, base) ? d.at : 0; }, set pace(v) { pace = v; } };
   if (typeof module !== 'undefined') module.exports = TB.unterwegs;
 })(typeof window !== 'undefined' ? window : globalThis);
