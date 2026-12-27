@@ -26,7 +26,7 @@
     // Tagesgrenzen: Zahl der Trades, Stop-Losses, Verlust
     if (list.length >= rules.maxTrades) { const t = list[rules.maxTrades - 1]; put('limit', t.entryTs, 'Tagesgrenze erreicht', `Das war Trade ${rules.maxTrades} von ${rules.maxTrades}. Für heute ist Schluss.`, null, 'count'); }
     else if (list.length > 1 && list.length === rules.maxTrades - 1) put('near', last.entryTs, 'Tagesgrenze ist nah', `Heute ist noch 1 Trade frei, ${list.length} von ${rules.maxTrades} sind gemacht.`, null, 'count');
-    const stops = list.filter(t => !TB.isOpen(t) && t.exitReason === 'stop').sort((a, b) => a.exitTs - b.exitTs);
+    const stops = list.filter(t => !TB.isOpen(t) && TB.lossStop(t)).sort((a, b) => a.exitTs - b.exitTs);
     if (stops.length >= rules.maxStops) put('limit', stops[rules.maxStops - 1].exitTs, 'Tagesgrenze erreicht', `${stops.length === 1 ? 'Der erste Stop-Loss' : `${stops.length} Stop-Losses`} heute. Für heute ist Schluss.`, null, 'stop');
     else if (stops.length && stops.length === rules.maxStops - 1) put('near', stops[stops.length - 1].exitTs, 'Tagesgrenze ist nah', `Beim nächsten Stop-Loss ist für heute Schluss, ${stops.length} von ${rules.maxStops}.`, null, 'stop');
     const all = trades.flatMap(legsOf).filter(l => TB.dayOf(l.entryTs) === day), done = all.flatMap(l => (!TB.isOpen(l) ? (l.net == null ? [] : [l]) : l.booked == null ? [] : [{ net: l.booked, exitTs: l.exits ? l.exits[l.exits.length - 1].ts : now }])).sort((a, b) => a.exitTs - b.exitTs), open = TB.sum(all.filter(TB.isOpen).map(l => l.openNet || 0));

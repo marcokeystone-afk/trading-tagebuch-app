@@ -77,7 +77,7 @@
     ausbruch: { yes: 'Range-Ausbruch', no: 'andere Einstiegsart', test: kind('break') },
     ruecktest: { yes: 'Rücktest', no: 'andere Einstiegsart', test: kind('retest') },
     fehlausbruch: { yes: 'Fehlausbruch', no: 'andere Einstiegsart', test: kind('sweep') },
-    nachstop: { yes: 'nach einem Stop-Loss am selben Tag', no: 'alle anderen', test: (t, c) => c.list.some(x => x !== t && x.exitReason === 'stop' && x.exitTs != null && x.exitTs <= t.entryTs && TB.dayOf(x.exitTs) === TB.dayOf(t.entryTs)) },
+    nachstop: { yes: 'nach einem Stop-Loss am selben Tag', no: 'alle anderen', test: (t, c) => c.list.some(x => x !== t && TB.lossStop(x) && x.exitTs != null && x.exitTs <= t.entryTs && TB.dayOf(x.exitTs) === TB.dayOf(t.entryTs)) },
     usstart: { yes: `Einstieg in den ersten ${OPEN} Minuten nach US-Börsenstart`, no: 'andere Zeiten', test: t => usOpen(t.entryTs) },
     stopweit: { yes: 'Stop weiter weg gesetzt oder entfernt', no: 'andere mit Stop', test: t => { const w = TB.stopWay(t); return w === 'none' ? null : w === 'wide'; } },
     teilgewinn: { exit: 'part' }, einstand: { exit: 'be' },
