@@ -4,7 +4,7 @@
   const FORMAT = 'tagebuch333.sealed', enc = new TextEncoder();
 
   // ── Eingaben als einzelne Einträge mit Zeitpunkt: { Pfad: [Zeit, Wert] }, Wert null bedeutet gelöscht ──
-  const PATH = /^(mark\/[\w-]{1,60}\/(place|plan|setup|form|signal|join|fix|goal|hold|rat|turn)|note\/[\w-]{1,60}\/(text|tags|why|exit|outs)|check\/[\w-]{1,60}|(bild|ton)\/[0-9a-f]{16}|nach\/[\w-]{1,60}|idee\/[\w-]{1,60}|rule\/(maxTrades|maxLoss|maxStops|maxRisk|staleMin|goal))$/;
+  const PATH = /^(mark\/[\w-]{1,60}\/(place|plan|setup|form|signal|join|fix|goal|hold|rat|turn)|note\/[\w-]{1,60}\/(text|tags|why|exit|outs)|check\/[\w-]{1,60}|(bild|ton)\/[0-9a-f]{16}|nach\/[\w-]{1,60}|bot\/stand|idee\/[\w-]{1,60}|rule\/(maxTrades|maxLoss|maxStops|maxRisk|staleMin|goal))$/;
   function flatten(user) {
     const out = {};
     for (const id in user.marks) for (const k in user.marks[id]) out[`mark/${id}/${k}`] = user.marks[id][k];
@@ -15,6 +15,7 @@
     for (const id in user.reviews) out['nach/' + id] = user.reviews[id];
     for (const id in user.ideas) out['idee/' + id] = user.ideas[id];
     for (const k in user.rules) out['rule/' + k] = user.rules[k];
+    if (user.bot) out['bot/stand'] = user.bot; // Der Gold-Bot läuft im Dienst. Das iPhone gibt seinen letzten Stand an den PC weiter
     return out;
   }
   const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
@@ -67,6 +68,7 @@
       if (kind === 'bild' && typeof v === 'object' && /^[\w-]{1,60}$/.test(v.trade) && Number.isFinite(v.ts)) user.pics[id] = { trade: v.trade, ts: v.ts, ...(['ein', 'auf', 'ab', 'aus'].includes(v.art) ? { art: v.art } : {}), ...(/^[A-Z][A-Z0-9.:!_]{1,24}$/.test(v.sym) ? { sym: v.sym } : {}) };
       if (kind === 'ton' && typeof v === 'object' && /^[\w-]{1,60}$/.test(v.trade) && Number.isFinite(v.ts)) user.tones[id] = { trade: v.trade, ts: v.ts, sec: Number.isFinite(v.sec) ? v.sec : 0, ...(v.art === 'aus' ? { art: v.art } : {}), ...(typeof v.said === 'string' ? { said: v.said } : {}), ...(v.used === true ? { used: true } : {}) };
       if (kind === 'nach' && typeof v === 'object' && Number.isFinite(v.at) && ['title', 'good', 'seen', 'next', 'key'].every(k => typeof v[k] === 'string')) user.reviews[id] = { title: v.title, good: v.good, seen: v.seen, next: v.next, at: v.at, key: v.key, pics: Number.isInteger(v.pics) ? v.pics : 0 };
+      if (kind === 'bot' && typeof v === 'object' && Number.isFinite(v.at) && Array.isArray(v.trades)) user.bot = { ...v, trades: v.trades.filter(t => t && Number.isFinite(t.ts) && ['long', 'short'].includes(t.dir)) };
       if (kind === 'idee' && v === 'on') user.ideas[id] = v;
       if (kind === 'rule' && Number.isInteger(v) && v >= 1 && !(id === 'maxStops' && oldStop(entries[p]))) user.rules[id] = v;
     }

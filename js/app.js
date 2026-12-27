@@ -10,7 +10,7 @@
   const host = window.TB_HOST && window.chrome && window.chrome.webview, tell = m => host && host.postMessage(m);
   const load = (k, d) => { if (host) return window.TB_HOST.state[k] ?? d; try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
   const store = (k, v) => { if (host) { tell({ type: 'save', key: k, value: v }); return; } try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* Speicher gesperrt: gilt dann nur bis zum Schließen */ } };
-  const blank = () => ({ marks: {}, notes: {}, checks: [], rules: {}, pics: {}, tones: {}, reviews: {}, ideas: {}, scene: 'normal' });
+  const blank = () => ({ marks: {}, notes: {}, checks: [], rules: {}, pics: {}, tones: {}, reviews: {}, ideas: {}, bot: null, scene: 'normal' });
   let user = Object.assign(blank(), load(KEY, {})), look = load(LOOK, 'auto');
   const Y = TB.sync, hosted = !host && /(^localhost$|github\.io$)/.test(location.hostname);
   const known = load(ENTRIES, {}), renewed = [Y.newRules(user, known), Y.phoneIsPlace(user)].some(Boolean);
@@ -1049,10 +1049,46 @@
   let guard = { linked: hosted && TB.dienst.linked(), state: null, busy: false, error: '', formError: '', said: '' };
   /** Führt einen Schritt mit dem Dienst aus und zeigt danach seinen Stand. */
   async function guarded(step, field = 'error') {
-    if (guard.busy) return; guard.busy = true; guard[field] = ''; guard.said = ''; if (route()[0] === 'mehr') redraw();
-    try { await step(); guard.linked = TB.dienst.linked(); guard.state = guard.linked ? await TB.dienst.look() : null; guard.error = ''; sendGoals(); } catch (e) { guard[field] = e.message; guard.linked = TB.dienst.linked(); }
-    guard.busy = false; if (['mehr', 'heute'].includes(route()[0])) redraw();
+    if (guard.busy) return; guard.busy = true; guard[field] = ''; guard.said = ''; if (['mehr', 'bot'].includes(route()[0])) redraw();
+    try { await step(); guard.linked = TB.dienst.linked(); guard.state = guard.linked ? await TB.dienst.look() : null; guard.error = ''; keepBot(); sendGoals(); } catch (e) { guard[field] = e.message; guard.linked = TB.dienst.linked(); }
+    guard.busy = false; if (['mehr', 'heute', 'bot'].includes(route()[0])) redraw();
   }
+  // ── Gold-Bot im Demokonto (bot.js, dienst/bot.mjs) ──
+  /** Das iPhone fragt den Dienst, der PC zeigt den Stand, den das iPhone beim Abgleich mitgibt. */
+  const BOT = TB.bot, botNow = () => (guard.state && guard.state.bot) || user.bot;
+  function keepBot() {
+    const b = guard.state && guard.state.bot; if (!b || (!user.bot && !b.on && !b.trades.length)) return;
+    const { upl, seen, ...t } = b.trade || {}, now = { on: b.on, risk: b.risk, today: b.today, trade: b.trade && t, trades: b.trades }, { at, ...was } = user.bot || {};
+    if (JSON.stringify(now) !== JSON.stringify(was)) { user.bot = { at: Date.now(), ...now }; save(); }
+  }
+  const botWay = t => `Gold ${t.dir === 'long' ? 'Long' : 'Short'}`, HOW = { stop: 'am Stop', ziel: 'am Ziel', zeit: 'zum Tagesschluss', aus: 'beim Ausschalten', hand: 'von Hand geschlossen' };
+  const SKIP = { spaet: 'Der Ausbruch war schon vorbei, als der Bot dazukam.', belegt: 'Im Demokonto war schon eine Gold-Position offen.', zu: 'Gold war gerade nicht handelbar.', spread: 'Der Spread war zu groß.', klein: 'Das Risiko reicht nicht für die kleinste Größe.', nein: 'Capital.com hat den Einstieg abgelehnt.', offen: 'Der Einstieg kam nicht zustande.' };
+  /** Ein Satz dazu, was der Bot heute tut. */
+  function botToday(b) {
+    const now = Date.now(), { day, m } = BOT.local(now), d = b.today && b.today.day === day ? b.today : { state: 'wait' }, at = min => hm(TB.zoned(day, 0, min, TB.AMS));
+    if (b.trade) return `${botWay(b.trade)} offen${b.trade.upl == null || host ? '' : `, gerade ${usds(b.trade.upl)}`}.`; if (!b.on) return 'Ausgeschaltet.'; if (TB.weekday(day) > 4) return 'Am Wochenende ruht Gold.';
+    if (d.state === 'against') return `Um ${hm(d.ts)} Uhr brach Gold nach ${d.dir === 'long' ? 'oben' : 'unten'} aus, gegen den Trend. Heute kein Trade.`;
+    if (d.state === 'skip') return `Heute kein Trade. ${SKIP[d.why] || ''}`; if (d.state === 'order') return 'Der Bot eröffnet gerade einen Trade.'; if (d.state === 'trade') return 'Der Trade von heute ist abgeschlossen.';
+    if (d.state === 'none' || m >= BOT.LAST + 10) return 'Heute kein Ausbruch, kein Trade.'; if (m < BOT.OPEN) return `Wartet. Ab ${at(BOT.OPEN)} Uhr achtet der Bot auf den Ausbruch.`;
+    return d.state === 'thin' ? 'Es fehlen noch Kurse aus der Asia-Range.' : `Noch kein Ausbruch. Der Bot wartet bis ${at(BOT.LAST)} Uhr.`;
+  }
+  function vBot() {
+    const b = botNow(), able = hosted && guard.linked, s = BOT.stats(b ? b.trades : []), clock = h => `${hm(TB.zoned(BOT.local(Date.now()).day, h, 0, TB.AMS))} Uhr`, p = t => `<p class="soft">${t}</p>`, off = guard.busy ? 'disabled' : '';
+    const top = `<div class="top"><div><h1>Gold-Bot im Demokonto</h1><div class="huge ${s.n ? 'num' : 'name'}">${s.n ? rr(s.sum) : 'Noch kein Trade'}</div><div class="soft">${s.n} von ${BOT.NEED} Trades bis zum Urteil</div></div></div>`;
+    const why = guard.error ? `<p class="neg" role="alert">${esc(guard.error)}</p>` : able && b && b.error ? `<p class="note">${esc(b.error)}${b.ok ? ` Zuletzt erreicht: ${when(b.ok)}.` : ''}</p>` : '';
+    const ctl = host ? p('Ein- und ausschalten kannst du den Bot am iPhone.') : !hosted ? '' : !guard.linked ? `${p('Der Bot läuft in deinem Internetdienst. Er ist hier noch nicht verbunden.')}<div class="chips" style="margin-top:12px"><a class="btn link" href="#mehr">Zu den Einstellungen</a></div>` : guard.state && !guard.state.bot ? p('Dein Internetdienst kennt den Bot noch nicht. Er aktualisiert sich gerade.')
+      : !guard.state ? (guard.busy ? p('Fragt den Dienst …') : '<div class="chips" style="margin-top:12px"><button type="button" class="btn second" data-act="glook">Neu prüfen</button></div>')
+        : `<div class="chips" style="margin-top:12px"><button type="button" class="btn${b.on ? ' second' : ''}" data-act="${b.on ? 'botoff' : 'boton'}" ${off}>${guard.busy ? 'Einen Moment …' : b.on ? (ui.sureBot ? 'Offenen Trade schließen und ausschalten?' : 'Ausschalten') : 'Einschalten'}</button></div>`;
+    const t = b && b.trade, open = t ? `<div class="rows" style="margin-top:8px"><div><span>Einstieg</span><b class="num">${px(t.entry)}</b></div><div><span>Stop</span><b class="num">${px(t.stop)}</b></div><div><span>Ziel</span><b class="num">${px(t.goal)}</b></div><div><span>Risiko</span><b class="num">${usd(t.risk)}</b></div></div>` : '';
+    const verdict = { plus: 'Im Plus, durch Zufall kaum zu erklären.', minus: 'Im Minus, durch Zufall kaum zu erklären. Diese Regel gehört abgeschaltet.', offen: 'Nicht von Zufall zu unterscheiden.' }[s.verdict] || `Vor ${BOT.NEED} Trades sagt das Ergebnis noch nichts Sicheres.`;
+    const sum = s.n ? `<section class="card"><h2>Ergebnis</h2><dl class="kpis"><div><dt>Pro Trade</dt><dd class="num">${rr(s.avg, 2)}</dd>${s.band == null ? '' : `<span class="small">± ${n1(s.band)}</span>`}</div><div><dt>Gewonnen</dt><dd class="num">${pc(s.wins)}</dd></div><div><dt>Im Demokonto</dt><dd class="num">${usds(s.net)}</dd></div></dl><p class="soft small" style="margin-top:12px">${verdict} 1 R ist das Risiko eines Trades.${s.missing ? ` Bei ${pl(s.missing, 'Trade', 'Trades')} fehlt das Ergebnis, sie zählen nicht mit.` : ''}</p></section>` : '';
+    const list = b && b.trades.length ? `<section class="card"><h2>Trades</h2><div class="rows">${b.trades.slice(-ui.shown).reverse().map(x => `<div><span><b>${botWay(x)}</b><br><span class="soft small">${short(TB.dayOf(x.ts))}, ${hm(x.ts)} Uhr${HOW[x.how] ? `, ${HOW[x.how]}` : ''}</span></span><span class="r"><b class="num">${x.net == null ? none : usds(x.net)}</b><br><span class="soft small num">${x.r == null ? '' : rr(x.r, 2)}</span></span></div>`).join('')}</div></section>` : '';
+    const risk = able && b && guard.state && guard.state.bot ? `<h2 style="margin-top:20px">Risiko pro Trade in $</h2><div class="seg wide" role="group">${BOT.RISKS.map(v => `<button type="button" data-act="botrisk" data-v="${v}" aria-pressed="${v === b.risk}" ${off}>${nf(v, 0)}</button>`).join('')}</div>` : '';
+    return `${top}<div class="body"><div class="two"><div class="col"><section class="card" id="bot"><h2>Heute</h2><p>${b ? botToday(b) : 'Ausgeschaltet.'}</p>${open}${host && user.bot ? `<p class="soft small" style="margin-top:8px">Stand vom iPhone: ${when(user.bot.at)}.</p>` : ''}${ctl}${why}</section>${sum}</div><div class="col">
+      <section class="card"><h2>So handelt der Bot</h2><ul class="todo"><li>Nur Gold, höchstens ein Trade am Tag, nur im Demokonto.</li><li>Einstieg, sobald ab ${clock(9)} eine 5-Minuten-Kerze außerhalb der Asia-Range schließt und die Richtung zum Trend der letzten 50 Tage passt.</li><li>Stop bei einem Viertel der üblichen Tagesspanne, Ziel doppelt so weit. Sonst schließt er um ${clock(22)}.</li></ul><p class="soft small" style="margin-top:12px">Test an alten Kursen: 2024 bis 2026 im Schnitt +0,24 R, 2010 bis 2023 −0,03 R. Ob die Regel trägt, zeigt erst das Demokonto.</p>${risk}</section>${list}</div></div></div>`;
+  }
+  /** Eine Zeile auf „Heute“, nur solange der Bot läuft. */
+  function vBotLine() { const b = botNow(); return b && (b.on || b.trade) ? `<a class="card botline" href="#bot"><span><b>Gold-Bot, Demokonto</b><br><span class="soft small">${botToday(b)}</span></span><span aria-hidden="true">›</span></a>` : ''; }
   const watchNow = () => { if (hosted && guard.linked) return guarded(async () => {}); };
   /** Neuer Stand vom Konto. Einen offenen Kurschart nur neu zeichnen, wenn sich dieser Trade geändert hat. */
   function tookKonto(m) {
@@ -1131,10 +1167,10 @@
   const seg = (id, items, cur, wide) => `<div class="seg${wide ? ' wide' : ''}" role="group">${items.map(([k, l]) => `<button type="button" data-act="${id}" data-v="${k}" aria-pressed="${k === cur}">${l}</button>`).join('')}</div>`;
 
   // ── Navigation ──
-  const NAV = [['heute', 'Heute'], ['uebersicht', 'Übersicht'], ['trades', 'Trades'], ['auswertung', 'Auswertung'], ['assistent', '<i>KI-</i>Assistent'], ['wissen', 'Videos'], ['mehr', 'Einstellungen']];
+  const NAV = [['heute', 'Heute'], ['uebersicht', 'Übersicht'], ['trades', 'Trades'], ['auswertung', 'Auswertung'], ['assistent', '<i>KI-</i>Assistent'], ['wissen', 'Videos'], ['bot', 'Gold-Bot'], ['mehr', 'Einstellungen']];
   const ICON = '<svg viewBox="0 0 60 60" aria-hidden="true"><rect width="60" height="60" rx="13.5" fill="#1F7FB8"/><rect y="30" width="60" height="16" fill="#14577F"/><path d="M7 40 L16 34 L24 42 L33 35 L49 14" fill="none" stroke="#fff" stroke-width="4.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   const ic = d => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
-  const IC = { bell: ic('<path d="M6 10a6 6 0 0 1 12 0c0 5 2 6 2 7H4c0-1 2-2 2-7M10 20h4"/>'), heute: ic('<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>'), uebersicht: ic('<path d="M3.5 16.5l5-5.5 4 3.5 7.5-8.5"/><path d="M15.5 6H20v4.5"/>'), trades: ic('<path d="M8 4v3M8 15v4M16 5v4M16 17v3"/><rect x="5.5" y="7" width="5" height="8" rx="1.5"/><rect x="13.5" y="9" width="5" height="8" rx="1.5"/>'), auswertung: ic('<path d="M5 19v-6M12 19V5M19 19v-9"/>'), assistent: ic('<path d="M12 4l1.9 5.1L19 11l-5.1 1.9L12 18l-1.9-5.1L5 11l5.1-1.9z"/><path d="M19 16.5v4M17 18.5h4"/>'), wissen: ic('<rect x="3.5" y="5.5" width="17" height="13" rx="3"/><path d="M10.3 9.3v5.4l4.4-2.7z"/>'), mehr: ic('<path d="M4 8h9M19 8h1M4 16h1M11 16h9"/><circle cx="16" cy="8" r="2.6"/><circle cx="8" cy="16" r="2.6"/>'), check: ic('<path d="M5 12.5l4.5 4.5L19 7.5"/>'), x: ic('<path d="M6 6l12 12M18 6L6 18"/>') };
+  const IC = { bot: ic('<rect x="5" y="8" width="14" height="11" rx="3"/><path d="M12 8V4.5M9.5 13v1M14.5 13v1M2.8 12.5v3M21.2 12.5v3"/>'), bell: ic('<path d="M6 10a6 6 0 0 1 12 0c0 5 2 6 2 7H4c0-1 2-2 2-7M10 20h4"/>'), heute: ic('<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>'), uebersicht: ic('<path d="M3.5 16.5l5-5.5 4 3.5 7.5-8.5"/><path d="M15.5 6H20v4.5"/>'), trades: ic('<path d="M8 4v3M8 15v4M16 5v4M16 17v3"/><rect x="5.5" y="7" width="5" height="8" rx="1.5"/><rect x="13.5" y="9" width="5" height="8" rx="1.5"/>'), auswertung: ic('<path d="M5 19v-6M12 19V5M19 19v-9"/>'), assistent: ic('<path d="M12 4l1.9 5.1L19 11l-5.1 1.9L12 18l-1.9-5.1L5 11l5.1-1.9z"/><path d="M19 16.5v4M17 18.5h4"/>'), wissen: ic('<rect x="3.5" y="5.5" width="17" height="13" rx="3"/><path d="M10.3 9.3v5.4l4.4-2.7z"/>'), mehr: ic('<path d="M4 8h9M19 8h1M4 16h1M11 16h9"/><circle cx="16" cy="8" r="2.6"/><circle cx="8" cy="16" r="2.6"/>'), check: ic('<path d="M5 12.5l4.5 4.5L19 7.5"/>'), x: ic('<path d="M6 6l12 12M18 6L6 18"/>') };
   const months = () => ({ month: today.slice(0, 7), week: TB.addDays(TB.monday(today), -7) });
   const ui = { period: 'd30', filter: 'all', part: 'zahlen', dim: 'setup', ap: 'all', lage: 'DE40', levels: true, ...months(), shown: 40 };
   function resetPeriods() { Object.assign(ui, months(), { day: null }); }
@@ -1207,7 +1243,7 @@
         ${held ? `<div class="col held">${held}</div>` : ''}
       </div><div class="col">
         ${vDay()}${vWarn()}${vWatch()}${vNews(true)}${vRule()}${vPicBox()}${rate.map(t => `<section class="card"><div class="bar-top" style="margin-bottom:2px"><h2 style="margin:0">${TB.isOpen(t) ? 'Teilausstieg' : 'Wie lief dieser Trade?'}</h2>${unrated.length > 1 ? `<span class="soft small">danach noch ${unrated.length - 1}</span>` : ''}</div><div class="bar-top"><a class="soft" href="#trade-${t.id}">${name(t)}, ${hm(t.entryTs)} Uhr, ${lots(t)}</a><b class="num"${liveTag(t, 'now')}>${usds(nowNet(t))}</b></div>${TB.isOpen(t) ? '' : rating(t)}${asksWhy(t) ? `<div class="why">${whyForm(t, true)}</div>` : ''}</section>`).join('')}
-        ${rest ? `<div class="col rest">${rest}</div>` : ''}
+        ${rest ? `<div class="col rest">${rest}</div>` : ''}${vBotLine()}
       </div></div>
     </div>`;
   }
@@ -1580,7 +1616,7 @@
     const r = data.rules, f = (k, l, h) => `<label class="f"><span>${l}<br><span class="soft small">${h}</span></span><input type="number" inputmode="numeric" min="1" id="r-${k}" data-rule="${k}" value="${r[k]}"></label>`;
     return `<div class="top"><div class="huge name" style="margin:0">Einstellungen</div></div><div class="body"><div class="two"><div class="col">
       <section class="card"><h2>Ansicht</h2>${seg('look', [['light', 'Hell'], ['dark', 'Dunkel'], ['auto', 'Automatisch']], look, true)}<p class="soft small" style="margin-top:10px">PC und iPhone merken sich ihre Wahl getrennt.</p></section>
-      ${vBack()}${vKonto()}${host ? vKi() + vValues() + vVoice() : ''}${K || pending() ? '' : `<section class="card"><h2>Beispielsituation</h2><div class="chips">${Object.entries(S.SCENES).map(([k, v]) => `<button type="button" class="pick" data-act="scene" data-v="${k}" aria-pressed="${k === user.scene}">${v.label}</button>`).join('')}</div><p class="soft small" style="margin-top:10px">Zum Ausprobieren: So reagieren „Heute“ und der Check in jeder Lage. Alle Kurse und Trades sind erfunden.</p></section>`}${vLink()}${vTrip()}${vGuard()}${vDemo()}${!host && K ? vKi() + vValues() + vVoice() : ''}</div>
+      ${vBack()}${vKonto()}${host ? vKi() + vValues() + vVoice() : ''}${K || pending() ? '' : `<section class="card"><h2>Beispielsituation</h2><div class="chips">${Object.entries(S.SCENES).map(([k, v]) => `<button type="button" class="pick" data-act="scene" data-v="${k}" aria-pressed="${k === user.scene}">${v.label}</button>`).join('')}</div><p class="soft small" style="margin-top:10px">Zum Ausprobieren: So reagieren „Heute“ und der Check in jeder Lage. Alle Kurse und Trades sind erfunden.</p></section>`}${vLink()}${vTrip()}${vGuard()}${host ? '' : '<section class="card abgleich"><h2>Gold-Bot</h2><p class="soft">Handelt eine feste Regel von selbst, nur im Demokonto.</p><div class="chips"><a class="btn second link" href="#bot">Zum Bot</a></div></section>'}${vDemo()}${!host && K ? vKi() + vValues() + vVoice() : ''}</div>
       <section class="card"><h2>Deine Regeln</h2><div class="rows">${f('maxTrades', 'Trades pro Tag', 'höchstens')}${f('maxLoss', 'Tagesverlust in $', 'danach ist Schluss')}${f('maxStops', 'Stop-Losses pro Tag', 'danach ist Schluss')}${f('maxRisk', 'Risiko pro Trade in $', 'höchstens')}</div><h2 style="margin-top:20px">Erinnerung am Teilziel</h2>${seg('goal', [[1, 'Aus'], [100, '1-fach'], [150, '1,5-fach'], [200, '2-fach']], goalPct(), true)}<p class="soft small" style="margin-top:10px">Du bekommst eine Meldung, sobald der Gewinn so viel mal so groß ist wie dein erstes Risiko, und bei 1-fach und 1,5-fach noch eine beim Doppelten. Am offenen Trade kannst du stattdessen einen eigenen Kurs eintragen.</p></section></div>
       <div class="chips">${host ? '<button class="btn second" data-act="csv">Trades als CSV speichern</button><button class="btn second" data-act="backups">Sicherungen öffnen</button>' : ''}<button class="btn second" data-act="reset">${ui.sure ? (ready() ? 'Wirklich auf PC und iPhone zurücksetzen?' : 'Wirklich alles zurücksetzen?') : 'Meine Eingaben zurücksetzen'}</button></div><p class="soft small" style="padding:0 4px">Version ${TB.VERSION}</p></div>`;
   }
@@ -1650,7 +1686,7 @@
     $('#nav').innerHTML = `<div class="brand">${ICON}Tagebuch</div><button class="fab" data-act="check" ${pending() ? 'disabled' : ''}>${IC.check}<span>Check vor dem Trade</span></button><div class="tabs">${NAV.map(([k, l]) => `<a href="#${k}" ${k === cur ? 'aria-current="page"' : ''}${k === 'assistent' && cur === 'wissen' ? 'class="near"' : ''}>${IC[k]}<span>${l}</span></a>`).join('')}</div><div class="state">${pending() ? 'Dein Konto bei Capital.com<br><span id="stamp">wird geladen</span>' : `${K ? 'Dein Konto bei Capital.com' : 'Beispieldaten, frei erfunden'}<br><span id="stamp">${stand()}</span>`}</div>`;
     const unfolded = focus ? [] : $$('#view details[open] summary span').map(x => x.textContent); // Aufgeklapptes bleibt beim Auffrischen offen
     const v = $('#view'); v.className = focus ? 'enter' : '';
-    v.innerHTML = pending() && r !== 'mehr' ? vPending() : { heute: vToday, uebersicht: vOverview, trades: vTrades, trade: vTrade, auswertung: vAnalysis, assistent: () => vInsight(kiParts(r)), wissen: () => vKnow(kiParts(r)), mehr: vMore }[r](id);
+    v.innerHTML = pending() && r !== 'mehr' ? vPending() : { heute: vToday, uebersicht: vOverview, trades: vTrades, trade: vTrade, auswertung: vAnalysis, assistent: () => vInsight(kiParts(r)), wissen: () => vKnow(kiParts(r)), bot: vBot, mehr: vMore }[r](id);
     for (const d of $$('#view details')) if (unfolded.includes(d.querySelector('summary span').textContent)) d.open = true;
     if (r !== 'mehr' && r !== 'trade') v.querySelector('.top').insertAdjacentHTML('beforeend', `<a class="gear" href="#mehr" aria-label="Einstellungen">${IC.mehr}</a>`);
     for (const b of $$('#view [data-act=toneplay]')) if (!tones2.has(b.dataset.v)) wantNote(b.dataset.v);
@@ -1745,13 +1781,15 @@
     tripnow: () => { travel(true); }, tripoff: () => { if (!ui.sureTrip) { ui.sureTrip = true; return; } ui.sureTrip = false; TB.unterwegs.off(); live = null; peekError = ''; Object.assign(trip, TB.unterwegs.status(), { error: '', formError: '' }); if (pcStand) takeSnapshot(pcStand); },
     pool: () => { fore.wait = true; fore.formError = ''; const key = $('#poolkey').value.trim(); draw(); if (key) askValues(key); if (!fore.busy) { fore.wait = false; if (!key) fore.formError = 'Das Feld ist leer.'; draw(); } },
     pooloff: () => { if (!ui.surePool) { ui.surePool = true; return; } ui.surePool = false; dropValues(); },
+    boton: () => { guarded(() => TB.dienst.bot({ on: true })); }, botrisk: v => { guarded(() => TB.dienst.bot({ risk: +v })); },
+    botoff: () => { if (!ui.sureBot && (botNow() || {}).trade) { ui.sureBot = true; return; } ui.sureBot = false; guarded(() => TB.dienst.bot({ on: false })); },
     glink: () => { const url = $('#gurl').value, pass = $('#gpass').value; guarded(async () => { await TB.dienst.connect(url, pass); guard.typed = null; }, 'formError'); },
     gon: () => { const s = guard.state; guarded(() => TB.dienst.on(s)); }, glook: () => { watchNow(); },
     gprobe: () => { guarded(async () => { const r = await TB.dienst.probe(); if (r.sent !== 'ok') throw new Error('Die Probe kam nicht durch. Schalte die Meldungen neu ein.'); }).then(() => { if (!guard.error) { guard.said = 'Die Probe ist unterwegs und sollte gleich erscheinen.'; redraw(); } }); },
     goff: () => { if (!ui.sureGuard) { ui.sureGuard = true; return; } ui.sureGuard = false; guarded(() => TB.dienst.off()); },
     capital: () => { const v = id => $(id).value, login = { apiKey: v('#capkey'), user: v('#capuser'), password: v('#cappass') }; acct.wait = true; acct.formError = ''; tell({ type: 'capital', login }); },
     capitaloff: () => { if (!ui.sureOff) { ui.sureOff = true; return; } ui.sureOff = false; tell({ type: 'capitalOff' }); }, capitalretry: () => { acct.error = ''; tell({ type: 'capitalRetry' }); }, report: () => tell({ type: 'report' }), prices: () => tell({ type: 'prices' }),
-    reset: () => { if (!ui.sure) { ui.sure = true; return; } ui.sure = false; user = { ...blank(), pics: user.pics, tones: user.tones }; save(); },
+    reset: () => { if (!ui.sure) { ui.sure = true; return; } ui.sure = false; user = { ...blank(), pics: user.pics, tones: user.tones, bot: user.bot }; save(); },
   };
   document.addEventListener('click', e => {
     const b = e.target.closest('[data-act]'); if (!b || b.disabled) return;
@@ -1765,7 +1803,7 @@
     if (act === 'ck') { const k = b.dataset.k; ck[k] = k === 'risk' ? +v : v === 'true' ? true : v === 'false' ? false : v; return again(b); }
     if (act === 'done') { user.checks.push({ ...ck, id: 'c' + Date.now() + Math.random().toString(36).slice(2, 6), scene: K ? 'real' : user.scene, result: v, ts: data.now }); save(); closeSheet(); refresh(); draw(); return; }
     if (act !== 'reset') ui.sure = false;
-    if (act !== 'capitaloff') ui.sureOff = false; if (act !== 'tripoff') ui.sureTrip = false; if (act !== 'goff') ui.sureGuard = false; if (act !== 'kioff') ui.sureKi = false; if (act !== 'pooloff') ui.surePool = false; if (act !== 'knowgone') ui.sureKnow = null; if (act !== 'voiceoff') ui.sureVoice = false; if (act !== 'tonegone') ui.sureTone = null;
+    if (act !== 'capitaloff') ui.sureOff = false; if (act !== 'tripoff') ui.sureTrip = false; if (act !== 'goff') ui.sureGuard = false; if (act !== 'botoff') ui.sureBot = false; if (act !== 'kioff') ui.sureKi = false; if (act !== 'pooloff') ui.surePool = false; if (act !== 'knowgone') ui.sureKnow = null; if (act !== 'voiceoff') ui.sureVoice = false; if (act !== 'tonegone') ui.sureTone = null;
     ACT[act](v, b.dataset); refresh();
     if ((act !== 'calday' && act !== 'kipart') || route()[0] === 'trades') { draw(); refocus(b); }
   });
