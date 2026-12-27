@@ -5,8 +5,8 @@
   const get = () => { try { return JSON.parse(root.localStorage.getItem(KEY)); } catch { return null; } }, set = v => (v ? root.localStorage.setItem(KEY, JSON.stringify(v)) : root.localStorage.removeItem(KEY));
   /** Adresse, wie Cloudflare sie zeigt, mit oder ohne https. null, wenn es keine ist. */
   function address(text) { try { const u = new URL(/^https?:/i.test(text.trim()) ? text.trim() : 'https://' + text.trim()); return u.protocol === 'https:' && u.hostname.endsWith('.workers.dev') ? u.origin : null; } catch { return null; } }
-  async function call(d, method, path, body) {
-    let r; try { r = await root.fetch(d.url + path, { method, headers: { Authorization: 'Bearer ' + d.pass, ...(body ? { 'Content-Type': 'application/json' } : {}) }, body: body && JSON.stringify(body), cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer', redirect: 'error', signal: AbortSignal.timeout(20000) }); }
+  async function call(d, method, path, body, wait = 20000) {
+    let r; try { r = await root.fetch(d.url + path, { method, headers: { Authorization: 'Bearer ' + d.pass, ...(body ? { 'Content-Type': 'application/json' } : {}) }, body: body && JSON.stringify(body), cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer', redirect: 'error', signal: AbortSignal.timeout(wait) }); }
     catch { throw new Error('Der Dienst ist nicht erreichbar. Stimmt die Adresse, und bist du im Internet?'); }
     const j = await r.json().catch(() => ({})); if (!r.ok || j.v !== 1) throw new Error(j.error || `Der Dienst antwortet nicht wie erwartet (${r.status}).`); return j;
   }
@@ -33,8 +33,10 @@
   /** Gibt dem Dienst die Teilziele der offenen Trades, siehe dienst/ziel.mjs. */
   const plan = p => call(get(), 'POST', '/plan', p);
   const probe = () => call(get(), 'POST', '/probe');
+  /** Ein bestätigter Knopf am offenen Trade, siehe dienst/lenken.mjs. Ohne steps nur die offenen Positionen von eben. */
+  const steer = (demo, steps) => call(get(), 'POST', '/lenken', { demo, steps }, 60000);
   async function off() { const d = get(); set(null); if (d) await call(d, 'DELETE', '/meldungen').catch(() => {}); if (able()) { const reg = await navigator.serviceWorker.getRegistration(), sub = reg && await reg.pushManager.getSubscription(); if (sub) await sub.unsubscribe(); } }
 
-  TB.dienst = { address, linked: () => !!get(), connect, on, look, plan, probe, off };
+  TB.dienst = { address, linked: () => !!get(), connect, on, look, plan, probe, steer, off };
   if (typeof module !== 'undefined') module.exports = TB.dienst;
 })(typeof window !== 'undefined' ? window : globalThis);

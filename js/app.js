@@ -338,10 +338,12 @@
   const W = TB.wache, limits = {};
   /** Was eine ungewöhnliche Bewegung ist, je Markt einmal am Tag gerechnet. */
   function limitsOf(idx) { const l = K.candles(idx, data.now - 25 * TB.DAY, data.now, false); if (!l || !l.length) return null; const k = `${today}/${l.length > 2000}`; if (!limits[idx] || limits[idx].k !== k) limits[idx] = { k, v: W.norm(l) }; return limits[idx].v; }
+  let quotes = { at: 0, by: {} }; // Kurse der offenen Positionen, eben von Capital.com
+  const quote = raw => { quotes = { at: Date.now(), by: Object.fromEntries(TB.lenken.positions(raw).filter(p => p.price !== null).map(p => [`${p.idx}/${p.dir}`, p.price])) }; };
   /** Offene Trades mit ihren letzten Stops. price ist der letzte bekannte Kurs. */
   const openNow = () => data.trades.filter(TB.isOpen).map(t => {
     const legs = TB.group.legsOf(t).filter(TB.isOpen), l = K.candles(t.idx, data.now - 6 * 60 * TB.MIN, data.now, false), last = l && l[l.length - 1];
-    return { t, idx: t.idx, dir: t.dir, entry: TB.openEntry(t) ?? t.entry, stops: legs.map(x => (x.stops && x.stops.length ? x.stops[x.stops.length - 1].level : x.stop) ?? null), net: TB.floating(t), price: last && data.now - last.ts < 15 * TB.MIN ? last.c + (t.dir === 'short' ? K.spread[t.idx] || 0 : 0) : null };
+    return { t, idx: t.idx, dir: t.dir, entry: TB.openEntry(t) ?? t.entry, stops: legs.map(x => (x.stops && x.stops.length ? x.stops[x.stops.length - 1].level : x.stop) ?? null), net: TB.floating(t), price: (Date.now() - quotes.at < TB.MIN && quotes.by[`${t.idx}/${t.dir}`]) || (last && data.now - last.ts < 15 * TB.MIN ? last.c + (t.dir === 'short' ? K.spread[t.idx] || 0 : 0) : null) };
   });
   /** Bewegungen der letzten 24 Stunden, seit der Trade offen ist. Nur fertige Kerzen zählen. */
   const strong = l => [...new Set(l.map(o => o.idx))].flatMap(idx => {
@@ -354,25 +356,31 @@
     if (!host || !K) return false;
     const l = openNow(), news = W.eventNews(l, data.now, k => told.has(k), k => told.add(k), advise); news.push(...goalNews(l));
     for (const x of strong(l)) { const k = `bewegung/${x.l[0].idx}`; if (data.now - x.m.ts < NEAR && !(data.now - (movedAt[k] || 0) < W.PAUSE)) { movedAt[k] = x.m.ts; news.push(W.moveText(x.m, x.l)); if (ki.login) { const o = x.l[0], id = `${o.idx}/${x.m.ts}`; reasons.set(id, null); tell({ type: 'grund', id, text: W.reasonText({ idx: o.idx, d: x.m.d, price: K.candles(o.idx, data.now - TB.DAY, data.now, false).at(-1).c, ts: x.m.ts }) }); } } }
-    if (news.length) tell({ type: 'remind', title: news.length > 1 ? `${news.length} Hinweise` : news[0].title, text: news.map(n => (news.length > 1 ? n.title + '. ' : '') + n.text).join('\n') });
+    if (news.length) tellNews(news);
     return news.length > 0;
   }
+  const tellNews = news => tell({ type: 'remind', ...(news.length === 1 && news[0].to ? { to: news[0].to } : {}), title: news.length > 1 ? `${news.length} Hinweise` : news[0].title, text: news.map(n => (news.length > 1 ? n.title + '. ' : '') + n.text).join('\n') });
   // ── Teilziel (wache.js): Erinnerung an den eigenen Plan. Die Regel goal steht in Prozent des ersten Risikos, 1 heißt aus; ein eigener Kurs steht am Trade ──
   const GOALS = 'tagebuch333.teilziele'; let goalsTold = load(GOALS, []);
-  const goalPct = () => data.rules.goal ?? W.GOAL, goalOf = t => W.goalOf(t, goalPct(), (data.marks[t.id] || {}).goal);
+  const goalPct = () => data.rules.goal ?? W.GOAL, ownGoal = t => (data.marks[t.id] || {}).goal, goalOf = t => W.goalOf(t, goalPct(), ownGoal(t));
+  /** Zweites Ziel. Kommt das erste aus dem Vorschlag, ist es dessen Ziel 2, sonst das Doppelte des Stop-Abstands. */
+  const nextOf = t => { const v = adviceOf(t); return W.nextOf(t, goalPct(), ownGoal(t), v && ownGoal(t) === String(v.goals[0].level) ? v.goals[1].level : null); };
   /** Am PC zählen auch Spitzen der letzten zehn Minuten, seit der Trade offen ist. */
   function goalNews(l) {
     const out = [];
     for (const o of l) {
-      const g = goalOf(o.t), k = g && `${o.t.id}/${W.goalKey(g)}`; if (!g || goalsTold.includes(k) || (!g.own && TB.partial(o.t))) continue;
+      const key = g => `${o.t.id}/${W.goalKey(g)}`, first = goalOf(o.t), next = nextOf(o.t); if (!first) continue;
       const b = (K.candles(o.idx, Math.max(o.t.entryTs, data.now - 10 * TB.MIN), data.now, false) || []), add = o.dir === 'short' ? K.spread[o.idx] || 0 : 0;
-      if (![o.price, ...b.map(x => (o.dir === 'long' ? x.h : x.l + add))].some(p => W.reached(o.dir, g.level, p))) continue;
-      goalsTold = [...goalsTold, k].slice(-100); store(GOALS, goalsTold); out.push(W.goalText(o, g));
+      const hit = g => !!g && [o.price, ...b.map(x => (o.dir === 'long' ? x.h : x.l + add))].some(p => W.reached(o.dir, g.level, p)), g = hit(next) ? next : hit(first) ? first : null;
+      if (!g || goalsTold.includes(key(g)) || (!g.second && !g.own && TB.partial(o.t))) continue;
+      goalsTold = [...new Set([...goalsTold, key(first), key(g)])].slice(-100); store(GOALS, goalsTold); out.push({ ...W.goalText(o, g), to: 'trade-' + o.t.id }); // Wer beim zweiten Ziel ist, braucht keine Erinnerung ans erste mehr
     }
+    // Von Capital.com am Ziel geschlossen
+    for (const t of data.trades) for (const x of TB.group.legsOf(t)) { const k = `zu/${x.id}`; if (TB.isOpen(x) || x.exitReason !== 'target' || data.now - x.exitTs > NEAR || goalsTold.includes(k)) continue; goalsTold = [...goalsTold, k].slice(-100); store(GOALS, goalsTold); out.push({ title: `${TB.market(t.idx)} ${t.dir === 'long' ? 'Long' : 'Short'}: am Ziel geschlossen`, text: `${TB.lenken.lot(x.size)} bei ${px(x.exit)}${x.net == null ? '' : `, Ergebnis ${sign(x.net, 0)}${nf(x.net, 0)} $`}.`, to: 'trade-' + t.id }); }
     return out;
   }
   /** Was der Dienst unterwegs für die offenen Trades wissen muss: Teilziele und, für die Empfehlung vor Terminen, die früheren Weiten. */
-  const goalPlan = () => ({ pct: goalPct(), widths: TB.frueher.slim(earlierFound()), deals: Object.fromEntries(data.trades.filter(TB.isOpen).flatMap(t => TB.group.legsOf(t).filter(TB.isOpen).map(l => [l.id, { stop: l.stop ?? null, own: W.priceOf((data.marks[t.id] || {}).goal), done: TB.partial(t) }]))) });
+  const goalPlan = () => ({ pct: goalPct(), widths: TB.frueher.slim(earlierFound()), deals: Object.fromEntries(data.trades.filter(TB.isOpen).flatMap(t => TB.group.legsOf(t).filter(TB.isOpen).map(l => [l.id, { stop: l.stop ?? null, own: W.priceOf(ownGoal(t)), next: (nextOf(t) || {}).level ?? null, done: TB.partial(t) }]))) });
   let goalsSent = '', goalsBusy = false;
   async function sendGoals() {
     if (!hosted || !K || !guard.linked || goalsBusy) return; const p = goalPlan(), j = JSON.stringify(p); if (j === goalsSent) return;
@@ -382,10 +390,54 @@
   /** Karte am offenen Trade. */
   function vGoal(t) {
     if (!K || !TB.isOpen(t)) return '';
-    const o = openNow().find(x => x.t === t), g = goalOf(t), own = g && g.own;
-    return `<section class="card" id="goal"><h2>Teilziel</h2>${g ? `<div class="rows"><div><span>${own ? 'Dein eigener Kurs' : W.goalWhat(g)}</span><b class="num">${goalLine(o, g)}</b></div></div>` : `<p class="soft">${goalPct() < 50 ? 'Die Erinnerung ist ausgeschaltet. Mit einem eigenen Kurs gilt sie nur für diesen Trade.' : 'Ohne geplanten Stop lässt sich keins berechnen. Trag einen eigenen Kurs ein.'}</p>`}
+    const o = openNow().find(x => x.t === t), g = goalOf(t), g2 = nextOf(t), own = g && g.own;
+    return `<section class="card" id="goal"><h2>Teilziel</h2>${g ? `<div class="rows"><div><span>${own ? 'Dein eigener Kurs' : W.goalWhat(g)}</span><b class="num">${goalLine(o, g)}</b></div>${g2 ? `<div><span>Danach, für den Rest<br><span class="soft small">${W.goalWhat(g2)}</span></span><b class="num">${goalLine(o, g2)}</b></div>` : ''}</div>` : `<p class="soft">${goalPct() < 50 ? 'Die Erinnerung ist ausgeschaltet. Mit einem eigenen Kurs gilt sie nur für diesen Trade.' : 'Ohne geplanten Stop lässt sich keins berechnen. Trag einen eigenen Kurs ein.'}</p>`}
       <div class="chips" style="margin-top:12px"><input type="text" inputmode="decimal" id="goalpx" aria-label="Eigener Kurs" placeholder="Eigener Kurs" autocomplete="off"><button type="button" class="btn" data-act="goalset" data-id="${esc(t.id)}">Speichern</button>${own ? `<button type="button" class="btn second" data-act="goaloff" data-id="${esc(t.id)}">Eigenen Kurs löschen</button>` : ''}</div>${ui.goalError ? `<p class="neg" role="alert">${esc(ui.goalError)}</p>` : ''}</section>`;
   }
+  // ── Trade managen (lenken.js): Jeder Knopf zeigt zuerst, was genau passiert. Erst „Jetzt ausführen“ schickt es ab ──
+  const L = TB.lenken; let mg = null, steerNo = 0, demo = { busy: false, error: '', list: null }; const asked3 = new Map(), gone = new Set(); // gone: eben geschlossen, bis der neue Stand da ist
+  /** Führt Schritte aus oder liest nur den Stand: am PC das Programm, am iPhone der eigene Dienst. */
+  const steer = (isDemo, steps) => (host ? new Promise((ok, no) => { const nr = ++steerNo; asked3.set(nr, m => (m.error ? no(new Error(m.error)) : ok(m))); tell({ type: 'lenken', nr, demo: isDemo, steps }); }) : TB.dienst.steer(isDemo, steps));
+  function steered(m) { const f = asked3.get(m.nr); asked3.delete(m.nr); if (f) f(m); }
+  const mgOf = t => (mg && mg.ids.some(id => idsOf(t).includes(id)) ? mg : null), idsOf = t => t.ids || TB.group.legsOf(t).filter(TB.isOpen).map(l => l.id);
+  const mgDraw = () => { if (['trade', 'mehr'].includes(route()[0]) && !ck) draw(); };
+  /** Schritt eins: die Positionen von eben holen und daraus den Plan zeigen. */
+  async function mgAsk(t, kind, id) {
+    if (mg && mg.busy) return; const typed = (mgOf(t) || {}).typed || {}, value = W.priceOf(typed[kind]), next = t.demo ? W.goalOf(t, 200, null) : nextOf(t);
+    const me = mg = { ids: idsOf(t), demo: !!t.demo, kind, typed, busy: true, plan: null, results: null, error: '' };
+    try {
+      const l = L.positions((await steer(me.demo, [])).positions).filter(p => me.ids.includes(p.id)), aim = next && roundPx(next.level);
+      me.plan = L.plan(kind, l, { next: aim, value, id }); me.error = me.plan.error; me.at = Date.now();
+    } catch (e) { me.error = e.message; }
+    me.busy = false; if (mg === me) mgDraw();
+  }
+  const roundPx = v => { const u = 10 ** Math.max(0, 5 - Math.ceil(Math.log10(v))); return Math.round(v * u) / u; };
+  /** Schritt zwei: genau das ausführen, was gezeigt wurde. */
+  async function mgGo() {
+    const me = mg; if (!me || me.busy || !me.plan || !me.plan.steps.length) return; me.busy = true; me.sent = true;
+    try { const r = await steer(me.demo, me.plan.steps); me.results = r.results; for (const x of r.results) if (x.ok && x.do === 'close') gone.add(x.id); me.typed = {}; if (me.demo) demo.list = r.positions ? L.trades(L.positions(r.positions)) : demo.list; }
+    catch (e) { me.error = `${e.message} Ob etwas ausgeführt wurde, ist nicht sicher. Sieh bei Capital.com nach.`; }
+    me.busy = false; me.plan = null; if (mg === me) mgDraw(); if (hosted && !me.demo) peek(true);
+  }
+  function vManage(t) {
+    if (!t.demo && (!K || !TB.isOpen(t))) return '';
+    const id = esc(t.id), m = mgOf(t), box = x => `<section class="card" ${t.demo ? '' : 'id="lenken"'}><h2>${t.demo ? `${name(t)}, Demokonto` : 'Trade managen'}</h2>${x}</section>`, b = (kind, l, second, leg) => `<button type="button" class="btn${second ? ' second' : ''}" data-act="mg" data-id="${id}" data-v="${kind}"${leg ? ` data-leg="${esc(leg)}"` : ''} ${mg && mg.busy ? 'disabled' : ''}>${l}</button>`;
+    if (!host && !(hosted && TB.dienst.linked())) return hosted ? box('<p class="soft">Am iPhone laufen die Knöpfe über deinen Internetdienst. Er ist hier noch nicht verbunden.</p><div class="chips" style="margin-top:12px"><a class="btn link" href="#mehr">Zu den Einstellungen</a></div>') : '';
+    if (m && m.busy) return box(`<p class="soft" role="status">${m.sent ? 'Wird ausgeführt und geprüft …' : 'Holt den Stand von eben …'}</p>`);
+    if (m && m.plan && m.plan.steps.length) return box(`<p style="margin-top:6px"><b>${m.demo ? 'Demokonto' : 'Echtes Konto'}.</b> Das passiert jetzt:</p><ul class="todo">${m.plan.lines.map(x => `<li>${esc(x)}</li>`).join('')}</ul><div class="chips" style="margin-top:12px"><button type="button" class="btn" data-act="mggo">Jetzt ausführen</button><button type="button" class="btn second" data-act="mgno">Abbrechen</button></div>`);
+    const said = m && m.results ? (() => { const bad = m.results.filter(r => !r.ok); return `<p class="note" role="status">${bad.length ? `<b>${m.results.length - bad.length} von ${m.results.length} Schritten ausgeführt.</b> ${[...new Set(bad.map(r => esc(r.error)))].join(' ')}` : '<b>Ausgeführt</b> und bei Capital.com geprüft.'}</p>`; })() : '';
+    const legs = t.demo ? t.open : TB.group.legsOf(t).filter(l => TB.isOpen(l) && !gone.has(l.id)).map(l => ({ id: l.id, size: TB.rest(l), entry: l.entry, upl: l.openNet })), took = !t.demo && (TB.partial(t) || idsOf(t).some(x => gone.has(x))), many = legs.length > 1, f = (kind, l, ph) => `<div class="chips mgline"><input type="text" inputmode="decimal" data-mg="${kind}" data-id="${id}" aria-label="${ph}" placeholder="${ph}" autocomplete="off" value="${esc(((m || {}).typed || {})[kind])}">${b(kind, l, true)}</div>`;
+    return box(`${said}${m && m.error ? `<p class="neg" role="alert">${esc(m.error)}</p>` : ''}<div class="chips" style="margin-top:12px">${many && !took ? b('half', 'Hälfte schließen, Rest auf Break-Even') : ''}${legs.length ? b('be', 'Break-Even', many && !took) : ''}</div>
+      ${f('stop', 'Stop nachziehen', 'Neuer Stop')}${f('goal', 'Ziel setzen', 'Neues Ziel')}
+      <div class="rows" style="margin-top:6px">${legs.map(l => `<div><span>${L.lot(l.size)} ab ${px(l.entry)}${l.upl == null ? '' : `<br><span class="small num">${usds(l.upl)}</span>`}</span>${b('close', 'Schließen', true, l.id)}</div>`).join('')}</div>${many ? `<div class="chips" style="margin-top:12px">${b('all', 'Alles schließen', true)}</div>` : ''}
+      <p class="soft small" style="margin-top:10px">Du siehst immer erst, was passiert, und bestätigst es dann. Der Stop rückt nur näher.</p>`);
+  }
+  /** In den Einstellungen: dieselben Knöpfe an offenen Positionen im Demokonto. */
+  function vDemo() {
+    if (host ? !acct.login : !(hosted && TB.dienst.linked())) return '';
+    return `<section class="card abgleich" id="demo"><h2>Knöpfe im Demokonto ausprobieren</h2><p class="soft">Eröffne bei Capital.com im Demokonto zwei kleine Positionen und hole sie hierher. Im Tagebuch wird davon nichts gespeichert.</p><div class="chips"><button type="button" class="btn second" data-act="demo" ${demo.busy ? 'disabled' : ''}>${demo.busy ? 'Holt …' : 'Demo-Positionen holen'}</button></div>${demo.error ? `<p class="neg" role="alert">${esc(demo.error)}</p>` : demo.list && !demo.list.length ? '<p class="soft">Im Demokonto ist gerade nichts offen.</p>' : ''}</section>${(demo.list || []).map(vManage).join('')}`;
+  }
+  async function askDemo() { if (demo.busy) return; demo = { ...demo, busy: true, error: '' }; try { demo.list = L.trades(L.positions((await steer(true, [])).positions)); } catch (e) { demo.error = e.message; } demo.busy = false; mgDraw(); }
   /** „Daytrade“ und „Swing“ zum Antippen, an drei Stellen am Trade (at). Ist schon eins gewählt, fragt das andere nach: überführt oder nur berichtigt. */
   function holdPick(t, at) {
     const m = data.marks[t.id] || {}, l = VS.turns(m.turn), q = ui.turn && ui.turn.id === t.id && ui.turn.at === at && ui.turn.v !== m.hold ? ui.turn.v : null, b = (how, text) => `<button type="button" class="btn second" data-act="turn" data-id="${esc(t.id)}" data-v="${q}" data-how="${how}">${text}</button>`;
@@ -422,7 +474,7 @@
     }
     const at = ts => `${TB.dayOf(ts) === TB.dayOf(t.entryTs) ? '' : `${short(TB.dayOf(ts))} `}${hm(ts)} Uhr`, was = (ts, late) => (!after ? '' : `<br>${ts == null ? `${after.done ? 'nicht' : 'bisher nicht'} erreicht` : `erreicht um ${at(ts)}${late ? ', aber erst nach dem Stop' : ''}`}`);
     return card(`<div class="rows" style="margin-top:6px">${kept || line('Stop', px(v.stop.level), place(v.stop, 'mit Abstand hinter') + was(after && after.stop))}${risk}${v.goals.map((g, i) => line(`Ziel ${i + 1}`, px(g.level), `${place(g, 'vor')}${op && hit ? `<br>früher bei ${hit[i]} von 100 Einstiegen vor dem Stop erreicht` : ''}${after ? was(after.goals[i].ts, after.goals[i].late) : ''}`)).join('')}</div>
-      ${state ? `<p class="note" style="margin-top:12px">${state}</p>` : ''}<p class="soft small" style="margin-top:10px">${kept ? 'Die Ziele setzt du selbst bei Capital.com, das Tagebuch übernimmt sie von dort. ' : op ? 'Stop und Ziele setzt du selbst bei Capital.com, das Tagebuch übernimmt sie von dort. ' : after ? '' : 'Für den Vergleich fehlen hier die Kurse nach dem Einstieg. '}Grundlage ist die Tagesspanne der letzten 14 Handelstage, im Schnitt ${p0(v.atr, t.idx)} Punkte.</p>`);
+      ${state ? `<p class="note" style="margin-top:12px">${state}</p>` : ''}<p class="soft small" style="margin-top:10px">${kept ? 'Die Ziele setzt du oben unter „Trade managen“ oder bei Capital.com. ' : op ? 'Setzen kannst du beides oben unter „Trade managen“ oder bei Capital.com. ' : after ? '' : 'Für den Vergleich fehlen hier die Kurse nach dem Einstieg. '}Grundlage ist die Tagesspanne der letzten 14 Handelstage, im Schnitt ${p0(v.atr, t.idx)} Punkte.</p>`);
   }
   /** Größe abgerundet, damit das Risiko nie über der Grenze liegt. */
   const most = v => { const k = v >= 10 ? 1 : v >= 1 ? 10 : 100; return Math.floor(v * k + 1e-9) / k; };
@@ -931,6 +983,8 @@
     if (m.step === 'kerzen') { K && K.addBars(JSON.parse(m.kerzen)); return redraw(); }
     if (m.step === 'minuten') return gotMinutes(m);
     if (m.step === 'konto') return tookKonto(m);
+    if (m.step === 'lenken') return steered(m);
+    if (m.step === 'kurse') { quote(m.positions); if (K) { data.now = Date.now(); const n = goalNews(openNow()); if (n.length) tellNews(n); } return; }
     if (m.step === 'regeltest') return testBars(JSON.parse(m.text));
     if (m.step === 'klemme') return gotClip(m);
     if (m.step === 'bild') { const mine = fresh && fresh.id === m.id; if (m.data) { gotPic(m.id, m.data); if (mine && !fresh.ok) { fresh.ok = true; announce(); } return; } if (!m.error) { setTimeout(() => asked2.delete(m.id), 5000); return; } shown.delete(m.id); delete user.pics[m.id]; save(); picError = m.error; if (mine) { if (fresh.keys) failed(); fresh = null; } return redraw(); }
@@ -982,7 +1036,7 @@
   async function peek(soon) {
     if (!hosted || !trip.login || trip.halted || trip.busy || peeking || !pcStand || !K || document.visibilityState !== 'visible' || (!soon && Date.now() < peekAt)) return;
     peeking = true;
-    try { const l = await TB.unterwegs.live(); if (trip.login) live = l; peekError = ''; peekAt = Date.now() + (l.pos.size ? 10000 : 30000); }
+    try { const l = await TB.unterwegs.live(); if (trip.login) { live = l; quote(l.raw); } peekError = ''; peekAt = Date.now() + (l.pos.size ? 10000 : 30000); }
     catch (e) { peekError = e.message; peekAt = Date.now() + 60000; if (/^error\.(invalid|null)/.test(e.code || '')) { trip.halted = true; trip.error = e.message; } }
     peeking = false; if (!K || !pcStand || !trip.login) return;
     refresh(); renew();
@@ -1301,7 +1355,7 @@
     id = t.id;
     const day = TB.dayOf(t.entryTs), b = data.breaks[id], n = TB.group.noteOf(t, user.notes), op = TB.isOpen(t), kind = VS.kindOf(data.marks[id]), cell = (l, v, s) => `<div><dt>${l}</dt><dd class="num">${v}</dd>${s ? `<div class="small">${s}</div>` : ''}</div>`;
     return `<div class="top trade"><div><a class="back" href="#trades">‹ Trades</a><div class="huge name">${name(t)}</div><div class="soft">${phone() ? dfmt(day, { weekday: 'short', day: 'numeric', month: 'short' }) : full(day)}, ${hm(t.entryTs)} ${op ? 'Uhr, noch offen' : `bis ${hm(t.exitTs)} Uhr`}${VS.KINDS[kind] ? `<br>${VS.KINDS[kind]}` : ''}</div></div><div class="huge num"${liveTag(t, 'hero')}>${hero(nowNet(t), true)}</div></div>
-    <div class="body">${op ? vAdvise(t) : ''}<section class="card"><div class="price" id="price"></div><div class="chips" style="margin-top:12px"><button type="button" class="pick" data-act="levels" aria-pressed="${ui.levels}">Zonen und Vortag</button></div></section>${op ? '' : vAdvise(t)}
+    <div class="body">${op ? vManage(t) + vAdvise(t) : ''}<section class="card"><div class="price" id="price"></div><div class="chips" style="margin-top:12px"><button type="button" class="pick" data-act="levels" aria-pressed="${ui.levels}">Zonen und Vortag</button></div></section>${op ? '' : vAdvise(t)}
       <dl class="kpis card">${cell('Ergebnis in R', op ? 'offen' : rr(TB.rOf(t)), t.risk || op ? '' : t.stop != null ? 'Das Risiko ließ sich nicht berechnen' : 'Capital.com nennt keinen Stop')}${op && TB.rest(t) < t.size * 0.999 ? cell('Noch offen', `${size(TB.rest(t))} von ${size(t.size)}`, `Kontrakte${t.legs ? `, eröffnet ${lotsOf(t)}` : ''}`) : cell(t.legs && t.size < TB.sum(t.legs.map(l => l.size)) * 0.999 ? 'Größe, höchstens zugleich' : 'Größe', lots(t), lotsOf(t))}${op && (TB.booked(t) != null || TB.rest(t) < t.size * 0.999) ? cell('Schon gebucht', usds(TB.booked(t)), TB.booked(t) == null ? 'Die Buchung fehlt noch' : `Trade gesamt <span${liveTag(t, 'total')}>${usds(TB.total(t))}</span>`) : ''}${cell('Risiko', usd(t.risk), op && t.risk != null && Math.round(TB.riskLeft(t)) !== Math.round(t.risk) ? (TB.riskLeft(t) == null ? 'jetzt ohne Stop' : `jetzt ${usd(TB.riskLeft(t))}`) : '')}${cell('Zwischendurch im Plus', op ? 'offen' : usds(t.mfe), t.mfe == null ? gap(t) : t.legs ? 'höchstens, Positionen addiert' : '')}${cell('Zwischendurch im Minus', op ? 'offen' : usd(neg(t.mae)), t.mae == null ? gap(t) : t.legs ? 'höchstens, Positionen addiert' : '')}${cell('Dauer', op ? 'offen' : dur((t.exitTs - t.entryTs) / TB.MIN))}</dl>
       ${asksWhy(t) ? vWhy(t) : ''}${vReview(t)}${K ? vPics(id) : ''}
       <div class="three"><section class="card"><h2>Bewertung</h2>${rating(t)}<p class="soft small" style="margin-top:12px">Welcher Einstieg war es?</p>${setupPick(t)}<div style="margin-top:12px">${b.length ? b.map(x => `<span class="tag">${TB.BREAKS[x]}</span>`).join('') : '<span class="tag ok">Alle Regeln eingehalten</span>'}</div></section>
@@ -1487,7 +1541,7 @@
   function vGuard() {
     if (!hosted || !Y.phone.pairing()) return '';
     const p = t => `<p class="soft">${t}</p>`, bad = t => (t ? `<p class="neg" role="alert">${esc(t)}</p>` : ''), btn = (a, l, second) => `<button type="button" class="btn ${second ? 'second' : ''}" data-act="${a}" ${guard.busy ? 'disabled' : ''}>${l}</button>`, s = guard.state, typed = guard.typed || {}, head = '<section class="card abgleich" id="dienst"><h2>Meldungen unterwegs</h2>';
-    if (!guard.linked) return `${head}${p('Dein eigener Dienst im Internet prüft jede Minute deine offenen Trades. Er meldet dazu ungewöhnliche Bewegungen und vor großen Terminen auch ohne offenen Trade, selbst wenn das Tagebuch geschlossen und der PC aus ist.')}<input type="text" id="gurl" aria-label="Adresse des Dienstes" placeholder="Adresse des Dienstes" autocomplete="off" autocapitalize="off" spellcheck="false" value="${esc(typed.gurl)}"><input type="password" id="gpass" aria-label="Kennwort des Dienstes" placeholder="Kennwort des Dienstes" autocomplete="off" value="${esc(typed.gpass)}"><div class="chips">${btn('glink', guard.busy ? 'Verbindet …' : 'Verbinden')}</div>${bad(guard.formError)}</section>`;
+    if (!guard.linked) return `${head}${p('Dein eigener Dienst im Internet prüft jede Minute deine offenen Trades. Er meldet dazu ungewöhnliche Bewegungen und vor großen Terminen auch ohne offenen Trade, selbst wenn das Tagebuch geschlossen und der PC aus ist. Auch die Knöpfe unter „Trade managen“ laufen am iPhone über ihn.')}<input type="text" id="gurl" aria-label="Adresse des Dienstes" placeholder="Adresse des Dienstes" autocomplete="off" autocapitalize="off" spellcheck="false" value="${esc(typed.gurl)}"><input type="password" id="gpass" aria-label="Kennwort des Dienstes" placeholder="Kennwort des Dienstes" autocomplete="off" value="${esc(typed.gpass)}"><div class="chips">${btn('glink', guard.busy ? 'Verbindet …' : 'Verbinden')}</div>${bad(guard.formError)}</section>`;
     const lost = s && !s.here, old = s && s.ok && Date.now() - s.ok > 10 * TB.MIN;
     return `${head}${!s ? p(guard.busy ? 'Fragt den Dienst …' : 'Verbunden.') : s.missing.length ? `<p class="note">Bei Cloudflare fehlt noch: ${s.missing.map(esc).join(', ')}.</p>` : lost ? '<p class="note">Meldungen kommen auf diesem iPhone noch nicht an. Schalte sie ein.</p>' : s.error ? `<p class="note">${esc(s.error)}${s.ok ? ` Zuletzt geprüft: ${when(s.ok)}.` : ''}</p>` : old ? `<p class="note">Der Dienst hat seit ${when(s.ok)} nichts mehr geprüft.</p>` : p(s.ok ? `Läuft. Zuletzt geprüft: ${when(s.ok)}, ${pl(s.open.length, 'offener Trade', 'offene Trades')}.` : 'Eingeschaltet. Die erste Prüfung kommt in der nächsten Minute.')}
       ${s && !s.missing.length ? p(s.ki ? `Den Grund einer Bewegung sucht die KI. Diesen Monat verbraucht: ${n1(s.spent)} $ von ${nf(s.limit, 0)} $.` : 'Den Grund einer Bewegung sucht die KI erst, wenn du bei Cloudflare KI_SCHLUESSEL einträgst.') : ''}
@@ -1497,7 +1551,7 @@
   function vKonto() {
     if (!host) return '';
     const p = t => `<p class="soft">${t}</p>`, bad = t => (t ? `<p class="neg" role="alert">${esc(t)}</p>` : ''), f = (id, l, type) => `<input type="${type}" id="${id}" aria-label="${l}" placeholder="${l}" autocomplete="off" spellcheck="false">`;
-    if (!acct.login) return `<section class="card abgleich"><h2>Capital.com</h2>${p('Hier hinterlegst du den API-Schlüssel deines Kontos. Er liegt nur in der Windows-Anmeldeinformationsverwaltung auf diesem PC. Das Tagebuch liest nur: Aufträge sind im Programm gesperrt.')}${f('capkey', 'API-Schlüssel', 'password')}${f('capuser', 'E-Mail-Adresse bei Capital.com', 'text')}${f('cappass', 'Kennwort des API-Schlüssels', 'password')}<div class="chips"><button type="button" class="btn" data-act="capital" ${acct.wait ? 'disabled' : ''}>${acct.wait ? 'Prüft den Zugang …' : 'Verbinden'}</button></div>${bad(acct.formError)}</section>`;
+    if (!acct.login) return `<section class="card abgleich"><h2>Capital.com</h2>${p('Hier hinterlegst du den API-Schlüssel deines Kontos. Er liegt nur in der Windows-Anmeldeinformationsverwaltung auf diesem PC. Das Tagebuch liest und führt an offenen Trades nur aus, was du bestätigst. Trades eröffnen ist im Programm gesperrt.')}${f('capkey', 'API-Schlüssel', 'password')}${f('capuser', 'E-Mail-Adresse bei Capital.com', 'text')}${f('cappass', 'Kennwort des API-Schlüssels', 'password')}<div class="chips"><button type="button" class="btn" data-act="capital" ${acct.wait ? 'disabled' : ''}>${acct.wait ? 'Prüft den Zugang …' : 'Verbinden'}</button></div>${bad(acct.formError)}</section>`;
     const n = K ? data.trades.length : 0, off = K && K.account.currency && K.account.currency !== 'USD';
     return `<section class="card abgleich"><h2>Capital.com</h2>${p(acct.progress ? `Lädt noch: ${esc(acct.progress)}` : K ? `Verbunden. ${pl(n, 'Trade', 'Trades')} ${K.control && K.control.from ? `seit ${dfmt(TB.dayOf(K.control.from), { day: 'numeric', month: 'long', year: 'numeric' })}` : ''}, ${stand()}.` : 'Verbunden. Die ersten Daten werden geladen …')}${off ? `<p class="note">Dieses Konto läuft in ${esc(K.account.currency)}. Beträge tragen trotzdem ein $, deine Limits passen dann nicht.</p>` : ''}${control()}${K && K.notes.length ? `<details class="metric"><summary><span>Was fehlt</span><b class="num">${K.notes.length}</b></summary><p>${K.notes.map(esc).join('<br>')}</p></details>` : ''}<div class="chips">${acct.error ? '<button type="button" class="btn" data-act="capitalretry">Noch einmal</button>' : ''}${K ? '<button type="button" class="btn second" data-act="report">Prüfbericht speichern</button><button type="button" class="btn second" data-act="prices">Kurse zum Vergleich speichern</button>' : ''}<button type="button" class="btn second" data-act="capitaloff">${ui.sureOff ? 'Zugang wirklich löschen?' : 'Zugang löschen'}</button></div>${bad(acct.error)}</section>`;
   }
@@ -1526,8 +1580,8 @@
     const r = data.rules, f = (k, l, h) => `<label class="f"><span>${l}<br><span class="soft small">${h}</span></span><input type="number" inputmode="numeric" min="1" id="r-${k}" data-rule="${k}" value="${r[k]}"></label>`;
     return `<div class="top"><div class="huge name" style="margin:0">Einstellungen</div></div><div class="body"><div class="two"><div class="col">
       <section class="card"><h2>Ansicht</h2>${seg('look', [['light', 'Hell'], ['dark', 'Dunkel'], ['auto', 'Automatisch']], look, true)}<p class="soft small" style="margin-top:10px">PC und iPhone merken sich ihre Wahl getrennt.</p></section>
-      ${vBack()}${vKonto()}${host ? vKi() + vValues() + vVoice() : ''}${K || pending() ? '' : `<section class="card"><h2>Beispielsituation</h2><div class="chips">${Object.entries(S.SCENES).map(([k, v]) => `<button type="button" class="pick" data-act="scene" data-v="${k}" aria-pressed="${k === user.scene}">${v.label}</button>`).join('')}</div><p class="soft small" style="margin-top:10px">Zum Ausprobieren: So reagieren „Heute“ und der Check in jeder Lage. Alle Kurse und Trades sind erfunden.</p></section>`}${vLink()}${vTrip()}${vGuard()}${!host && K ? vKi() + vValues() + vVoice() : ''}</div>
-      <section class="card"><h2>Deine Regeln</h2><div class="rows">${f('maxTrades', 'Trades pro Tag', 'höchstens')}${f('maxLoss', 'Tagesverlust in $', 'danach ist Schluss')}${f('maxStops', 'Stop-Losses pro Tag', 'danach ist Schluss')}${f('maxRisk', 'Risiko pro Trade in $', 'höchstens')}</div><h2 style="margin-top:20px">Erinnerung am Teilziel</h2>${seg('goal', [[1, 'Aus'], [100, '1-fach'], [150, '1,5-fach'], [200, '2-fach']], goalPct(), true)}<p class="soft small" style="margin-top:10px">Du bekommst eine Meldung, sobald der Gewinn so viel mal so groß ist wie dein erstes Risiko. Am offenen Trade kannst du stattdessen einen eigenen Kurs eintragen.</p></section></div>
+      ${vBack()}${vKonto()}${host ? vKi() + vValues() + vVoice() : ''}${K || pending() ? '' : `<section class="card"><h2>Beispielsituation</h2><div class="chips">${Object.entries(S.SCENES).map(([k, v]) => `<button type="button" class="pick" data-act="scene" data-v="${k}" aria-pressed="${k === user.scene}">${v.label}</button>`).join('')}</div><p class="soft small" style="margin-top:10px">Zum Ausprobieren: So reagieren „Heute“ und der Check in jeder Lage. Alle Kurse und Trades sind erfunden.</p></section>`}${vLink()}${vTrip()}${vGuard()}${vDemo()}${!host && K ? vKi() + vValues() + vVoice() : ''}</div>
+      <section class="card"><h2>Deine Regeln</h2><div class="rows">${f('maxTrades', 'Trades pro Tag', 'höchstens')}${f('maxLoss', 'Tagesverlust in $', 'danach ist Schluss')}${f('maxStops', 'Stop-Losses pro Tag', 'danach ist Schluss')}${f('maxRisk', 'Risiko pro Trade in $', 'höchstens')}</div><h2 style="margin-top:20px">Erinnerung am Teilziel</h2>${seg('goal', [[1, 'Aus'], [100, '1-fach'], [150, '1,5-fach'], [200, '2-fach']], goalPct(), true)}<p class="soft small" style="margin-top:10px">Du bekommst eine Meldung, sobald der Gewinn so viel mal so groß ist wie dein erstes Risiko, und bei 1-fach und 1,5-fach noch eine beim Doppelten. Am offenen Trade kannst du stattdessen einen eigenen Kurs eintragen.</p></section></div>
       <div class="chips">${host ? '<button class="btn second" data-act="csv">Trades als CSV speichern</button><button class="btn second" data-act="backups">Sicherungen öffnen</button>' : ''}<button class="btn second" data-act="reset">${ui.sure ? (ready() ? 'Wirklich auf PC und iPhone zurücksetzen?' : 'Wirklich alles zurücksetzen?') : 'Meine Eingaben zurücksetzen'}</button></div><p class="soft small" style="padding:0 4px">Version ${TB.VERSION}</p></div>`;
   }
 
@@ -1630,6 +1684,7 @@
   }
 
   // ── Bedienung ──
+  const t0 = id => (demo.list || []).find(t => t.id === id) || byId(id);
   const ACT = {
     period: v => { ui.period = v; }, ap: v => { ui.ap = v; }, part: v => { ui.part = v; hush(); speakError = ''; }, kipart: v => { location.hash = v; }, say: v => speak(v), ask: () => sendAsk($('#frage').value, false), askloud: () => sendAsk($('#frage').value, true), mic: () => mic(), micoff: () => { const r = rec; rec = null; chat.state = ''; if (r) r.drop(); }, dim: v => { ui.dim = v; }, month: v => { ui.month = v; }, lage: v => { ui.lage = v; }, levels: () => { ui.levels = !ui.levels; }, week: v => { ui.week = v; },
     filter: v => { ui.filter = v; ui.shown = 40; }, more: () => { ui.shown += 60; }, allDays: () => { ui.day = null; },
@@ -1663,6 +1718,7 @@
       const t = byId(d.id), n = W.priceOf($('#goalpx').value), s = t.dir === 'long' ? 1 : -1; ui.goalError = n === null ? 'Das ist kein Kurs.' : s * (n - t.entry) <= 0 ? `Das Teilziel muss ${s > 0 ? 'über' : 'unter'} dem Einstieg liegen.` : '';
       if (ui.goalError) return; gather(d.id); (user.marks[d.id] ||= {}).goal = String(n); save(); refresh(); sendGoals();
     },
+    mg: (v, d) => { const t = t0(d.id); if (t) mgAsk(t, v, d.leg); }, mggo: () => { mgGo(); }, mgno: () => { mg = null; }, demo: () => { askDemo(); },
     goaloff: (v, d) => { gather(d.id); (user.marks[d.id] ||= {}).goal = null; save(); refresh(); sendGoals(); },
     split: v => { const t = byId(v), pics = picsOf(t.id); TB.group.apart(v, t, user.marks); save(); refresh(); movePics(pics, [byId(t.id), byId(v)]); },
     assign: (v, d) => { gather(d.id); (user.marks[d.id] ||= {}).setup = v; ui.assigned = d.id; save(); },
@@ -1721,11 +1777,11 @@
     if (t.id === 'ckrisk' && ck) { ck.risk = +t.value > 0 ? +t.value : null; setTimeout(() => ck && sheet()); }
     if (t.dataset.rule) { const n = Math.floor(+t.value); if (n >= 1) { user.rules[t.dataset.rule] = n; save(); refresh(); } t.value = data.rules[t.dataset.rule]; }
   });
-  document.addEventListener('input', e => { if (e.target.closest('#dienst')) (guard.typed ||= {})[e.target.id] = e.target.value; if (e.target.closest('#unterwegs')) (trip.typed ||= {})[e.target.id] = e.target.value; /* Den Schlüssel holt man aus Safari, dazwischen zeichnet sich die Seite neu */ if (e.target.id === 'frage') chat.draft = e.target.value; if (e.target.dataset.know) draft[e.target.dataset.know] = e.target.value; if (e.target.id === 'note') { gather(e.target.dataset.id); (user.notes[e.target.dataset.id] ||= { text: '', tags: [] }).text = e.target.value; save(); } if (e.target.id === 'whytext') whyDraft(byId(e.target.dataset.id)).text = e.target.value; });
+  document.addEventListener('input', e => { if (e.target.closest('#dienst')) (guard.typed ||= {})[e.target.id] = e.target.value; if (e.target.closest('#unterwegs')) (trip.typed ||= {})[e.target.id] = e.target.value; /* Den Schlüssel holt man aus Safari, dazwischen zeichnet sich die Seite neu */ if (e.target.dataset.mg) { const t = t0(e.target.dataset.id); if (t) { if (!mgOf(t)) mg = { ids: idsOf(t), demo: !!t.demo, typed: {}, error: '' }; mg.typed[e.target.dataset.mg] = e.target.value; } } if (e.target.id === 'frage') chat.draft = e.target.value; if (e.target.dataset.know) draft[e.target.dataset.know] = e.target.value; if (e.target.id === 'note') { gather(e.target.dataset.id); (user.notes[e.target.dataset.id] ||= { text: '', tags: [] }).text = e.target.value; save(); } if (e.target.id === 'whytext') whyDraft(byId(e.target.dataset.id)).text = e.target.value; });
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && ck) closeSheet(); });
   document.addEventListener('paste', e => { const r = route(), l = [...(e.clipboardData ? e.clipboardData.files : [])].filter(f => f.type.startsWith('image/')); if (!K || ck || !l.length) return; if (r[0] === 'trade' && byId(r[1])) { e.preventDefault(); const id = byId(r[1]).id; addPics(l, id, guessArt(id)); } else if (host) { e.preventDefault(); addPics(l, LOOSE).then(() => tell({ type: 'fresh' })); } });
   document.addEventListener('visibilitychange', () => { if (host && document.visibilityState !== 'visible' && speaking) { hush(); redraw(); } }); if (synth) synth.getVoices(); // Der erste Aufruf lädt die Stimmen
-  addEventListener('hashchange', () => { if (note) stopNote(); hush(); speakError = ''; ui.goalError = ''; if (route()[0] === 'assistent') readKi(); ui.vid = null; ui.addVid = false; if (ck) closeSheet(); if (route()[0] !== 'trades' && route()[0] !== 'trade') ui.day = null; draw(true); });
+  addEventListener('hashchange', () => { if (note) stopNote(); hush(); speakError = ''; ui.goalError = ''; if (mg && !mg.busy) mg = null; if (route()[0] === 'assistent') readKi(); ui.vid = null; ui.addVid = false; if (ck) closeSheet(); if (route()[0] !== 'trades' && route()[0] !== 'trade') ui.day = null; draw(true); });
   let w = innerWidth; addEventListener('resize', () => { if (innerWidth !== w) { w = innerWidth; if (!/TEXTAREA|INPUT/.test(document.activeElement.tagName)) draw(); } });
 
   // Link aus dem QR-Code: Der Schlüssel steht hinter dem # und verlässt das iPhone nicht.
