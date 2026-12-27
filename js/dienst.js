@@ -37,7 +37,7 @@
   const steer = (demo, steps) => call(get(), 'POST', '/lenken', { demo, steps }, 60000);
   /** Gold-Bot im Demokonto: { on } schaltet ihn, { risk } ändert sein Risiko je Trade, siehe dienst/bot.mjs. */
   const bot = q => call(get(), 'POST', '/bot', q, 60000);
-  /** Verlustbremse { on, stop, all }, Tagesbremse { day } und Teilgewinn im Demokonto { auto }, im echten Konto { real, realAll, aim }, immer mit den Grenzen aus den Einstellungen (rules), siehe dienst/bremse.mjs. */
+  /** Verlustbremse { on, stop, all }, Tagesbremse { day } und Teilgewinn im Demokonto { auto }, im echten Konto { real, realAll, aim, put }, immer mit den Grenzen aus den Einstellungen (rules), siehe dienst/bremse.mjs. */
   const brake = q => call(get(), 'POST', '/bremse', q, 60000);
   /** Kurse eines Tages zu einem Trade des Bots, für den Chart. */
   const botBars = day => call(get(), 'POST', '/bot/kurse', { day }, 40000).then(r => r.bars);
