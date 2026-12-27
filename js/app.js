@@ -380,11 +380,11 @@
     return out;
   }
   /** Was der Dienst unterwegs für die offenen Trades wissen muss: Teilziele und, für die Empfehlung vor Terminen, die früheren Weiten. */
-  const goalPlan = () => ({ pct: goalPct(), widths: TB.frueher.slim(earlierFound()), deals: Object.fromEntries(data.trades.filter(TB.isOpen).flatMap(t => TB.group.legsOf(t).filter(TB.isOpen).map(l => [l.id, { stop: l.stop ?? null, own: W.priceOf(ownGoal(t)), next: (nextOf(t) || {}).level ?? null, done: TB.partial(t) }]))) });
+  const goalPlan = () => ({ pct: goalPct(), rules: brakeRules(), widths: TB.frueher.slim(earlierFound()), deals: Object.fromEntries(data.trades.filter(TB.isOpen).flatMap(t => TB.group.legsOf(t).filter(TB.isOpen).map(l => [l.id, { stop: l.stop ?? null, own: W.priceOf(ownGoal(t)), next: (nextOf(t) || {}).level ?? null, done: TB.partial(t) }]))) });
   let goalsSent = '', goalsBusy = false;
   async function sendGoals() {
     if (!hosted || !K || !guard.linked || goalsBusy) return; const p = goalPlan(), j = JSON.stringify(p); if (j === goalsSent) return;
-    goalsBusy = true; try { await TB.dienst.plan(p); goalsSent = j; } catch { /* Ohne Netz oder mit älterem Dienst: beim nächsten Stand noch einmal */ } goalsBusy = false;
+    goalsBusy = true; try { const s = await TB.dienst.plan(p); goalsSent = j; if (guard.state && s.bremse) { guard.state = { ...guard.state, bremse: s.bremse }; if (route()[0] === 'mehr') redraw(); } } catch { /* Ohne Netz oder mit älterem Dienst: beim nächsten Stand noch einmal */ } goalsBusy = false;
   }
   const goalLine = (o, g) => { const s = o.dir === 'long' ? 1 : -1, d = o.price == null ? null : s * (g.level - o.price); return `${px(g.level)}${goalsTold.includes(`${o.t.id}/${W.goalKey(g)}`) || (d != null && d <= 0) ? ', erreicht' : d == null ? '' : `, noch ${nf(d, 1)} Punkte`}`; };
   /** Karte am offenen Trade. */
@@ -1611,6 +1611,24 @@
       ${s && !s.missing.length ? p(s.ki ? `Den Grund einer Bewegung sucht die KI. Diesen Monat verbraucht: ${n1(s.spent)} $ von ${nf(s.limit, 0)} $.` : 'Den Grund einer Bewegung sucht die KI erst, wenn du bei Cloudflare KI_SCHLUESSEL einträgst.') : ''}
       <div class="chips">${s && lost ? btn('gon', 'Meldungen einschalten') : s ? btn('gprobe', 'Probe schicken') : ''}${btn('glook', 'Neu prüfen', true)}${btn('goff', ui.sureGuard ? 'Wirklich trennen?' : 'Trennen', true)}</div>${guard.said ? `<p class="soft" role="status">${esc(guard.said)}</p>` : ''}${bad(guard.error)}</section>`;
   }
+  // ── Verlustbremse, Tagesbremse und Teilgewinn im Dienst (dienst/bremse.mjs). Geschaltet wird am iPhone, die Grenzen kommen aus „Deine Regeln“ ──
+  const brakeRules = () => { const { maxRisk, maxLoss, maxStops, maxTrades } = data.rules; return { maxRisk, maxLoss, maxStops, maxTrades }; };
+  function vBrake() {
+    const p = t => `<p class="soft">${t}</p>`, head = '<section class="card abgleich" id="bremse"><h2>Verluste begrenzen</h2>';
+    if (host) return K ? `${head}${p('Verlustbremse und Tagesbremse schaltest du am iPhone. Änderst du hier eine Grenze, gilt sie für die Bremsen, sobald du das Tagebuch am iPhone geöffnet hast.')}</section>` : '';
+    if (!hosted || !guard.linked || !K) return '';
+    const s = guard.state, b = s && s.bremse, r = data.rules; if (!b) return `${head}${p(!s ? (guard.busy ? 'Fragt den Dienst …' : 'Der Dienst ist gerade nicht erreichbar.') : 'Dein Internetdienst kennt die Bremsen noch nicht. Er aktualisiert sich gerade.')}</section>`;
+    const off = guard.busy ? 'disabled' : '', x = b.rules, sw = (k, l, v) => `<h3>${l}</h3><div class="seg wide" role="group" aria-label="${l}">${[['on', 'Ein'], ['off', 'Aus']].map(([o, n]) => `<button type="button" data-act="brake" data-k="${k}" data-v="${o}" aria-pressed="${(o === 'on') === v}" ${off}>${n}</button>`).join('')}</div>`;
+    const old = x && ['maxRisk', 'maxLoss', 'maxStops'].some(k => x[k] !== r[k]) && (b.on || b.day), bad = t => (t ? `<p class="note">${esc(t)}</p>` : ''), ask = (sure, text, yes) => (ui.sureBrake === sure ? `<div class="turn"><p class="small">${text}</p><div class="chips"><button type="button" class="btn" data-act="brake" data-k="${sure.split('/')[0]}" data-v="on" ${off}>${yes}</button><button type="button" class="link" data-act="brakeno">Abbrechen</button></div></div>` : '');
+    const free = b.on && b.free.length ? `<p class="note">Ohne Bremse, weil vorher eröffnet: ${b.free.map(o => `${TB.market(o.idx)} ${o.dir === 'long' ? 'Long' : 'Short'}`).join(', ')}.</p>${ui.sureBrake === 'all/on' ? '' : `<div class="chips"><button type="button" class="btn second" data-act="brake" data-k="all" data-v="on" ${off}>Auch dafür einschalten</button></div>`}${ask('all/on', `Steht ein Trade schon ${usd(r.maxRisk)} im Minus, wird er sofort geschlossen.`, 'Einschalten')}` : '';
+    return `${head}${s.on ? '' : '<p class="note">Meldungen kommen auf diesem iPhone nicht an. Die Bremse arbeitet trotzdem.</p>'}
+      ${sw('on', 'Verlustbremse, echtes Konto', b.on)}${ask('on/on', `Ab jetzt schließt der Dienst jeden neuen Trade in deinem echten Konto, der ${usd(r.maxRisk)} im Minus steht, ohne noch einmal zu fragen.`, 'Einschalten')}${p(`Bei ${usd(r.maxRisk)} Verlust wird der Trade geschlossen. Geprüft wird alle 15 Sekunden, bei schnellen Sprüngen kann es mehr werden.`)}
+      ${b.on ? `<h3>Wenn ein Stop fehlt</h3><div class="seg wide" role="group" aria-label="Wenn ein Stop fehlt">${[['on', 'Setzen'], ['off', 'Nur melden']].map(([o, n]) => `<button type="button" data-act="brake" data-k="stop" data-v="${o}" aria-pressed="${(o === 'on') === b.stop}" ${off}>${n}</button>`).join('')}</div>${p(`Zwei Minuten nach dem Einstieg. Gesetzt wird er dort, wo der Trade ${usd(r.maxRisk)} verliert.`)}` : ''}${free}${bad(b.error)}
+      ${sw('day', 'Tagesbremse, echtes Konto', b.day)}${p(`Nur eine Meldung: bei ${pl(r.maxStops, 'Stop-Loss', 'Stop-Losses')} oder ${usd(r.maxLoss)} Tagesverlust, und bei jedem Trade danach.`)}${bad(b.dayError)}
+      ${sw('auto', 'Teilgewinn, nur Demokonto', b.auto)}${p('Am Teilziel wird die Hälfte geschlossen und der Rest auf Break-Even gesetzt. Gilt für Trades, die du im Demokonto selbst eröffnest, nicht für den Gold-Bot. Bei nur einer Position wird nur der Stop nachgezogen.')}${bad(b.demoError)}
+      ${old ? `<p class="note">Der Dienst rechnet noch mit ${usd(x.maxRisk)} pro Trade, ${usd(x.maxLoss)} am Tag und ${pl(x.maxStops, 'Stop-Loss', 'Stop-Losses')}. Die neuen Grenzen gehen gleich hinüber.</p>` : ''}
+      ${b.log.length ? `<details class="metric"><summary><span>Was die Bremsen getan haben</span><b class="num">${b.log.length}</b></summary>${b.log.map(m => `<p><b>${esc(m.title)}</b><br>${when(m.ts)}. ${esc(m.text)}</p>`).join('')}</details>` : ''}${guard.error ? `<p class="neg" role="alert">${esc(guard.error)}</p>` : ''}</section>`;
+  }
   /** Zugang zum Konto, nur im Windows-Programm. Die Eingaben gehen direkt an das Programm und werden hier nirgends gespeichert. */
   function vKonto() {
     if (!host) return '';
@@ -1644,7 +1662,7 @@
     const r = data.rules, f = (k, l, h) => `<label class="f"><span>${l}<br><span class="soft small">${h}</span></span><input type="number" inputmode="numeric" min="1" id="r-${k}" data-rule="${k}" value="${r[k]}"></label>`;
     return `<div class="top"><div class="huge name" style="margin:0">Einstellungen</div></div><div class="body"><div class="two"><div class="col">
       <section class="card"><h2>Ansicht</h2>${seg('look', [['light', 'Hell'], ['dark', 'Dunkel'], ['auto', 'Automatisch']], look, true)}<p class="soft small" style="margin-top:10px">PC und iPhone merken sich ihre Wahl getrennt.</p></section>
-      ${vBack()}${vKonto()}${host ? vKi() + vValues() + vVoice() : ''}${K || pending() ? '' : `<section class="card"><h2>Beispielsituation</h2><div class="chips">${Object.entries(S.SCENES).map(([k, v]) => `<button type="button" class="pick" data-act="scene" data-v="${k}" aria-pressed="${k === user.scene}">${v.label}</button>`).join('')}</div><p class="soft small" style="margin-top:10px">Zum Ausprobieren: So reagieren „Heute“ und der Check in jeder Lage. Alle Kurse und Trades sind erfunden.</p></section>`}${vLink()}${vTrip()}${vGuard()}${host ? '' : '<section class="card abgleich"><h2>Gold-Bot</h2><p class="soft">Handelt eine feste Regel von selbst, nur im Demokonto.</p><div class="chips"><a class="btn second link" href="#bot">Zum Bot</a></div></section>'}${vDemo()}${!host && K ? vKi() + vValues() + vVoice() : ''}</div>
+      ${vBack()}${vKonto()}${host ? vKi() + vValues() + vVoice() : ''}${K || pending() ? '' : `<section class="card"><h2>Beispielsituation</h2><div class="chips">${Object.entries(S.SCENES).map(([k, v]) => `<button type="button" class="pick" data-act="scene" data-v="${k}" aria-pressed="${k === user.scene}">${v.label}</button>`).join('')}</div><p class="soft small" style="margin-top:10px">Zum Ausprobieren: So reagieren „Heute“ und der Check in jeder Lage. Alle Kurse und Trades sind erfunden.</p></section>`}${vLink()}${vTrip()}${vGuard()}${vBrake()}${host ? '' : '<section class="card abgleich"><h2>Gold-Bot</h2><p class="soft">Handelt eine feste Regel von selbst, nur im Demokonto.</p><div class="chips"><a class="btn second link" href="#bot">Zum Bot</a></div></section>'}${vDemo()}${!host && K ? vKi() + vValues() + vVoice() : ''}</div>
       <section class="card"><h2>Deine Regeln</h2><div class="rows">${f('maxTrades', 'Trades pro Tag', 'höchstens')}${f('maxLoss', 'Tagesverlust in $', 'danach ist Schluss')}${f('maxStops', 'Stop-Losses pro Tag', 'danach ist Schluss')}${f('maxRisk', 'Risiko pro Trade in $', 'höchstens')}</div><h2 style="margin-top:20px">Erinnerung am Teilziel</h2>${seg('goal', [[1, 'Aus'], [100, '1-fach'], [150, '1,5-fach'], [200, '2-fach']], goalPct(), true)}<p class="soft small" style="margin-top:10px">Du bekommst eine Meldung, sobald der Gewinn so viel mal so groß ist wie dein erstes Risiko, und bei 1-fach und 1,5-fach noch eine beim Doppelten. Am offenen Trade kannst du stattdessen einen eigenen Kurs eintragen.</p></section></div>
       <div class="chips">${host ? '<button class="btn second" data-act="csv">Trades als CSV speichern</button><button class="btn second" data-act="backups">Sicherungen öffnen</button>' : ''}<button class="btn second" data-act="reset">${ui.sure ? (ready() ? 'Wirklich auf PC und iPhone zurücksetzen?' : 'Wirklich alles zurücksetzen?') : 'Meine Eingaben zurücksetzen'}</button></div><p class="soft small" style="padding:0 4px">Version ${TB.VERSION}</p></div>`;
   }
@@ -1810,6 +1828,10 @@
     tripnow: () => { travel(true); }, tripoff: () => { if (!ui.sureTrip) { ui.sureTrip = true; return; } ui.sureTrip = false; TB.unterwegs.off(); live = null; peekError = ''; Object.assign(trip, TB.unterwegs.status(), { error: '', formError: '' }); if (pcStand) takeSnapshot(pcStand); },
     pool: () => { fore.wait = true; fore.formError = ''; const key = $('#poolkey').value.trim(); draw(); if (key) askValues(key); if (!fore.busy) { fore.wait = false; if (!key) fore.formError = 'Das Feld ist leer.'; draw(); } },
     pooloff: () => { if (!ui.surePool) { ui.surePool = true; return; } ui.surePool = false; dropValues(); },
+    brake: (v, d) => {
+      const k = d.k, on = v === 'on', sure = `${k}/${v}`; if ((k === 'all' || (k === 'on' && on)) && ui.sureBrake !== sure) { ui.sureBrake = sure; return; }
+      ui.sureBrake = null; guarded(() => TB.dienst.brake({ [k]: on, rules: brakeRules() }));
+    }, brakeno: () => { ui.sureBrake = null; },
     boton: () => { guarded(() => TB.dienst.bot({ on: true })); }, botrisk: v => { guarded(() => TB.dienst.bot({ risk: +v })); },
     botoff: () => { if (!ui.sureBot && (botNow() || {}).trade) { ui.sureBot = true; return; } ui.sureBot = false; guarded(() => TB.dienst.bot({ on: false })); },
     glink: () => { const url = $('#gurl').value, pass = $('#gpass').value; guarded(async () => { await TB.dienst.connect(url, pass); guard.typed = null; }, 'formError'); },
@@ -1832,7 +1854,7 @@
     if (act === 'ck') { const k = b.dataset.k; ck[k] = k === 'risk' ? +v : v === 'true' ? true : v === 'false' ? false : v; return again(b); }
     if (act === 'done') { user.checks.push({ ...ck, id: 'c' + Date.now() + Math.random().toString(36).slice(2, 6), scene: K ? 'real' : user.scene, result: v, ts: data.now }); save(); closeSheet(); refresh(); draw(); return; }
     if (act !== 'reset') ui.sure = false;
-    if (act !== 'capitaloff') ui.sureOff = false; if (act !== 'tripoff') ui.sureTrip = false; if (act !== 'goff') ui.sureGuard = false; if (act !== 'botoff') ui.sureBot = false; if (act !== 'kioff') ui.sureKi = false; if (act !== 'pooloff') ui.surePool = false; if (act !== 'knowgone') ui.sureKnow = null; if (act !== 'voiceoff') ui.sureVoice = false; if (act !== 'tonegone') ui.sureTone = null;
+    if (act !== 'capitaloff') ui.sureOff = false; if (act !== 'tripoff') ui.sureTrip = false; if (act !== 'goff') ui.sureGuard = false; if (act !== 'botoff') ui.sureBot = false; if (act !== 'brake') ui.sureBrake = null; if (act !== 'kioff') ui.sureKi = false; if (act !== 'pooloff') ui.surePool = false; if (act !== 'knowgone') ui.sureKnow = null; if (act !== 'voiceoff') ui.sureVoice = false; if (act !== 'tonegone') ui.sureTone = null;
     ACT[act](v, b.dataset); refresh();
     if ((act !== 'calday' && act !== 'kipart') || route()[0] === 'trades') { draw(); refocus(b); }
   });
@@ -1842,7 +1864,7 @@
     const t = e.target;
     if (t.id === 'picfile') { const l = [...t.files], id = t.dataset.id; t.value = ''; t.blur(); addPics(l, id); return; }
     if (t.id === 'ckrisk' && ck) { ck.risk = +t.value > 0 ? +t.value : null; setTimeout(() => ck && sheet()); }
-    if (t.dataset.rule) { const n = Math.floor(+t.value); if (n >= 1) { user.rules[t.dataset.rule] = n; save(); refresh(); } t.value = data.rules[t.dataset.rule]; }
+    if (t.dataset.rule) { const n = Math.floor(+t.value); if (n >= 1) { user.rules[t.dataset.rule] = n; save(); refresh(); sendGoals(); } t.value = data.rules[t.dataset.rule]; }
   });
   document.addEventListener('input', e => { if (e.target.closest('#dienst')) (guard.typed ||= {})[e.target.id] = e.target.value; if (e.target.closest('#unterwegs')) (trip.typed ||= {})[e.target.id] = e.target.value; /* Den Schlüssel holt man aus Safari, dazwischen zeichnet sich die Seite neu */ if (e.target.dataset.mg) { const t = t0(e.target.dataset.id); if (t) { if (!mgOf(t)) mg = { ids: idsOf(t), demo: !!t.demo, typed: {}, error: '' }; mg.typed[e.target.dataset.mg] = e.target.value; } } if (e.target.id === 'frage') chat.draft = e.target.value; if (e.target.dataset.know) draft[e.target.dataset.know] = e.target.value; if (e.target.id === 'note') { gather(e.target.dataset.id); (user.notes[e.target.dataset.id] ||= { text: '', tags: [] }).text = e.target.value; save(); } if (e.target.id === 'whytext') whyDraft(byId(e.target.dataset.id)).text = e.target.value; });
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && ck) closeSheet(); });
