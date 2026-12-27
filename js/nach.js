@@ -3,9 +3,15 @@
   'use strict';
   const TB = root.TB || require('./core.js'), V = root.TB.verhalten || require('./verhalten.js');
   // Von Marco am 23.12.2026: Bei einem Ausstieg von Hand fragt das Tagebuch nach dem Grund, mehrere sind möglich
-  const WHYS = ['Wenig Volumen', 'Trade lief nicht an', 'Auf Break-Even raus', 'News stehen an', 'Gewinn gesichert', 'Risiko begrenzt', 'Setup nicht mehr gültig', 'Bauchgefühl'];
+  const WHYS = ['Wenig Volumen', 'Trade lief nicht an', 'Auf Break-Even raus', 'Stop auf Einstieg', 'News stehen an', 'Gewinn gesichert', 'Risiko begrenzt', 'Setup nicht mehr gültig', 'Bauchgefühl'];
   /** Ausstiege, deren Grund das Tagebuch selbst kennt. */
   const KNOWN = { stop: 'Stop-Loss erreicht', trail: 'Nachgezogener Stop erreicht', target: 'Ziel erreicht', closeout: 'Von Capital.com geschlossen' };
+  /** Der erkannte Grund als Satz oder ''. Lag der Stop zuletzt am Einstieg, heißt er auch so, selbst wenn Kosten ein kleines Minus ergeben. */
+  function known(t) {
+    const hit = (t.legs || [t]).filter(l => !TB.isOpen(l) && (l.exitReason === 'stop' || l.exitReason === 'trail'));
+    const atEntry = l => { const v = TB.stopsOf(l), last = v.length ? v[v.length - 1].level : null; return last != null && Math.abs(last - l.entry) <= Math.max(Math.abs(l.entry - (l.stop ?? l.entry)) * 0.1, l.entry * 0.0002); };
+    return (t.exitReason === 'stop' || t.exitReason === 'trail') && hit.length && hit.every(atEntry) ? 'Stop auf Einstieg erreicht' : KNOWN[t.exitReason] || '';
+  }
   const NAMES = { ein: 'Einstieg', auf: 'Aufstocken', ab: 'Reduzieren', aus: 'Ausstieg' }, MAX_PICS = 8; // Ein Bild kostet höchstens etwa 0,02 $
   /** Wie oft von Hand geschlossen wurde, auch nur ein Teil. Bei Teilen nennt Capital.com keinen Grund, sie gelten als von Hand. */
   const hands = t => TB.sum((t.legs || [t]).map(l => (TB.isOpen(l) ? (l.exits || []).length : Math.max(0, (l.exits || []).length - 1) + (KNOWN[l.exitReason] ? 0 : 1))));
@@ -39,8 +45,9 @@
     put('stop', 'Umgang mit dem Stop', `${t.stop == null ? '' : `Geplanter Stop bei ${P(t.stop)}. `}${STOP[TB.stopWay(t)]}${TB.partial(t) ? ' Ein Teil wurde vorher mit Gewinn geschlossen.' : ''}`);
     const KIND = { in: 'Einstieg', part: 'Teilausstieg', out: 'Ausstieg', stop: 'Stop', target: 'Ziel' };
     put('verlauf', 'Verlauf nach Uhrzeit', TB.steps(t).slice(0, 30).map(e => `${clock(e.ts)} ${KIND[e.kind]} ${e.level == null ? 'entfernt' : P(e.level)}`).join(', ') + '.');
-    if (!asks(t)) put('ausstieg', 'Grund für den Ausstieg', `${KNOWN[t.exitReason]}, vom Tagebuch erkannt.`);
-    else put('ausstieg', 'Grund für den Ausstieg', `${KNOWN[t.exitReason] ? `${KNOWN[t.exitReason]}, vom Tagebuch erkannt. Einen Teil hat er vorher von Hand geschlossen.` : 'Er hat von Hand geschlossen.'}${(n.why || []).length ? ` Seine Gründe: ${n.why.join(', ')}.` : ''}${flat(n.exit) ? ` Dazu schrieb er: „${flat(n.exit).slice(0, 1500)}“` : ''}${(n.why || []).length || flat(n.exit) ? '' : ' Einen Grund hat er nicht genannt.'}`, 'notiz');
+    const own = (n.why || []).length || flat(n.exit), auto = known(t);
+    if (!asks(t) && !own) put('ausstieg', 'Grund für den Ausstieg', `${auto}, vom Tagebuch erkannt.`);
+    else put('ausstieg', 'Grund für den Ausstieg', `${auto ? `${auto}, vom Tagebuch erkannt.${asks(t) ? ' Einen Teil hat er vorher von Hand geschlossen.' : ''}` : 'Er hat von Hand geschlossen.'}${(n.why || []).length ? ` Seine Gründe: ${n.why.join(', ')}.` : ''}${flat(n.exit) ? ` Dazu schrieb er: „${flat(n.exit).slice(0, 1500)}“` : ''}${own ? '' : ' Einen Grund hat er nicht genannt.'}`, 'notiz');
     put('bewertung', 'Seine Bewertung', [{ desk: 'Am Desk gehandelt', away: 'Unterwegs gehandelt', phone: 'Am iPhone gehandelt' }[m.place], { plan: 'Nach Plan', broken: 'Regel gebrochen' }[m.plan], m.setup ? `Einstiegsart: ${TB.ENTRIES[m.setup]}${m.form && TB.lage ? `, ${TB.lage.FORMS[m.form]}` : ''}` : '', m.signal ? 'Nach einem Signal gehandelt' : '', heldAs(m)].filter(Boolean).map(s => s + '.').join(' '), 'notiz');
     put('regeln', 'Regeln', (x.breaks || []).length ? `Verletzt: ${x.breaks.map(b => TB.BREAKS[b]).join(', ')}.` : 'Alle Regeln eingehalten.');
     if (r) put('grenzen', 'Deine eingestellten Grenzen', `Höchstens ${r.maxTrades} Trades am Tag. Schluss bei ${V.usd(r.maxLoss)} Tagesverlust oder ${r.maxStops} Stop-Losses. Höchstens ${V.usd(r.maxRisk)} Risiko je Trade.`);
@@ -70,7 +77,7 @@
   const DAYS = 7, QUIET = TB.MIN, AFTER = 5 * TB.MIN; // Eigene Annahmen: so alt darf ein Trade sein, und so lange wartet das Tagebuch, falls noch etwas dazukommt
   /** Worauf die Nachbereitung wartet: exit (Grund fehlt), rate (Bewertung), note (Notiz), tone (Aufnahme wird Text), old, soon oder ready. Von Hand geht sie immer. x: { mark, note, tones, changed (letzte Eingabe) } */
   function stage(t, x, now) {
-    const m = x.mark || {}, n = x.note || {}, ask = asks(t), said = flat(n.text) || (n.tags || []).length || x.tones.length;
+    const m = x.mark || {}, n = x.note || {}, ask = asks(t), said = flat(n.text) || (n.tags || []).length || (n.why || []).length || flat(n.exit) || x.tones.length;
     if (now - t.exitTs > DAYS * TB.DAY) return 'old';
     if (missing(t, n)) return 'exit';
     if (!m.place || !m.plan) return 'rate';
@@ -88,6 +95,6 @@
     out.title ||= 'Deine Nachbereitung'; return out;
   }
 
-  TB.nach = { WHYS, KNOWN, MAX_PICS, pics, asks, hands, missing, facts, key, stage, check };
+  TB.nach = { WHYS, KNOWN, known, MAX_PICS, pics, asks, hands, missing, facts, key, stage, check };
   if (typeof module !== 'undefined') module.exports = TB.nach;
 })(typeof window !== 'undefined' ? window : globalThis);
