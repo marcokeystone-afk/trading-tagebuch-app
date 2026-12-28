@@ -57,12 +57,14 @@
 
   // ── Einstiegsarten, von Marco am 22.12.2026 bestätigt. Sie beschreiben einen Trade, sie erlauben oder verbieten ihn nicht. ──
   const WHERE = { desk: 'Am Desk', away: 'Unterwegs', phone: 'iPhone' };
-  const ENTRIES = { break: 'Range-Ausbruch', zone: 'Zone', sweep: 'Fehlausbruch', retest: 'Rücktest', pattern: 'Chartmuster', none: 'Keine davon' };
+  const ENTRIES = { break: 'Range-Ausbruch', buyzone: 'Buy Zone', sellzone: 'Sell Zone', support: 'Support', resistance: 'Resistance', sweep: 'Fehlausbruch', retest: 'Rücktest', pattern: 'Chartmuster', none: 'Keine davon', zone: 'Zone' };
+  /** Zur Auswahl. „Zone“ ist seit dem 28.12.2026 durch Buy Zone und Sell Zone ersetzt und bleibt nur an Trades stehen, die es schon tragen. */
+  const entries = cur => Object.entries(ENTRIES).filter(([k]) => k !== 'zone' || cur === 'zone');
   /** Was der Check je Einstiegsart fragt. */
-  const ASK = { break: ['breakout', 'stop'], zone: ['trend', 'zone', 'confirm', 'stop'], sweep: ['sweep', 'confirm', 'stop'], retest: ['retest', 'confirm', 'stop'], pattern: ['neck', 'stop'], none: [] };
+  const ASK = { break: ['breakout', 'stop'], buyzone: ['trend', 'zone', 'confirm', 'stop'], sellzone: ['trend', 'zone', 'confirm', 'stop'], support: ['level', 'confirm', 'stop'], resistance: ['level', 'confirm', 'stop'], sweep: ['sweep', 'confirm', 'stop'], retest: ['retest', 'confirm', 'stop'], pattern: ['neck', 'stop'], none: [] };
   const early = form => /Early$/.test(form || ''); // Schulter-Kopf-Schulter schon an der rechten Schulter, von Marco am 22.12.2026 erlaubt
   const asks = (setup, form) => (setup === 'pattern' && early(form) ? ['shoulder', 'confirm', 'stop'] : ASK[setup] || []);
-  const TIMED = ['zone', 'sweep', 'retest']; // hier zählt die Handelszeit des Markts
+  const TIMED = ['buyzone', 'sellzone', 'support', 'resistance', 'sweep', 'retest']; // hier zählt die Handelszeit des Markts
 
   // ── Einzelner Trade ──
   const isOpen = t => t.exitTs == null;
@@ -341,8 +343,8 @@
     return [head.join(';'), ...rows].join('\r\n') + '\r\n';
   }
 
-  const VERSION = '0.56.0'; // Gleich in Directory.Build.props und sw.js, ein Test prüft das
+  const VERSION = '0.57.0'; // Gleich in Directory.Build.props und sw.js, ein Test prüft das
   root.TB = root.TB || {};
-  Object.assign(root.TB, { VERSION, market, DUBAI, AMS, MIN, DAY, DEFAULT_RULES, BREAKS, WHERE, ENTRIES, ASK, early, asks, TIMED, FRESH, rest, total, floating, booked, riskLeft, stopOf, openEntry, steps, planned, stopsOf, stopWay, evened, lossStop, partial, STOPS, TREND, PLACE, SEEN, SPOT, trendOf, placeOf, seenOf, spotOf, TIMES, HOURS, hours, session, tradable, parts, dayOf, zoned, asiaRange, addDays, weekday, monday, isOpen, rOf, findBreaks, stats, t95, drawdown, roi, confidence, groupBy, periodFrom, dayState, check, csv, sum, mean });
+  Object.assign(root.TB, { VERSION, market, DUBAI, AMS, MIN, DAY, DEFAULT_RULES, BREAKS, WHERE, ENTRIES, entries, ASK, early, asks, TIMED, FRESH, rest, total, floating, booked, riskLeft, stopOf, openEntry, steps, planned, stopsOf, stopWay, evened, lossStop, partial, STOPS, TREND, PLACE, SEEN, SPOT, trendOf, placeOf, seenOf, spotOf, TIMES, HOURS, hours, session, tradable, parts, dayOf, zoned, asiaRange, addDays, weekday, monday, isOpen, rOf, findBreaks, stats, t95, drawdown, roi, confidence, groupBy, periodFrom, dayState, check, csv, sum, mean });
   if (typeof module !== 'undefined') module.exports = root.TB;
 })(typeof window !== 'undefined' ? window : globalThis);
