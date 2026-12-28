@@ -37,7 +37,7 @@ b,strong{font-weight:550}
 .fab{display:flex;align-items:center;justify-content:center;gap:9px;min-height:44px;border-radius:14px;background:var(--action);color:#fff;font-weight:550;box-shadow:0 8px 20px -10px var(--action)}
 #nav .state{margin-top:auto;padding:0 11px;font-size:12px;color:var(--soft)}
 .tabs i{font-style:normal}
-.gear,.narrow{display:none}
+.gear,.narrow,#strip{display:none}
 #view{flex:1;padding:34px 40px 60px 24px}
 #view>*{max-width:1120px}
 .top{position:relative;display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-end;gap:16px;padding:0 4px 24px}
@@ -143,18 +143,27 @@ label.f{display:flex;justify-content:space-between;align-items:center;gap:16px}l
 .foot .pair{margin-top:10px}.foot .btn.second{background:var(--card)}.foot .btn:disabled{opacity:.45;cursor:default}
 
 @media(max-width:1080px){.three{grid-template-columns:repeat(2,minmax(0,1fr))}}
+/* iPhone: Farben, Kanten und Kopfzeile wie in NEXUS (Marco, 28.12.2026). Gewinn bleibt blau, Verlust orangerot. */
+@media(max-width:820px){
+  :root{--ground:#F3F6FA;--ink:#0B1220;--soft:#52637A;--line:#E3E9F1;--edge:#CBD6E3;--fill:#E9EFF6;--action:#1F66D9;--head:#0B1220;--shadow:0 0 0 1px #DCE4EE;--float:0 0 0 1px var(--edge);--glow:transparent;--glass:var(--card)}
+  :root[data-look=dark]{--ground:#0B1220;--card:#111B2B;--ink:#E9F0F8;--soft:#A9B8CB;--line:#22304A;--edge:#2C3B50;--axis:#5F7490;--fill:#17263A;--gain-bg:#203D65;--range:#1A2F4D;--panel:#17263A;--panel-soft:#C4D0DF;--action:#1F66D9;--shadow:inset 0 0 0 1px var(--edge);--float:0 0 0 1px var(--edge);--glow:transparent;--glass:var(--card)}
+  [data-look=dark] .seg button[aria-pressed=true]{background:#203D65;box-shadow:inset 0 0 0 1px #408CFF}
+}
 @media(max-width:820px){
   #app{display:block}
-  #nav{position:fixed;z-index:10;inset:auto 14px calc(10px + env(safe-area-inset-bottom));height:auto;padding:0;flex-direction:row;align-items:center;gap:9px}
+  #strip{display:flex;align-items:center;gap:12px;min-height:calc(44px + env(safe-area-inset-top));padding:calc(4px + env(safe-area-inset-top)) 16px 4px;background:var(--head)}#strip img{height:26px;flex:none}
+  .linkline{margin-left:auto}.linkline a{display:flex;align-items:center;min-height:44px;color:#C4D0DF;font-size:13px;line-height:1.25}.linkline a::before{content:"";width:8px;height:8px;border-radius:50%;background:#8998AC;margin-right:8px;flex:none}.linkline .good::before{background:#36C795}.linkline .old::before{background:#E86B78}
+  .broad{display:none}
+  #nav{position:fixed;z-index:10;inset:auto 0 0;height:auto;padding:5px 12px calc(5px + env(safe-area-inset-bottom)) 6px;flex-direction:row;align-items:center;gap:8px;background:var(--card);border-top:1px solid var(--edge)}
   #nav .brand,#nav .state,.tabs a:last-child,.tabs a[href="#wissen"],.tabs a[href="#bot"],.tabs i{display:none}
   .narrow{display:block;width:100%}.logo.narrow{padding:16px 28px}
-  .tabs{flex:1;grid-template-columns:repeat(5,auto);gap:0;padding:4px;border-radius:99px;background:var(--glass);-webkit-backdrop-filter:blur(22px) saturate(1.7);backdrop-filter:blur(22px) saturate(1.7);box-shadow:var(--float)}
-  .tabs a{flex-direction:column;justify-content:center;gap:2px;min-height:48px;padding:0;font-size:10px;border-radius:99px;letter-spacing:0}
+  .tabs{flex:1;grid-template-columns:repeat(5,auto);gap:2px}
+  .tabs a{flex-direction:column;justify-content:center;gap:2px;min-height:48px;padding:0;font-size:10.5px;border-radius:6px;letter-spacing:0}
   .tabs a[aria-current],.tabs a.near{background:var(--fill);color:var(--pos);box-shadow:none}
-  .fab{order:2;flex:0 0 54px;height:54px;border-radius:50%;box-shadow:var(--float)}
+  .fab{order:2;flex:0 0 50px;height:50px;border-radius:8px;box-shadow:none}
   .fab span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}.fab .ic{width:23px;height:23px;stroke-width:2}
   .gear{display:grid;place-items:center;position:absolute;right:-8px;top:-8px;width:44px;height:44px;color:var(--soft)}
-  #view{padding:calc(16px + env(safe-area-inset-top)) 16px calc(92px + env(safe-area-inset-bottom))}
+  #view{padding:14px 16px calc(82px + env(safe-area-inset-bottom))}
   .top{padding:0 4px 16px;gap:12px}
   body{font-size:13px}h1{font-size:12px}h2{font-size:13px}.small,.pill,.tag{font-size:11.5px}.pill{padding:1px 8px}
   .huge{font-size:30px;margin:0 0 4px}.huge.name{font-size:19px}
@@ -162,20 +171,21 @@ label.f{display:flex;justify-content:space-between;align-items:center;gap:16px}l
   .top .seg{width:100%}.top .seg button{flex:1;padding:0 4px}.seg button{min-height:31px;font-size:12px}.seg button::after{inset:-6px 0}.bar-top>.seg{width:100%}.bar-top>.seg button{flex:1}
   .body,.two,.three,.col{gap:10px}.two,.three{grid-template-columns:minmax(0,1fr)}
   .today>.col{display:contents}.today .held{order:1}.today .rest{order:2}.today .late{order:3}
-  .card{border-radius:18px;padding:14px}.card>h2{margin-bottom:4px}.group{padding:2px 14px}.day{font-size:12px;padding-bottom:6px}
+  .card,.logo{border-radius:8px}.card{padding:14px}.card>h2{margin-bottom:4px}.group{padding:2px 14px}.day{font-size:12px;padding-bottom:6px}
   .kpis{grid-template-columns:1fr 1fr;gap:11px 14px}.kpis dt{font-size:11.5px}.kpis dd{font-size:16px;margin-top:0;letter-spacing:-.02em}
   .panel .n{font-size:20px;letter-spacing:-.03em}.panel .rule{font-size:15.5px}.panel>div+div{margin-top:10px}.facts b{font-size:15px}.meter{margin:10px 0}.meter i{height:5px}
   .rows>*{min-height:40px;padding:8px 0}.card>.rows:last-child{margin-bottom:-8px}.group>.rows:last-child{margin-bottom:0}.metric summary{min-height:40px}.metric p{font-size:12px}
-  .pick{font-size:12.5px;min-height:40px}.pair{gap:7px;margin-top:10px}.btn{min-height:44px;font-size:13px}.note{font-size:12px;padding:10px 14px;border-radius:14px}
+  .pick{font-size:12.5px;min-height:40px}.pair{gap:7px;margin-top:10px}.btn{min-height:44px;font-size:13px}.note{font-size:12px;padding:10px 14px;border-radius:8px}
+  .btn,.pick,.seg,textarea,input[type=number],input:is([type=text],[type=password]){border-radius:8px}.seg button,.cal>div,.cal>button{border-radius:6px}
   .cal>div,.cal>button{min-height:38px;padding:3px 5px;font-size:10px;border-radius:8px}.cal b{font-size:11px}.cal span{font-size:10.5px}.cal{gap:3px}
   .chips{gap:6px}.chips .pick{padding:0 12px;min-height:36px;position:relative}.chips .pick::after{content:"";position:absolute;inset:-4px 0}
   .bar-top .chips{flex-wrap:nowrap;overflow-x:auto;margin:-4px -16px;padding:4px 16px;scrollbar-width:none}.bar-top .chips::-webkit-scrollbar{display:none}.bar-top .chips .pick{flex:none}
   input[type=number]{min-height:38px;padding:4px 10px}label.f input{width:78px}textarea{min-height:76px}::placeholder{font-size:12.5px}
   .price{height:215px}
   .bars{column-gap:10px}.bar{min-height:42px}.bar .track{height:8px}
-  #sheet .head{min-height:46px}#sheet .head h1{font-size:15px}.q{min-height:50px;padding:7px 0;column-gap:10px}.q .soft{font-size:11px}.q .pick{min-height:36px;position:relative}.q .pick::after{content:"";position:absolute;inset:-4px 0}.q .yes .pick{min-width:46px}.q .wide{grid-column:1/4;gap:5px}.q input{padding:0 4px;min-height:36px}.foot{padding:12px 14px 14px;margin-top:8px;border-radius:18px}.foot .v{font-size:16px}.foot .w{font-size:12px;min-height:34px}
+  #sheet .head{min-height:46px}#sheet .head h1{font-size:15px}.q{min-height:50px;padding:7px 0;column-gap:10px}.q .soft{font-size:11px}.q .pick{min-height:36px;position:relative}.q .pick::after{content:"";position:absolute;inset:-4px 0}.q .yes .pick{min-width:46px}.q .wide{grid-column:1/4;gap:5px}.q input{padding:0 4px;min-height:36px}.foot{padding:12px 14px 14px;margin-top:8px;border-radius:8px}.foot .v{font-size:16px}.foot .w{font-size:12px;min-height:34px}
   #sheet{place-items:end center}
-  #sheet .in{border-radius:28px 28px 0 0;margin:24px 0 0;padding-bottom:calc(16px + env(safe-area-inset-bottom))}
+  #sheet .in{border-radius:12px 12px 0 0;margin:24px 0 0;padding-bottom:calc(16px + env(safe-area-inset-bottom))}
 }
 @media(prefers-reduced-motion:no-preference){
   .bar i{transition:width .3s cubic-bezier(.2,.8,.2,1)}
