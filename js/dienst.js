@@ -16,8 +16,8 @@
   async function connect(url, pass) { const a = address(url); if (!a) throw new Error('Das ist nicht die Adresse des Dienstes. Sie endet auf „workers.dev“.'); if (!pass) throw new Error('Das Kennwort fehlt.'); const d = { url: a, pass }, s = await call(d, 'GET', '/stand'); set(d); return s; }
   /** Schaltet Meldungen ein. Das iPhone verlangt dafür einen Tipp, und das Tagebuch muss vom Home-Bildschirm geöffnet sein. */
   async function on(state) {
-    if (!able()) throw new Error('Meldungen gehen nur im Tagebuch vom Home-Bildschirm.');
-    if (await Notification.requestPermission() !== 'granted') throw new Error('Meldungen sind nicht erlaubt. Schalte sie in den iPhone-Einstellungen unter „Mitteilungen“ für das Tagebuch ein.');
+    if (!able()) throw new Error('Meldungen gehen nur in AXIOM vom Home-Bildschirm.');
+    if (await Notification.requestPermission() !== 'granted') throw new Error('Meldungen sind nicht erlaubt. Schalte sie in den iPhone-Einstellungen unter „Mitteilungen“ für AXIOM ein (bei einem älteren Symbol heißt es dort „Tagebuch“).');
     const reg = await navigator.serviceWorker.ready; let sub = await reg.pushManager.getSubscription();
     if (sub && !same(sub, state.pub)) { await sub.unsubscribe(); sub = null; }
     sub ||= await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: TB.sync.unurl64(state.pub) });
