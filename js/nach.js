@@ -3,7 +3,7 @@
   'use strict';
   const TB = root.TB || require('./core.js'), V = root.TB.verhalten || require('./verhalten.js');
   // Von Marco am 23.12.2026: Bei einem Ausstieg von Hand fragt das Tagebuch nach dem Grund, mehrere sind möglich
-  const WHYS = ['Wenig Volumen', 'Trade lief nicht an', 'Auf Break-Even raus', 'Stop auf Einstieg', 'News stehen an', 'Gewinn gesichert', 'Risiko begrenzt', 'Setup nicht mehr gültig', 'Bauchgefühl'];
+  const WHYS = ['Wenig Volumen', 'Trade lief nicht an', 'Auf Break-Even raus', 'Stop-Loss erreicht', 'Stop auf Einstieg', 'News stehen an', 'Gewinn gesichert', 'Risiko begrenzt', 'Setup nicht mehr gültig', 'Bauchgefühl'];
   /** Ausstiege, deren Grund das Tagebuch selbst kennt. */
   const KNOWN = { stop: 'Stop-Loss erreicht', trail: 'Nachgezogener Stop erreicht', target: 'Ziel erreicht', closeout: 'Von Capital.com geschlossen' };
   /** Der erkannte Grund als Satz oder ''. Lag der Stop zuletzt am Einstieg, heißt er auch so, selbst wenn Kosten ein kleines Minus ergeben. */
