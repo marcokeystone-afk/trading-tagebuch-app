@@ -49,7 +49,7 @@
       const e = await why(r); if (e.code !== BUSY || n >= 4) throw e; await sleep(pace * 9 * 2 ** n++);
     }
   }
-  const status = () => ({ login: !!get(KEY) });
+  const status = () => ({ login: !!get(KEY) }), login = () => get(KEY); // login: nur für die Anmeldung beim eigenen Dienst (dienst.js)
   /** Prüft den Zugang und speichert ihn nur, wenn Capital.com ihn annimmt. */
   async function connect(login) {
     const l = { apiKey: login.apiKey.trim(), user: login.user.trim(), password: login.password }; if (!l.apiKey || !l.user || !l.password) throw fail('Bitte fülle alle drei Felder aus.');
@@ -209,6 +209,6 @@
     return { ...base, trades: all, synced: d.at, unterwegs: true, account: { ...base.account, ...(d.cash === null ? {} : { cash: d.cash }), ...(d.currency ? { currency: d.currency } : {}) }, notes: [...(base.notes || []), ...notes], flows, control: { ...base.control, rest }, bars, fine: Math.max(base.fine || 0, Math.min(d.at, fineFrom(d.at))) };
   }
 
-  TB.unterwegs = { allowed, status, connect, off, refresh, live, current, overlay, shares, forget: () => { memory = null; set(DATA, null); }, news: base => { const d = stored(); return d && d.at && usable(d, base) ? d.at : 0; }, set pace(v) { pace = v; } };
+  TB.unterwegs = { login, allowed, status, connect, off, refresh, live, current, overlay, shares, forget: () => { memory = null; set(DATA, null); }, news: base => { const d = stored(); return d && d.at && usable(d, base) ? d.at : 0; }, set pace(v) { pace = v; } };
   if (typeof module !== 'undefined') module.exports = TB.unterwegs;
 })(typeof window !== 'undefined' ? window : globalThis);
