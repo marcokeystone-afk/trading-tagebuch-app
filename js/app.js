@@ -5,7 +5,7 @@
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
   // ── Speicher: eigene Namen, damit sich die App nicht mit MM Racing auf derselben Adresse stört ──
-  const KEY = 'tagebuch333.beispiel.v1', ENTRIES = 'tagebuch333.abgleich.v1', LOOK = 'tagebuch333.ansicht';
+  const KEY = 'tagebuch333.beispiel.v1', ENTRIES = 'tagebuch333.abgleich.v1', LOOK = 'tagebuch333.ansicht', NAVY = 'tagebuch333.ansicht.nexus';
   // Im Windows-Programm liegt der Stand in der Datenbank auf dem PC, sonst im Speicher des Browsers.
   const host = window.TB_HOST && window.chrome && window.chrome.webview, tell = m => host && host.postMessage(m);
   const load = (k, d) => { if (host) return window.TB_HOST.state[k] ?? d; try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
@@ -19,6 +19,8 @@
   if (renewed) { store(KEY, user); store(ENTRIES, entries); }
 
   // ── Ansicht hell, dunkel, automatisch ──
+  // Marco, 28.12.2026: Das iPhone soll aussehen wie NEXUS, und das gibt es nur dunkel. Deshalb stellt es sich einmal um, danach gilt wieder seine Wahl.
+  if (hosted && innerWidth <= 820 && !load(NAVY, false)) { look = 'dark'; store(LOOK, look); store(NAVY, true); }
   const root = document.documentElement, media = matchMedia('(prefers-color-scheme: dark)');
   function applyLook() {
     const host = root.dataset.theme, dark = look === 'dark' || (look === 'auto' && (host ? host === 'dark' : media.matches)), v = dark ? 'dark' : 'light';
@@ -26,7 +28,7 @@
     root.dataset.look = v;
     tell({ type: 'look', dark });
     let m = $('meta[name=theme-color]'); if (!m) { m = document.createElement('meta'); m.name = 'theme-color'; document.head.append(m); }
-    m.content = dark ? '#0A1218' : '#F4F6F9';
+    m.content = innerWidth <= 820 ? '#0B1220' : dark ? '#0A1218' : '#F4F6F9';
     if (data) draw();
   }
   media.addEventListener('change', applyLook);
@@ -1245,7 +1247,7 @@
   }
 
   /** Das Konto ist verbunden, seine Daten sind aber noch nicht hier. Dann nie erfundene Zahlen zeigen. */
-  const vPending = () => `<div class="top"><div><h1>${host ? 'Capital.com' : 'Dein Konto'}</h1><div class="huge name">Deine Trades werden geladen</div></div></div><div class="body">${LOGO('narrow')}<p class="note">${host ? esc(flaw || acct.error || acct.progress || 'Das Tagebuch holt gerade die ersten Daten.') : (flaw ? esc(flaw) : 'Das Tagebuch auf dem PC hat die Trades noch nicht abgelegt.') + ' Lass es dort geöffnet, bis der Import fertig ist, und tippe dann in den Einstellungen auf „Jetzt abgleichen“.'}</p></div>`;
+  const vPending = () => `<div class="top"><div><h1>${host ? 'Capital.com' : 'Dein Konto'}</h1><div class="huge name">Deine Trades werden geladen</div></div></div><div class="body"><p class="note">${host ? esc(flaw || acct.error || acct.progress || 'Das Tagebuch holt gerade die ersten Daten.') : (flaw ? esc(flaw) : 'Das Tagebuch auf dem PC hat die Trades noch nicht abgelegt.') + ' Lass es dort geöffnet, bis der Import fertig ist, und tippe dann in den Einstellungen auf „Jetzt abgleichen“.'}</p></div>`;
 
   // ── Heute ──
   const LIMIT = { stop: 'Schluss für heute: Stop-Grenze erreicht', loss: 'Schluss für heute: Verlustlimit erreicht', count: 'Schluss für heute: Höchstzahl erreicht' };
@@ -1261,7 +1263,7 @@
     const held = `${open.length ? `<section class="card"><h2>Offen</h2>${K && !host ? `<p class="soft small" id="valued">${valued()}</p>` : ''}<div class="rows">${open.map(t => `<a href="#trade-${t.id}"><span><b>${name(t)}</b><br><span class="soft small">${lotsNow(t)} seit ${TB.dayOf(t.entryTs) === today ? '' : `${short(TB.dayOf(t.entryTs))}, `}${hm(t.entryTs)} Uhr, <span style="white-space:nowrap">${TB.riskLeft(t) == null && t.risk != null ? 'ohne Stop' : `Risiko ${usd(TB.riskLeft(t))}`}</span>${TB.booked(t) == null ? '' : `<br>${usds(TB.booked(t))} schon gebucht<br>Trade gesamt <span${liveTag(t, 'total')}>${usds(TB.total(t))}</span>`}${overnight(t) ? '<br><span class="ask">Läuft über Nacht: zum Swing überführen ›</span>' : adviceOf(t) ? '' : '<br><span class="ask">Stop und Ziele vorschlagen ›</span>'}</span></span><b class="num"${liveTag(t, 'now')}>${usds(nowNet(t))}</b></a>`).join('')}</div></section>` : ''}${data.opened.length ? `<section class="card"><h2>Von dir bestätigt</h2><div class="rows">${data.opened.map(c => `<div><span><b>${esc(TB.market(c.idx))} ${c.dir === 'long' ? 'Long' : 'Short'}</b><br><span class="soft small">Risiko ${usd(c.risk)}, wartet auf ${trip.login ? 'Capital.com' : 'den PC'}</span></span><button class="link" data-act="undo" data-v="${esc(c.id)}">Entfernen</button></div>`).join('')}</div></section>` : ''}`;
     const rest = `${others.length ? `<section class="card"><h2>${rate.length ? 'Weitere Trades heute' : 'Trades heute'}</h2><div class="rows">${others.map(row).join('')}</div></section>` : ''}${vNews(false)}`;
     const meter = max <= 12 ? `<div class="meter" aria-hidden="true">${Array.from({ length: max }, (_, i) => `<i class="${i < st.count ? 'on' : st.stopReason ? 'off' : ''}"></i>`).join('')}</div>` : '';
-    return `<div class="top"><div><h1>${full(today)}</h1><div class="huge num">${hero(st.net, true)}</div><div class="soft small">${stand()}${K ? '' : ', Beispieldaten'}</div></div></div>
+    return `<div class="top"><div><h1>${full(today)}</h1><div class="huge num">${hero(st.net, true)}</div><div class="soft small"><span class="broad">${stand()}${K ? '' : ', '}</span>${K ? '' : 'Beispieldaten'}</div></div></div>
     <div class="body">
       ${stale ? `<p class="note">${K ? `Dieser Stand ist alt. ${host ? 'Neuere Trades vom Konto fehlen.' : trip.busy ? 'Das iPhone holt gerade neue Trades bei Capital.com.' : trip.login ? `Neuere Trades fehlen, außer du hast sie hier bestätigt.${trip.error ? ' ' + esc(trip.error) : ''}` : 'Ist das Tagebuch auf dem PC geöffnet? Neuere Trades fehlen, außer du hast sie hier bestätigt. Ist der PC aus, kann das iPhone sie selbst holen: Einstellungen, „Unterwegs ohne PC“.'}` : 'Der PC hat sich seit gestern nicht gemeldet. Gezählt sind nur Trades, die du hier bestätigt hast.'}</p>` : ''}
       ${st.unknown ? '<p class="note">Bei einem heutigen Trade fehlt der Stop oder das Ergebnis. Das Limit ist deshalb nicht sicher geprüft.</p>' : ''}
@@ -1670,11 +1672,11 @@
   }
   function vMore() {
     const r = data.rules, f = (k, l, h) => `<label class="f"><span>${l}<br><span class="soft small">${h}</span></span><input type="number" inputmode="numeric" min="1" id="r-${k}" data-rule="${k}" value="${r[k]}"></label>`;
-    return `<div class="top"><div class="huge name" style="margin:0">Einstellungen</div></div><div class="body">${LOGO('narrow')}<div class="two"><div class="col">
+    return `<div class="top"><div class="huge name" style="margin:0">Einstellungen</div></div><div class="body"><div class="two"><div class="col">
       <section class="card"><h2>Ansicht</h2>${seg('look', [['light', 'Hell'], ['dark', 'Dunkel'], ['auto', 'Automatisch']], look, true)}<p class="soft small" style="margin-top:10px">PC und iPhone merken sich ihre Wahl getrennt.</p></section>
       ${vBack()}${vKonto()}${host ? vKi() + vValues() + vVoice() : ''}${K || pending() ? '' : `<section class="card"><h2>Beispielsituation</h2><div class="chips">${Object.entries(S.SCENES).map(([k, v]) => `<button type="button" class="pick" data-act="scene" data-v="${k}" aria-pressed="${k === user.scene}">${v.label}</button>`).join('')}</div><p class="soft small" style="margin-top:10px">Zum Ausprobieren: So reagieren „Heute“ und der Check in jeder Lage. Alle Kurse und Trades sind erfunden.</p></section>`}${vLink()}${vTrip()}${vGuard()}${vBrake()}${host ? '' : '<section class="card abgleich"><h2>Gold-Bot</h2><p class="soft">Handelt eine feste Regel von selbst, nur im Demokonto.</p><div class="chips"><a class="btn second link" href="#bot">Zum Bot</a></div></section>'}${vDemo()}${!host && K ? vKi() + vValues() + vVoice() : ''}</div>
       <section class="card"><h2>Deine Regeln</h2><div class="rows">${f('maxTrades', 'Trades pro Tag', 'höchstens')}${f('maxLoss', 'Tagesverlust in $', 'danach ist Schluss')}${f('maxStops', 'Stop-Losses pro Tag', 'danach ist Schluss')}${f('maxRisk', 'Risiko pro Trade in $', 'höchstens')}</div><h2 style="margin-top:20px">Erinnerung am Teilziel</h2>${seg('goal', [[1, 'Aus'], [100, '1-fach'], [150, '1,5-fach'], [200, '2-fach']], goalPct(), true)}<p class="soft small" style="margin-top:10px">Du bekommst eine Meldung, sobald der Gewinn so viel mal so groß ist wie dein erstes Risiko, und bei 1-fach und 1,5-fach noch eine beim Doppelten. Am offenen Trade kannst du stattdessen einen eigenen Kurs eintragen.</p></section></div>
-      <div class="chips">${host ? '<button class="btn second" data-act="csv">Trades als CSV speichern</button><button class="btn second" data-act="backups">Sicherungen öffnen</button>' : ''}<button class="btn second" data-act="reset">${ui.sure ? (ready() ? 'Wirklich auf PC und iPhone zurücksetzen?' : 'Wirklich alles zurücksetzen?') : 'Meine Eingaben zurücksetzen'}</button></div><p class="soft small" style="padding:0 4px">AXIOM, Version ${TB.VERSION}</p></div>`;
+      <div class="chips">${host ? '<button class="btn second" data-act="csv">Trades als CSV speichern</button><button class="btn second" data-act="backups">Sicherungen öffnen</button>' : ''}<button class="btn second" data-act="reset">${ui.sure ? (ready() ? 'Wirklich auf PC und iPhone zurücksetzen?' : 'Wirklich alles zurücksetzen?') : 'Meine Eingaben zurücksetzen'}</button></div>${LOGO('narrow')}<p class="soft small" style="padding:0 4px">AXIOM, Version ${TB.VERSION}</p></div>`;
   }
 
   // ── Check vor dem Trade ──
@@ -1741,6 +1743,7 @@
   function draw(focus) {
     C.dropPrice(); C.hideTip();
     const [r, id] = route(), cur = r === 'trade' ? 'trades' : r;
+    $('#strip').innerHTML = `<img src="icons/axiom-kopf.svg" alt="AXIOM"><div class="linkline">${headline()}</div>`;
     $('#nav').innerHTML = `<div class="logo brand"><picture><source srcset="icons/axiom-quer.svg" media="(max-height:699px)"><img src="icons/axiom-hoch.svg" alt="AXIOM – Trading Journal"></picture></div><button class="fab" data-act="check" ${pending() ? 'disabled' : ''}>${IC.check}<span>Check vor dem Trade</span></button><div class="tabs">${NAV.map(([k, l]) => `<a href="#${k}" ${k === cur ? 'aria-current="page"' : ''}${k === 'assistent' && cur === 'wissen' ? 'class="near"' : ''}>${IC[k]}<span>${l}</span></a>`).join('')}</div><div class="state">${pending() ? 'Dein Konto bei Capital.com<br><span id="stamp">wird geladen</span>' : `${K ? 'Dein Konto bei Capital.com' : 'Beispieldaten, frei erfunden'}<br><span id="stamp">${stand()}</span>`}</div>`;
     const unfolded = focus ? [] : $$('#view details[open] summary span').map(x => x.textContent); // Aufgeklapptes bleibt beim Auffrischen offen
     const v = $('#view'); v.className = focus ? 'enter' : '';
@@ -1752,7 +1755,13 @@
     showNew(); graphs(r, id);
     if (focus) { scrollTo(0, 0); v.focus({ preventScroll: true }); }
   }
-  const stamp = () => { const s = $('#stamp'); if (s && !pending()) s.textContent = stand(); };
+  /** Rechts in der Kopfzeile am iPhone: von wann der Stand ist, wie in NEXUS. Grün heißt frisch, rot veraltet. Ein Tipp führt zur Verbindung. */
+  function headline() {
+    const off = hosted && (!Y.phone.pairing() || !Y.phone.signedIn()), wait = pending(), old = data.now - data.synced > data.rules.staleMin * TB.MIN, d = TB.dayOf(data.synced);
+    const t = off ? 'Mit dem PC verbinden' : wait ? 'Warte auf den PC' : `Stand ${K && (host || K.unterwegs) ? 'vom Konto' : 'vom PC'}: ${d === today ? '' : `${short(d)}, `}${hm(data.synced)}${old ? ', veraltet' : ''}`;
+    return `<a href="#mehr" class="${off || wait ? '' : old ? 'old' : 'good'}">${t}</a>`;
+  }
+  const stamp = () => { const s = $('#stamp'), l = $('#strip .linkline'), h = l && headline(); if (s && !pending()) s.textContent = stand(); if (l && l.innerHTML !== h) l.innerHTML = h; };
   function graphs(r, id) {
     if ($('#day')) C.dayChart($('#day'), today, data.now, data.trades.filter(t => TB.dayOf(t.entryTs) === today && t.net != null).map(t => ({ ts: t.entryTs, v: t.net, label: sign(t.net, 0) + nf(t.net, 0) })));
     if ($('#eq')) {
