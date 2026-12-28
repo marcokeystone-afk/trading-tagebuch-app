@@ -146,13 +146,13 @@
     if (!p || p.state !== q.get('state') || !get(PAIR)) throw new Error('Die Anmeldung gehörte nicht zu dieser App. Bitte versuche es noch einmal.');
     await token({ grant_type: 'authorization_code', code: q.get('code'), redirect_uri: home(), code_verifier: p.verifier });
   }
-  async function access() {
+  async function bearer() {
     const t = get(AUTH);
     if (!t) throw signInAgain();
     return t.until > Date.now() ? t.access : token({ grant_type: 'refresh_token', refresh_token: t.refresh });
   }
   async function graph(method, path, body) {
-    const r = await load(GRAPH + path, { method, body, cache: 'no-store', headers: { Authorization: 'Bearer ' + await access(), ...(body ? { 'Content-Type': 'application/json' } : {}) } });
+    const r = await load(GRAPH + path, { method, body, cache: 'no-store', headers: { Authorization: 'Bearer ' + await bearer(), ...(body ? { 'Content-Type': 'application/json' } : {}) } });
     if (r.status === 404) return null;
     if (r.status === 401) { const t = get(AUTH); if (t) set(AUTH, { ...t, until: 0 }); }
     if (!r.ok) { let code = ''; try { code = (await r.json()).error.code; } catch { /* ohne Angabe */ } throw new Error(`OneDrive antwortet nicht wie erwartet (${[r.status, code].filter(Boolean).join(', ')}).`); }
@@ -177,7 +177,9 @@
     await graph('PUT', item('phone.json') + ':/content', await seal(mine(theirs), raw, 'phone'));
     return theirs;
   }
-  const phone = { pairing: () => get(PAIR), signedIn: () => !!get(AUTH), signIn, returned, exchange, putPic, getPic, renew, pair: p => { set(PAIR, p); set(AUTH, null); }, unpair: () => { set(PAIR, null); set(AUTH, null); set(KONTO, null); }, code: () => url64(enc.encode(JSON.stringify({ v: 1, ...get(PAIR) }))) };
+  /** Zugänge, die der PC auf Klick übergibt, oder null, wenn keine bereitliegen. drop löscht sie nach der Übernahme aus OneDrive. */
+  const access = { get: async () => { const f = await fetchFile('zugang.json'); return f && JSON.parse(await open(f, unurl64(get(PAIR).key), 'zugang')); }, drop: () => graph('DELETE', item('zugang.json')) };
+  const phone = { access, pairing: () => get(PAIR), signedIn: () => !!get(AUTH), signIn, returned, exchange, putPic, getPic, renew, pair: p => { set(PAIR, p); set(AUTH, null); }, unpair: () => { set(PAIR, null); set(AUTH, null); set(KONTO, null); }, code: () => url64(enc.encode(JSON.stringify({ v: 1, ...get(PAIR) }))) };
 
   root.TB = root.TB || {};
   root.TB.sync = { newRules, phoneIsPlace, track, merge, expand, flatten, seal, open, parsePairing, unurl64, phone };

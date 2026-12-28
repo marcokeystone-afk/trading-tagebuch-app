@@ -14,6 +14,11 @@
   const same = (sub, pub) => { const k = sub.options && sub.options.applicationServerKey, b = k && new Uint8Array(k), p = TB.sync.unurl64(pub); return !!b && b.length === p.length && b.every((x, i) => x === p[i]); };
   /** Speichert die Verbindung nur, wenn der Dienst das Kennwort annimmt. */
   async function connect(url, pass) { const a = address(url); if (!a) throw new Error('Das ist nicht die Adresse des Dienstes. Sie endet auf „workers.dev“.'); if (!pass) throw new Error('Das Kennwort fehlt.'); const d = { url: a, pass }, s = await call(d, 'GET', '/stand'); set(d); return s; }
+  /** Verbindet ohne Kennwort: Das iPhone weist sich mit dem Zugang zu demselben Capital.com-Konto aus und bekommt dafür ein eigenes Kennwort. */
+  async function join(url, login) {
+    const a = address(url || ''); if (!a) throw new Error('Die Adresse des Dienstes fehlt.'); if (!login) throw new Error('Dafür muss Capital.com auf diesem iPhone verbunden sein.');
+    const { pass } = await call({ url: a, pass: '' }, 'POST', '/anmelden', login, 40000); if (!pass) throw new Error('Der Dienst antwortet nicht wie erwartet.'); return connect(a, pass);
+  }
   /** Schaltet Meldungen ein. Das iPhone verlangt dafür einen Tipp, und das Tagebuch muss vom Home-Bildschirm geöffnet sein. */
   async function on(state) {
     if (!able()) throw new Error('Meldungen gehen nur in AXIOM vom Home-Bildschirm.');
@@ -43,6 +48,6 @@
   const botBars = day => call(get(), 'POST', '/bot/kurse', { day }, 40000).then(r => r.bars);
   async function off() { const d = get(); set(null); if (d) await call(d, 'DELETE', '/meldungen').catch(() => {}); if (able()) { const reg = await navigator.serviceWorker.getRegistration(), sub = reg && await reg.pushManager.getSubscription(); if (sub) await sub.unsubscribe(); } }
 
-  TB.dienst = { address, linked: () => !!get(), connect, on, look, plan, probe, steer, bot, brake, botBars, off };
+  TB.dienst = { address, linked: () => !!get(), connect, join, on, look, plan, probe, steer, bot, brake, botBars, off };
   if (typeof module !== 'undefined') module.exports = TB.dienst;
 })(typeof window !== 'undefined' ? window : globalThis);

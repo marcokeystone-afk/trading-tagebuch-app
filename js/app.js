@@ -184,12 +184,12 @@
   const spreadOf = idx => (K ? K.spread[idx] : S.IDX[idx].spread);
 
   // ── Abgleich zwischen PC und iPhone ──
-  const ready = () => (host ? link.account && link.paired : hosted && Y.phone.pairing() && Y.phone.signedIn()), mine = () => JSON.stringify({ v: 1, sent: Date.now(), entries, app: TB.VERSION, ...(host ? { login: !!acct.login || !!K } : {}), ...(host && K ? { konto: { ...K.pack(Date.now(), slimLage), test, insight, reports, wissen: know, facts: slimFacts(Date.now()), exits, earlier: earlier && earlier.found, calendar: values } } : {}) });
+  const ready = () => (host ? link.account && link.paired : hosted && Y.phone.pairing() && Y.phone.signedIn()), mine = () => JSON.stringify({ v: 1, sent: Date.now(), entries, app: TB.VERSION, ...(host ? { gave: load(GAVE, null) } : { lacks: lacking() }), ...(host ? { login: !!acct.login || !!K } : {}), ...(host && K ? { konto: { ...K.pack(Date.now(), slimLage), test, insight, reports, wissen: know, facts: slimFacts(Date.now()), exits, earlier: earlier && earlier.found, calendar: values } } : {}) });
   function take(theirs) {
     const all = Y.merge(entries, theirs.entries), changed = JSON.stringify(Y.flatten(Y.expand(all, ''))) !== JSON.stringify(Y.flatten(Y.expand(entries, '')));
     entries = all; store(ENTRIES, entries);
     if (changed) { user = Y.expand(entries, user.scene); store(KEY, user); refresh(); }
-    link.app = theirs.app || 'älter';
+    link.app = theirs.app || 'älter'; if (host) link.lacks = Array.isArray(theirs.lacks) ? theirs.lacks.map(String) : null; else link.gave = theirs.gave || null;
     if (hosted && (theirs.login || theirs.konto)) localStorage.setItem(REAL, '1');
     if (hosted && !theirs.konto) flaw = 'Der PC hat beim letzten Abgleich keine Kontodaten mitgeschickt.' + (theirs.login ? ' Er lädt sie vermutlich noch.' : ' Prüf dort unter Einstellungen, ob Capital.com verbunden ist.');
     if (hosted && theirs.konto && takeSnapshot(withTrip(theirs.konto))) { try { localStorage.setItem(SNAP, JSON.stringify(theirs.konto)); } catch { /* Kein Platz: gilt dann bis zum Schließen */ } refresh(); }
@@ -209,8 +209,36 @@
     if (link.busy) { again2 = true; return; }
     link.busy = true;
     if (host) return tell({ type: 'sync', text: mine() });
-    try { await sendPics(); await Y.phone.exchange(t => { take(t); return mine(); }); link.error = ''; } catch (e) { link.error = navigator.onLine === false || e instanceof TypeError ? 'Gerade kein Internet. Der Abgleich läuft weiter, sobald es wieder da ist.' : e.message; }
+    try { await sendPics(); await Y.phone.exchange(t => { take(t); return mine(); }); link.error = ''; takeAccess(); } catch (e) { link.error = navigator.onLine === false || e instanceof TypeError ? 'Gerade kein Internet. Der Abgleich läuft weiter, sobald es wieder da ist.' : e.message; }
     finished();
+  }
+  // ── Zugänge: Der PC übergibt sie auf Klick, das iPhone übernimmt, was ihm fehlt, und löscht die Übergabe ──
+  const GAVE = 'tagebuch333.uebergabe'; let carry = { busy: false, tried: null, errors: [], said: '' };
+  const lacking = () => [['Capital.com', trip.login], ['KI-Assistent', ki.login], ['Natürliche Stimme', vox.login], ['Prognosewerte', fore.login], ['Meldungen unterwegs', guard.linked]].filter(x => !x[1]).map(x => x[0]);
+  async function takeAccess(again) {
+    const gave = link.gave; if (!hosted || carry.busy || !gave || gave === load(GAVE, null) || (!again && carry.tried === gave)) return;
+    carry = { busy: true, tried: gave, errors: [], said: '' }; const got = [], none = [], show = () => { if (route()[0] === 'mehr') redraw(); }; show();
+    /** Jeder Zugang wird geprüft wie von Hand eingegeben. Was schon verbunden ist, bleibt, wie es ist. */
+    const step = async (name, has, value, connect) => { if (has) return; if (!value) { none.push(name); return; } try { await connect(value); got.push(name); } catch (e) { carry.errors.push(`${name}: ${e.message}`); } show(); };
+    try {
+      const a = await Y.phone.access.get();
+      if (a) {
+        await step('Capital.com', trip.login, a.capital, async l => { await TB.unterwegs.connect(l); Object.assign(trip, TB.unterwegs.status(), { typed: null, formError: '', error: '', halted: false }); });
+        await step('KI-Assistent', ki.login, a.ki, async k => { await TB.direkt.connect(k); Object.assign(ki, TB.direkt.status(), { formError: '' }); });
+        await step('Natürliche Stimme', vox.login, a.stimme, async k => { const l = await TB.stimme.connect(k); Object.assign(vox, TB.stimme.status()); gotVoices(l); });
+        await step('Prognosewerte', fore.login, a.werte, async k => { const d = Date.now(); await EP.fetchText([d, d + TB.DAY].map(t => new Date(t).toISOString().slice(0, 10)), k); Object.assign(fore, { login: true, formError: '', error: '' }); askValues(); });
+        if (trip.login || !a.capital) await step('Meldungen unterwegs', guard.linked, trip.login && a.dienst, async u => { await TB.dienst.join(u, TB.unterwegs.login()); Object.assign(guard, { linked: true, typed: null, formError: '' }); });
+      }
+      if (!carry.errors.length) { if (a) await Y.phone.access.drop(); store(GAVE, gave); }
+      if (got.length) carry.said = `Vom PC übernommen: ${got.join(', ')}.`; if (none.length) carry.errors.push(`Auf dem PC nicht hinterlegt: ${none.join(', ')}.`);
+    } catch (e) { carry.errors.push(e instanceof TypeError ? 'Gerade kein Internet.' : e.message); }
+    carry.busy = false; if (got.length) { soon(); watchNow(); travel(); } show();
+  }
+  function vAccess() {
+    const p = t => `<p class="soft">${t}</p>`;
+    if (host) return !link.paired || link.qr ? '' : `<h2 style="margin-top:20px">Zugänge fürs iPhone</h2>${p(link.lacks && !link.lacks.length ? 'Auf dem iPhone sind alle Zugänge eingerichtet.' : `${link.lacks ? `Auf dem iPhone fehlen: ${link.lacks.map(esc).join(', ')}. ` : ''}Der PC gibt seine Zugänge verschlüsselt ans iPhone. Danach nutzen beide Geräte dieselben Schlüssel.`)}${link.handed ? p('Übergeben. Öffne jetzt AXIOM am iPhone und warte kurz.') : ''}${link.lacks && !link.lacks.length ? '' : `<div class="chips"><button type="button" class="btn" data-act="handover" ${link.busy ? 'disabled' : ''}>Zugänge ans iPhone übergeben</button></div>`}`;
+    if (!Y.phone.signedIn()) return ''; const l = lacking(), wait = link.gave && link.gave !== load(GAVE, null);
+    return `${carry.busy ? p('Übernimmt die Zugänge vom PC … Lass AXIOM so lange offen.') : l.length ? p(`Hier fehlen noch: ${l.map(esc).join(', ')}.${wait ? '' : ' Klicke am PC in den Einstellungen auf „Zugänge ans iPhone übergeben“.'}`) : ''}${carry.said ? `<p class="soft" role="status">${esc(carry.said)}</p>` : ''}${carry.errors.map(e => `<p class="neg" role="alert">${esc(e)}</p>`).join('')}${wait && carry.errors.length && !carry.busy ? '<div class="chips"><button type="button" class="btn second" data-act="moveagain">Noch einmal übernehmen</button></div>' : ''}`;
   }
   // ── Regeltest: läuft auf dem PC, das iPhone zeigt das letzte Ergebnis ──
   const TEST = 'tagebuch333.regeltest', test0 = host ? load(TEST, null) : null;
@@ -1010,7 +1038,8 @@
     if (m.step === 'kizugang') { Object.assign(ki, m.ki, { wait: false, formError: m.error || '' }); if (!m.error) { kiNext = 0; autoKi(); } return draw(); }
     if (m.step === 'zugang') { acct.wait = false; acct.formError = m.error || ''; return draw(); }
     Object.assign(link, m.sync); link.error = m.error || '';
-    if (m.step === 'koppeln' && m.result) link.qr = m.result;
+    if (m.step === 'zugaenge' && !m.error) { const at = Date.now(); store(GAVE, at); window.TB_HOST.state[GAVE] = at; link.handed = true; again2 = true; }
+    if (m.step === 'koppeln' && m.result) { link.qr = m.result; link.handed = false; link.lacks = null; }
     if (m.step === 'abgleich' && !m.error) { const wasLast = link.last; if (m.result) take(JSON.parse(m.result)); if (m.result && !wasLast) link.qr = ''; tell({ type: 'pics', keep: Object.keys(user.pics), gone: gonePics(), tones: Object.keys(user.tones), tonesGone: goneTones() }); }
     if (m.step === 'entkoppeln' || m.step === 'trennen') { link.qr = ''; link.last = null; }
     finished();
@@ -1160,7 +1189,7 @@
     else if (!Y.phone.signedIn()) body = `${p('Gekoppelt. Melde dich mit demselben Microsoft-Konto an wie auf dem PC. Bejahe dort „Angemeldet bleiben“, dann erneuert das Tagebuch die Anmeldung beim Öffnen meist selbst.')}<div class="chips">${btn('phonesign', 'Mit Microsoft anmelden')}${btn('phoneunpair', 'Kopplung löschen', true)}</div>`;
     else body = `${p(link.last ? `Letzter Stand vom PC: ${when(link.last)}` : 'Verbunden.')}<div class="chips">${btn('syncnow', link.busy ? 'Gleicht ab …' : 'Jetzt abgleichen')}${btn('phoneunpair', 'Kopplung löschen', true)}</div>`;
     const other = link.app && link.app !== TB.VERSION ? `<p class="note">Hier läuft Version ${TB.VERSION}, auf dem ${host ? 'iPhone' : 'PC'} ${link.app === 'älter' ? 'eine ältere' : `Version ${esc(link.app)}`}. ${host ? 'Schließ das Tagebuch auf dem iPhone ganz und öffne es neu.' : 'Installiere auf dem PC die neueste Version, sonst fehlen hier womöglich Daten.'}</p>` : '';
-    return `<section class="card abgleich"><h2>PC und iPhone verbinden</h2>${body}${hosted && flaw && link.last ? `<p class="note">${esc(flaw)}</p>` : ''}${other}${link.error ? `<p class="neg" role="alert">${esc(link.error)}</p>` : ''}${code ? `<p class="soft small">Kennung der Kopplung: ${esc(code)}. Sie muss auf PC und iPhone gleich sein.</p>` : ''}</section>`;
+    return `<section class="card abgleich"><h2>PC und iPhone verbinden</h2>${body}${vAccess()}${hosted && flaw && link.last ? `<p class="note">${esc(flaw)}</p>` : ''}${other}${link.error ? `<p class="neg" role="alert">${esc(link.error)}</p>` : ''}${code ? `<p class="soft small">Kennung der Kopplung: ${esc(code)}. Sie muss auf PC und iPhone gleich sein.</p>` : ''}</section>`;
   }
   /** Hinweis auf jeder Seite, solange der Abgleich nicht läuft. Sonst merkt man es erst in den Einstellungen. */
   function trouble() {
@@ -1168,6 +1197,7 @@
     if (hosted && !Y.phone.pairing()) return box('<b>Noch nicht mit dem PC verbunden.</b> Eingaben bleiben bisher nur auf diesem Gerät.', go('Verbinden'));
     { const s = hosted && guard.linked && guard.state, late = s && s.ok && Date.now() - s.ok > 10 * TB.MIN; if (s && !s.missing.length && (!s.here || s.error || late)) return box(`<b>Meldungen unterwegs stehen.</b> ${esc(!s.here ? 'Sie kommen auf diesem iPhone nicht an.' : s.error || `Zuletzt geprüft: ${when(s.ok)}.`)}`, go('Ansehen')); }
     if (hosted && !Y.phone.signedIn()) return box('<b>Der Abgleich wartet.</b> Dafür fehlt noch die Anmeldung bei Microsoft.', '<button type="button" class="btn" data-act="phonesign">Anmelden</button>');
+    if (hosted && carry.errors.length && !carry.busy) return box('<b>Nicht alle Zugänge kamen vom PC an.</b>', go('Ansehen'));
     if (link.error && ready()) return box(`<b>Der Abgleich klappt gerade nicht.</b> ${esc(link.error)}`, '<button type="button" class="btn second" data-act="syncnow">Noch einmal</button>');
     return '';
   }
@@ -1834,6 +1864,7 @@
     undo: v => { user.checks = user.checks.filter(c => c.id !== v); save(); },
     csv: () => tell({ type: 'csv', text: TB.csv(data.trades, data.breaks, data.marks, Object.fromEntries(data.trades.map(t => [t.id, TB.group.noteOf(t, user.notes)])), Object.fromEntries(data.trades.map(t => [t.id, factsOf(t)])), Object.fromEntries(data.trades.map(t => [t.id, exitOf(t)]))) }), backups: () => tell({ type: 'backups' }),
     connect: () => { link.typed = $('#client').value; hostStep({ type: 'connect', client: link.typed }); }, disconnect: () => hostStep({ type: 'disconnect' }), pair: () => hostStep({ type: 'pair', text: mine() }), unpair: () => hostStep({ type: 'unpair' }),
+    handover: () => { hostStep({ type: 'zugaenge' }); }, moveagain: () => { takeAccess(true); },
     qrdone: () => { link.qr = ''; }, syncnow: () => { sync(); }, phonesign: () => { Y.phone.signIn(); }, phoneunpair: () => { Y.phone.unpair(); localStorage.removeItem(SNAP); localStorage.removeItem(REAL); TB.unterwegs.forget(); pcStand = null; live = null; K = null; today = S.TODAY; resetPeriods(); Object.assign(link, { last: null, error: '', done: '' }); },
     phonepair: () => { link.error = pairWith($('#paircode').value); },
     scan: () => { link.error = ''; setTimeout(() => TB.scan(t => { const bad = pairWith(t); if (!bad) { refresh(); draw(); } return bad; })); },
