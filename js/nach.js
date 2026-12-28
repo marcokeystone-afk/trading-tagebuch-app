@@ -23,7 +23,7 @@
   const P = v => (v == null ? 'unbekannt' : v.toLocaleString('de-DE', { minimumFractionDigits: 1, maximumFractionDigits: 2 })), R = v => `${v < 0 && Math.round(-v * 100) ? '−' : ''}${nf(v, 2)} R`;
   const clock = ts => { const p = TB.parts(ts, TB.DUBAI); return `${two(p.h)}:${two(p.m)}`; }, date = ts => TB.dayOf(ts).split('-').reverse().join('.'), way = d => ({ long: 'aufwärts', short: 'abwärts' }[d] || 'unklar'), flat = s => String(s || '').trim().replace(/\s+/g, ' ');
   const STOP = { wide: 'Der Stop wurde weiter weg gesetzt oder entfernt.', trail: 'Der Stop wurde in den Gewinn gezogen.', be: 'Der Stop wurde auf den Einstieg gezogen.', tight: 'Der Stop wurde näher herangezogen.', same: 'Der Stop blieb unverändert.', none: 'Es ist kein Stop bekannt.' };
-  const ASKED = { breakout: 'Ausbruch da', trend: 'Trend passt', zone: 'Kurs in einer Zone', sweep: 'Fehlausbruch gesehen', retest: 'Level gebrochen und gehalten', neck: 'Nackenlinie gebrochen', shoulder: 'Rechte Schulter steht', confirm: 'Wende bestätigt', stop: 'Stop festgelegt' };
+  const ASKED = { breakout: 'Ausbruch da', trend: 'Trend passt', zone: 'Kurs in einer Zone', level: 'Kurs am Support oder an der Resistance', sweep: 'Fehlausbruch gesehen', retest: 'Level gebrochen und gehalten', neck: 'Nackenlinie gebrochen', shoulder: 'Rechte Schulter steht', confirm: 'Wende bestätigt', stop: 'Stop festgelegt' };
 
   /** Bilder für die KI in zeitlicher Reihenfolge, mit Uhrzeit beschriftet: [{ id, label }]. Sind es zu viele, zählen die ersten und die letzten. list: [[id, { ts, art }]] */
   function pics(list) {

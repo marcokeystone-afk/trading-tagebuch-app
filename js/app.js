@@ -1281,7 +1281,7 @@
   const formsOf = dir => FORMS_OF[dir].map(k => [k, TB.lage.FORMS[k].replace('Schulter-Kopf-Schulter', 'SKS')]);
   const setupPick = t => {
     const m = data.marks[t.id] || {}, at = k => `data-act="mark" data-id="${t.id}" data-k="${k}"`;
-    return kinds(Object.entries(TB.ENTRIES), at('setup'), m.setup) + (m.setup === 'pattern' ? `<p class="soft small" style="margin-top:12px">Welches Chartmuster?</p>${kinds(formsOf(t.dir), at('form'), m.form)}` : '');
+    return kinds(TB.entries(m.setup), at('setup'), m.setup) + (m.setup === 'pattern' ? `<p class="soft small" style="margin-top:12px">Welches Chartmuster?</p>${kinds(formsOf(t.dir), at('form'), m.form)}` : '');
   };
   function row(t) {
     const b = data.breaks[t.id], m = data.marks[t.id] || {};
@@ -1411,7 +1411,13 @@
       <p class="soft small" style="margin-top:10px">Eigene Rechnung, Stand ${hm(f.at)} Uhr, aus den Kursen von Capital.com. Einzelne Zonen können vom TradingView-Bild abweichen. Liquidität mit Punkten lässt sich nicht nachrechnen, dafür ist das Bild da.</p>`;
   }
   const TFN = { m5: '5m', m15: '15m', h1: '1H', h4: '4H', d: 'D' };
-  const TAGS = ['Ausbruch sauber', 'Zu spät rein', 'Re-Entry', 'Nachrichten', 'Ungeduld', 'Frust', 'Müde'];
+  /** Knöpfe der Notiz. Nichts, was das Tagebuch selbst erkennt, und keine Gründe für den Ausstieg (nach.js). */
+  const TAGS = { Einstieg: ['Ausbruch sauber', 'Geduldig gewartet', 'Zu früh rein', 'Zu spät rein', 'Re-Entry'], Gefühl: ['Ruhig', 'Unsicher', 'Ungeduld', 'Frust', 'Müde'], Markt: ['Nachrichten', 'Seitwärtsmarkt'] };
+  const tagPick = (id, tags) => {
+    const own = tags.filter(x => !Object.values(TAGS).flat().includes(x)), tag = x => `<button type="button" class="pick" data-act="tag" data-id="${id}" data-v="${esc(x)}" aria-pressed="${tags.includes(x)}">${esc(x)}</button>`;
+    const signal = `<button type="button" class="pick" data-act="mark" data-id="${id}" data-k="signal" data-v="yes" aria-pressed="${!!(data.marks[id] || {}).signal}">Signal</button>`;
+    return Object.entries({ ...TAGS, ...(own.length ? { Weitere: own } : {}) }).map(([h, l]) => `<p class="soft small" style="margin-top:12px">${h}</p><div class="chips" role="group" aria-label="${h}" style="margin-top:6px">${h === 'Einstieg' ? signal : ''}${l.map(tag).join('')}</div>`).join('');
+  };
   /** Warum fehlt, wie weit ein Trade zwischendurch im Plus und im Minus war? */
   const gap = t => (TB.isOpen(t) ? '' : K && K.unterwegs && pcStand && t.exitTs > pcStand.synced ? 'Trägt der PC nach' : Date.now() - t.exitTs < 10 * TB.MIN ? 'Kurse kommen gleich' : 'Minutenkurse fehlen');
   function vTrade(id) {
@@ -1424,7 +1430,7 @@
       ${asksWhy(t) ? vWhy(t) : ''}${vReview(t)}${K ? vPics(id) : ''}
       <div class="three"><section class="card"><h2>Bewertung</h2>${rating(t)}<p class="soft small" style="margin-top:12px">Welcher Einstieg war es?</p>${setupPick(t)}<div style="margin-top:12px">${b.length ? b.map(x => `<span class="tag">${TB.BREAKS[x]}</span>`).join('') : '<span class="tag ok">Alle Regeln eingehalten</span>'}</div></section>
       <section class="card"><h2>Kurse</h2><div class="rows"><div><span>Einstieg${t.legs ? ' im Schnitt' : ''}</span><b class="num">${px(t.entry)}</b></div>${op && t.legs && Math.abs(TB.openEntry(t) - t.entry) > 1e-6 ? `<div><span>Einstieg der offenen Position</span><b class="num">${px(TB.openEntry(t))}</b></div>` : ''}<div><span>Stop${t.legs ? ' im Schnitt' : ''}</span><b class="num">${px(t.stop)}</b></div>${stopNow(t)}<div><span>Ausstieg${t.legs ? ' im Schnitt' : ''}</span><b class="num">${op ? 'offen' : px(t.exit)}</b></div>${!op && N.known(t) ? `<div><span>Grund</span><b>${N.known(t)}</b></div>` : ''}<div><span>Spread, geschätzt</span><b class="num">${usd(neg(t.spreadCost))}</b></div></div>${stopFix(t)}</section>${vGoal(t)}
-      <section class="card"><h2>Notiz</h2><div class="chips" style="margin:12px 0"><button type="button" class="pick" data-act="mark" data-id="${id}" data-k="signal" data-v="yes" aria-pressed="${!!(data.marks[id] || {}).signal}">Signal</button>${[...new Set([...TAGS, ...n.tags])].map(x => `<button type="button" class="pick" data-act="tag" data-id="${id}" data-v="${esc(x)}" aria-pressed="${n.tags.includes(x)}">${esc(x)}</button>`).join('')}</div><textarea id="note" data-id="${id}" aria-label="Notiz" placeholder="Was hast du gesehen, was hast du gefühlt?">${esc(n.text)}</textarea>${vTones(t)}${holdPick(t, 'note')}</section></div>${!asksWhy(t) && canWhy(t) ? vWhy(t) : ''}
+      <section class="card"><h2>Notiz</h2><p class="soft small">Freiwillig. Oft reicht ein Knopf.</p>${tagPick(id, n.tags)}<textarea id="note" style="margin-top:12px" data-id="${id}" aria-label="Notiz" placeholder="Was hast du gesehen, was hast du gefühlt?">${esc(n.text)}</textarea>${vTones(t)}${holdPick(t, 'note')}</section></div>${!asksWhy(t) && canWhy(t) ? vWhy(t) : ''}
       ${K ? `<div class="two">${vCourse(t)}${vFacts(t)}</div>${vAdviceBack(t)}${vExits(t)}${vLegs(t)}` : ''}
     </div>`;
   }
@@ -1532,7 +1538,7 @@
     const open = list.filter(t => (!K || t.entryTs >= TB.FRESH) && !(data.marks[t.id] || {}).setup).sort((a, b) => b.entryTs - a.entryTs), t = open[0], last = ui.assigned && byId(ui.assigned), kind = last && (data.marks[last.id] || {}).setup;
     const done = kind ? `<p class="soft small" style="margin-top:12px">Zuletzt: ${name(last)}, ${short(TB.dayOf(last.entryTs))}, ${TB.ENTRIES[kind]}. <a href="#trade-${last.id}">Ändern</a></p>${kind === 'pattern' ? kinds(formsOf(last.dir), `data-act="mark" data-id="${last.id}" data-k="form"`, (data.marks[last.id] || {}).form) : ''}` : '';
     if (!t) return done && `<section class="card"><h2>Alle Trades sind zugeordnet</h2>${done}</section>`;
-    return `<section class="card" id="assign"><h2>Welcher Einstieg war es?</h2><p class="soft small">Noch ${pl(open.length, 'Trade', 'Trades')} ohne Einstiegsart in diesem Zeitraum.</p><div class="bar-top" style="margin-top:8px"><a href="#trade-${t.id}"><b>${name(t)}</b>, ${short(TB.dayOf(t.entryTs))} ${hm(t.entryTs)} Uhr</a><b class="num">${usds(t.net)}</b></div>${kinds(Object.entries(TB.ENTRIES), `data-act="assign" data-id="${t.id}"`, null)}${done}</section>`;
+    return `<section class="card" id="assign"><h2>Welcher Einstieg war es?</h2><p class="soft small">Noch ${pl(open.length, 'Trade', 'Trades')} ohne Einstiegsart in diesem Zeitraum.</p><div class="bar-top" style="margin-top:8px"><a href="#trade-${t.id}"><b>${name(t)}</b>, ${short(TB.dayOf(t.entryTs))} ${hm(t.entryTs)} Uhr</a><b class="num">${usds(t.net)}</b></div>${kinds(TB.entries(), `data-act="assign" data-id="${t.id}"`, null)}${done}</section>`;
   }
   function patterns(list, parts, per) {
     const [, key, lab] = DIMS[ui.dim], g = TB.groupBy(list, key), rows = Object.keys(g).sort((a, b) => a - b || (a < b ? -1 : 1)).map(k => ({ l: lab(k), n: g[k].length, v: net0(g[k]), r: TB.mean(g[k].map(TB.rOf).filter(x => x != null)) }));
@@ -1672,10 +1678,11 @@
 
   // ── Check vor dem Trade ──
   let ck = null, opener = null;
-  const unanswered = () => ({ breakout: null, trend: null, zone: null, sweep: null, retest: null, neck: null, shoulder: null, confirm: null, stop: null, form: null });
+  const unanswered = () => ({ breakout: null, trend: null, zone: null, level: null, sweep: null, retest: null, neck: null, shoulder: null, confirm: null, stop: null, form: null });
+  const AT = { support: 'am Support', resistance: 'an der Resistance' };
   const WHY = {
     range: () => `Die Asia-Range läuft noch bis ${hm(TB.asiaRange(today).end)} Uhr.`, breakout: () => 'Der Ausbruch ist noch nicht da.', stop: () => 'Der Stop steht noch nicht.', session: () => `Außerhalb der Handelszeit, ${sessionLine(data.now, ck.idx)[1]}.`,
-    sweep: () => 'Es gab keinen Fehlausbruch.', retest: () => 'Das Level hat noch nicht gehalten.', shoulder: () => 'Die rechte Schulter steht noch nicht.', neck: () => 'Die Nackenlinie ist noch nicht gebrochen.',
+    level: () => `Der Kurs ist nicht ${AT[ck.setup]}.`, sweep: () => 'Es gab keinen Fehlausbruch.', retest: () => 'Das Level hat noch nicht gehalten.', shoulder: () => 'Die rechte Schulter steht noch nicht.', neck: () => 'Die Nackenlinie ist noch nicht gebrochen.',
     trend: () => 'Der Trend passt nicht zu deiner Richtung.', zone: () => 'Der Kurs ist nicht in einer Zone.', confirm: () => 'Die Bestätigung fehlt noch.', risk: () => `Mehr als ${usd(data.rules.maxRisk)} Risiko.`,
     budget: () => `Heute sind nur noch ${usd(data.state.budget)} Risiko frei.`, 'limit-stop': () => `Du hattest heute schon ${pl(data.state.stops, 'Stop-Loss', 'Stop-Losses')}.`, 'limit-loss': () => 'Dein Verlustlimit ist erreicht.', 'limit-count': () => `Du hattest heute schon ${data.state.count} Trades.`,
   };
@@ -1701,14 +1708,15 @@
     const Q = {
       breakout: () => ask('breakout', 'Ausbruch da?', `5-Minuten-Kerze schließt ${long ? 'über dem Hoch' : 'unter dem Tief'} der Range`),
       trend: () => ask('trend', `Trend ${WAY[ck.dir]}?`, L(() => trendLine(m).join(', '))),
-      zone: () => ask('zone', 'Kurs in einer Zone?', L(() => zoneText(TB.lage.nearest(m, ck.dir), ck.idx))),
+      zone: () => ask('zone', `Kurs in der ${TB.ENTRIES[kind]}?`, L(() => zoneText(TB.lage.nearest(m, kind === 'buyzone' ? 'long' : 'short'), ck.idx))),
+      level: () => ask('level', `Kurs ${AT[kind]}?`, 'Ein Bereich, an dem der Kurs schon gedreht hat'),
       sweep: () => ask('sweep', `${long ? 'Tief' : 'Hoch'} kurz durchstochen?`, seen(() => m.sweep, 'Asia, London oder Vortag. Schlusskurs wieder davor')),
       retest: () => ask('retest', 'Level gebrochen und gehalten?', seen(() => m.retest, 'Durchbruch mit Schlusskurs, dann zurück ans Level')),
       form: () => `<div class="q"><span></span><div class="t" style="grid-column:2/4">Welches Muster?${kinds(formsOf(ck.dir), 'data-act="ck" data-k="form"', ck.form)}</div></div>`,
       neck: () => ask('neck', 'Nackenlinie gebrochen?', seen(() => m.pattern, `5-Minuten-Kerze schließt ${long ? 'darüber' : 'darunter'}`)),
       shoulder: () => ask('shoulder', 'Rechte Schulter steht?', seen(() => m.early, `Sie liegt ${long ? 'höher' : 'tiefer'} als der Kopf`)),
       confirm: () => ask('confirm', early ? `Dreht ${WAY[ck.dir]}?` : kind === 'retest' ? `Dreht wieder ${WAY[ck.dir]}?` : 'Wende bestätigt?', early ? `5-Minuten-Kerze schließt ${long ? 'über' : 'unter'} allen Kursen seit der Schulter` : kind === 'retest' ? `5-Minuten-Kerze schließt ${long ? 'über dem letzten Hoch' : 'unter dem letzten Tief'}` : `Schlusskurs auf 5 Minuten. ${L(() => (m.turn ? `Letzte Wende ${WAY[m.turn.dir]}, ${when(m.turn.ts)}` : 'Noch keine Wende'))}`),
-      stop: () => ask('stop', { zone: 'Stop hinter der Zone?', sweep: 'Stop hinter der Spitze?', retest: 'Stop hinter dem Level?', pattern: `Stop ${long ? 'unter dem letzten Tief' : 'über dem letzten Hoch'}?` }[kind] || 'Stop festgelegt?', kind === 'break' ? 'Vor dem Einstieg' : far),
+      stop: () => ask('stop', { buyzone: 'Stop hinter der Zone?', sellzone: 'Stop hinter der Zone?', support: 'Stop hinter dem Support?', resistance: 'Stop hinter der Resistance?', sweep: 'Stop hinter der Spitze?', retest: 'Stop hinter dem Level?', pattern: `Stop ${long ? 'unter dem letzten Tief' : 'über dem letzten Hoch'}?` }[kind] || 'Stop festgelegt?', kind === 'break' ? 'Vor dem Einstieg' : far),
     };
     // Weite und Größe schon vor dem Einstieg: Danach steht die Größe fest und der passende Stop kostet womöglich zu viel
     const mk = ck.hold ? lageNow(ck.idx) : null, v = mk && mk.last ? suggest(ck.idx, ck.dir, mk.last.c + (long ? sp || 0 : 0), nowArgs(ck.idx)[1], ck.hold, nowArgs(ck.idx)[2]) : null, far2 = v && Math.abs(v.stop.level - mk.last.c - (long ? sp || 0 : 0)), fk = v && VS.factor({ idx: ck.idx, legs: [] }, data.trades);
@@ -1716,7 +1724,7 @@
     const tips = sheetHints().map(h => `<div class="tip"><b>${esc(h.text)}</b><span class="soft small">${h.open ? 'Hier fehlen gerade die Kurse dafür, schau selbst nach.' : old}${h.from ? ` Aus „${esc(h.from)}“.` : ''}</span></div>`).join('');
     el.innerHTML = `<div class="in" role="dialog" aria-modal="true" aria-labelledby="ckh"><div class="head"><h1 id="ckh">Check vor dem Trade</h1><button class="x" data-act="close" aria-label="Schließen">${IC.x}</button></div>
       <div class="sel">${seg('ckidx', IDXS.map(i => [i, TB.market(i)]), ck.idx, true)}${seg('ckdir', [['long', 'Long'], ['short', 'Short']], ck.dir, true)}</div>
-      <p class="soft small" style="margin:0 0 8px">Einstiegsart und Fragen dazu sind freiwillig. Sie werden für die spätere Auswertung gespeichert.</p>${kinds(Object.entries(TB.ENTRIES), 'data-act="cksetup"', kind)}
+      <p class="soft small" style="margin:0 0 8px">Einstiegsart und Fragen dazu sind freiwillig. Sie werden für die spätere Auswertung gespeichert.</p>${kinds(TB.entries(), 'data-act="cksetup"', kind)}
       ${timed ? q(stat('session'), 'Handelszeit', shut(m) ? 'Dieser Markt ist gerade zu' : sessionLine(data.now, ck.idx).join(', ')) : kind !== 'break' ? '' : q(stat('range'), 'Range abgeschlossen', `${hm(rg.start)} bis ${hm(rg.end)} Uhr in Dubai`)}
       ${q(lim, 'Tageslimit frei', st.stopReason ? LIMIT[st.stopReason] : `${st.count} von ${data.rules.maxTrades} Trades, noch ${usd(st.budget)} riskierbar`)}
       ${kind === 'pattern' ? Q.form() : ''}${TB.asks(kind, ck.form).map(k => Q[k]()).join('')}${tips}

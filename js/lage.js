@@ -175,7 +175,7 @@
   /** Zonen in Trendrichtung, die die letzte Kerze berührt hat. */
   const inZone = (m, dir) => m.h1.zones.filter(z => z.dir === dir && z.stars >= RULE.minStars && (dir === 'long' ? m.last.l <= z.hi && m.last.c >= z.lo : m.last.h >= z.lo && m.last.c <= z.hi));
 
-  /** Lässt die festen Regeln über alte Kurse laufen. setups: Einstiegsarten aus TB.ENTRIES, dazu 'early' (Schulter-Kopf-Schulter an der rechten Schulter)
+  /** Lässt die festen Regeln über alte Kurse laufen. setups: break, zone, sweep, retest und pattern, dazu 'early' (Schulter-Kopf-Schulter an der rechten Schulter)
       und 'break-mid' (Range-Ausbruch mit Stop in der Mitte der Range). Jede Art wird für sich gerechnet, höchstens ein Trade pro Tag.
       Kurse sind Geldkurse: Long kauft zum Briefkurs, Short kauft beim Schließen zum Briefkurs zurück. b.s ist der Spread der Kerze, sonst gilt spread. */
   function runner(setups, spread = 0, idx = 'DE40') {
