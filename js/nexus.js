@@ -1,7 +1,7 @@
 // Ordnet einem Trade zu, was NEXUS bei der Order abgelegt hat: Signal, Plan und Notiz. Rechnet nichts um und ändert nichts am Trade.
 (function (root) {
   'use strict';
-  const NEAR = 90000, WAIT = 45 * 864e5, RULES = { 'asia-breakout': 'Ausbruch aus der Asia-Range' };
+  const NEAR = 90000, WAIT = 45 * 864e5, RULES = { 'asia-breakout': 'Ausbruch aus der Asia-Range', 'asia-trend': 'Asia-Ausbruch mit dem Trend', 'week-break': 'Bruch von Vorwochenhoch oder -tief' };
   const num = v => typeof v === 'number' && Number.isFinite(v), opt = v => v == null || num(v), same = (a, b) => Math.abs(a - b) <= 1e-6 * Math.max(1, Math.abs(b)), legsOf = t => t.legs || [t];
   /** Nur vollständige Einträge. Unlesbares zählt nicht. */
   const valid = o => !!o && typeof o.id === 'string' && num(o.ts) && typeof o.epic === 'string' && typeof o.long === 'boolean' && num(o.size) && num(o.entry) && num(o.stop) && opt(o.target) && opt(o.second) && opt(o.target2) && ['market', 'level'].includes(o.kind) && Array.isArray(o.ids)

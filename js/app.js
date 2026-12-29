@@ -1262,6 +1262,7 @@
   function renew() {
     for (const e of $$('#view [data-live]')) { const t = byId(e.dataset.t); if (t) e.innerHTML = LIVE[e.dataset.live](t); }
     const v = $('#valued'); if (v) v.innerHTML = valued();
+    const w = $('#wallet'); if (w) w.innerHTML = wallet();
   }
 
   // ── Marktlage ──
@@ -1343,12 +1344,19 @@
   // ── Übersicht ──
   const PERIODS = () => (phone() ? [['d1', '24 Std.'], ['d7', '7 T.'], ['d30', '30 T.'], ['d90', '90 T.'], ['ytd', 'YTD'], ['all', 'Alle']] : [['d1', '24 Stunden'], ['d7', '7 Tage'], ['d30', '30 Tage'], ['d90', '90 Tage'], ['ytd', 'Year to Date'], ['all', 'Alle']]);
   const PNAME = { d1: 'letzte 24 Stunden', d7: 'letzte 7 Tage', d30: 'letzte 30 Tage', d90: 'letzte 90 Tage', ytd: 'seit Jahresbeginn', all: 'insgesamt' };
+  /** Kontostand wie bei Capital.com: Gebuchtes plus das Schwebende offener Trades (Marco, 30.12.2026, wie in NEXUS). Läuft über renew mit. */
+  function wallet() {
+    if (!K) return `<div class="huge num">${hero(S.START_BALANCE + TB.sum(closed().map(t => t.net)))}</div>`;
+    const cash = K.account.cash ?? null, now = data.trades.filter(TB.isOpen).map(TB.floating), known = !now.includes(null), up = TB.sum(now);
+    const sub = !now.length || cash === null ? '' : known ? `Davon offen ${usds(up)}, gebucht ${usd(cash)}<br>` : 'Nur Gebuchtes, das Ergebnis eines offenen Trades fehlt gerade<br>';
+    return `<div class="huge num">${hero(cash === null ? null : known ? cash + up : cash)}</div><div class="soft small" style="margin-bottom:8px">${sub}${valued()}</div>`;
+  }
   function vOverview() {
-    const list = inPeriod(ui.period), s = TB.stats(list, balanceBefore(ui.period), flowsIn(ui.period), restIn(ui.period)), bal = K ? K.account.cash ?? null : S.START_BALANCE + TB.sum(closed().map(t => t.net));
+    const list = inPeriod(ui.period), s = TB.stats(list, balanceBefore(ui.period), flowsIn(ui.period), restIn(ui.period));
     const costs = (s.financing || 0) - TB.sum(restIn(ui.period).filter(x => x.cost).map(x => x.amount)); // Kosten zählen hier positiv
     const sorted = list.filter(t => t.net != null).sort((a, b) => b.net - a.net), best = sorted.filter(t => t.net > 0).slice(0, 3), worst = sorted.filter(t => t.net < 0).reverse().slice(0, 3);
     const li = t => `<a href="#trade-${t.id}"><span>${name(t)}, ${short(TB.dayOf(t.entryTs))}</span><b class="num">${usds(t.net)}</b></a>`;
-    return `<div class="top"><div><h1>Kontostand</h1><div class="huge num">${hero(bal)}</div><div class="line">${pill(s.net)}<span class="soft">${PNAME[ui.period]}, ${pl(s.n, 'Trade', 'Trades')}</span></div>${Math.round(s.loose) ? `<div class="soft small">Darin ${usds(s.loose)} ohne zugeordneten Trade${s.looseTrades ? `, davon ${pl(s.looseTrades, 'Abschluss', 'Abschlüsse')}` : ''}</div>` : ''}${K && Math.round(costs) ? `<div class="soft small">Ohne Finanzierung und Dividenden ${usds(s.net + costs)}${ui.period === 'd7' ? '. Capital.com zählt bei 7 Tagen einen Tag mehr' : ', wie bei Capital.com'}</div>` : ''}</div>${seg('period', PERIODS(), ui.period)}</div>
+    return `<div class="top"><div><h1>Kontostand</h1><div id="wallet">${wallet()}</div><div class="line">${pill(s.net)}<span class="soft">${PNAME[ui.period]}, ${pl(s.n, 'Trade', 'Trades')}</span></div>${Math.round(s.loose) ? `<div class="soft small">Darin ${usds(s.loose)} ohne zugeordneten Trade${s.looseTrades ? `, davon ${pl(s.looseTrades, 'Abschluss', 'Abschlüsse')}` : ''}</div>` : ''}${K && Math.round(costs) ? `<div class="soft small">Ohne Finanzierung und Dividenden ${usds(s.net + costs)}${ui.period === 'd7' ? '. Capital.com zählt bei 7 Tagen einen Tag mehr' : ', wie bei Capital.com'}</div>` : ''}</div>${seg('period', PERIODS(), ui.period)}</div>
     <div class="body"><section class="card">${list.length && balanceBefore(ui.period) != null ? `<svg id="eq" class="g" role="img" aria-label="Verlauf des Kontostands"></svg>` : '<p class="note">In diesem Zeitraum gibt es noch keine Trades.</p>'}</section>
       <dl class="kpis card">
         <div><dt>Rendite (ROI)</dt><dd class="num">${pcs(s.roi)}</dd></div>
