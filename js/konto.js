@@ -31,7 +31,7 @@
     let bars = {}, wide = {}, extra = [], charts = [];
     /** Übernimmt einen Stand. Ohne Kurse bleiben die bisherigen stehen. */
     me.take = s => {
-      me.rawFlows = s.flows || [];
+      me.rawFlows = s.flows || []; me.nexus = Array.isArray(s.nexus) ? s.nexus : [];
       Object.assign(me, { trades: s.trades, notes: s.notes || [], spread: s.spread || {}, account: s.account || {}, synced: s.synced, control: s.control || null, rest: ((s.control && s.control.rest) || []).map(([ts, cost, amount]) => ({ ts, cost: !!cost, amount })), history: s.history || {}, test: s.test || null, insight: s.insight || null, reports: s.reports || {}, wissen: s.wissen || null, facts: s.facts || {}, exits: s.exits || {}, earlier: s.earlier || null, calendar: s.calendar || null, unterwegs: !!s.unterwegs, flows: (s.flows || []).map(f => ({ ts: f.ts, day: TB.dayOf(f.ts), amount: f.amount })) });
       if (s.bars) { bars = Object.fromEntries(Object.entries(s.bars).map(([k, l]) => [k, unpack(l)])); me.fine = s.fine || 0; }
       if (s.wide) wide = Object.fromEntries(Object.entries(s.wide).map(([k, w]) => [k, { h4: unpack(w.h4), d: unpack(w.d) }]));
@@ -69,7 +69,7 @@
     });
     me.pack = (now, lageOf) => {
       const fine = TB.zoned(TB.addDays(TB.dayOf(now), -4), 0, 0, TB.DUBAI);
-      return { v: 1, account: me.account, synced: me.synced, notes: me.notes, trades: me.trades, spread: me.spread, flows: me.rawFlows, control: me.control && { from: me.control.from, rest: me.control.rest }, fine, charts: chartsFor(now, fine, lageOf),
+      return { v: 1, account: me.account, synced: me.synced, notes: me.notes, trades: me.trades, spread: me.spread, flows: me.rawFlows, nexus: me.nexus.slice(-1000), control: me.control && { from: me.control.from, rest: me.control.rest }, fine, charts: chartsFor(now, fine, lageOf),
         bars: Object.fromEntries(Object.entries(bars).map(([k, l]) => [k, thin(l.filter(b => b.ts >= (MARKETS.includes(k) ? me.lageFrom(now) - 2 * TB.DAY : fine)), fine).map(pack)])) };
     };
     return me;

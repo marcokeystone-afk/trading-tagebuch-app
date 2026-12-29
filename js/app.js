@@ -1402,6 +1402,13 @@
     return `<section class="card" id="course"><h2>Verlauf</h2><div class="rows">${l.map(e => `<div><span><span class="soft num">${at(e.ts)}</span> ${text(e)}</span><b class="num">${e.kind === 'turn' ? '' : e.level == null ? '–' : px(e.level)}</b></div>`).join('')}</div>${l.some(e => e.kind === 'stop') ? '' : '<p class="soft small">Einen Stop nennt Capital.com für diesen Trade nicht.</p>'}</section>`;
   }
   /** Marktlage beim Einstieg nach eigener Rechnung, zum Vergleich mit den angehängten Bildern. */
+  /** Was NEXUS zur Order festgehalten hat (nexus.js). Nur Anzeige: Risiko und Regeln rechnen weiter mit den Angaben von Capital.com. */
+  function vNexus(t) {
+    const list = TB.nexus.of(t, K.nexus, K.trades); if (!list.length) return '';
+    const row = (l, v, sub) => `<div><span>${l}${sub ? `<br><span class="soft small">${sub}</span>` : ''}</span><b class="num">${v}</b></div>`, day = TB.dayOf(t.entryTs), at = ts => `${TB.dayOf(ts) === day ? '' : `${short(TB.dayOf(ts))} `}${hm(ts)} Uhr`;
+    const one = o => { const s = o.signal; return `<div class="rows">${s ? row(`Signal ${s.stage}, ${s.stage === 'B' ? 'bestätigt' : 'Frühwarnung'}`, px(s.price), [TB.nexus.RULES[s.rule] || esc(s.rule), at(s.ts)].filter(Boolean).join(', ')) : row('Signal', 'keins', 'ohne Signal aus NEXUS eröffnet')}${row(o.kind === 'level' ? 'Geplanter Einstieg' : 'Kurs beim Planen', px(o.entry), `${o.kind === 'level' ? 'wartende Order' : 'zum Marktpreis'}, ${at(o.ts)}`)}${row('Geplanter Stop', px(o.stop))}${row(o.second ? 'Geplante Ziele, zwei Teile' : 'Geplantes Ziel', o.second ? `${px(o.target)} und ${px(o.target2)}` : o.target == null ? 'keins' : px(o.target))}</div>${s && s.note ? `<p style="margin-top:10px;overflow-wrap:anywhere">${esc(s.note)}</p>` : ''}`; };
+    return `<section class="card" id="nexus"><h2>Aus NEXUS</h2>${list.map(one).join('<hr style="border:0;border-top:1px solid var(--line);margin:14px 0">')}</section>`;
+  }
   function vFacts(t) {
     const f = factsOf(t), card = x => `<section class="card" id="facts"><h2>Marktlage beim Einstieg</h2>${x}</section>`;
     if (!f) return t.entryTs < TB.FRESH ? '' : card(`<p class="soft">${host ? 'Wird festgehalten, sobald die Kurse bis zum Einstieg geladen sind.' : 'Kommt vom PC, sobald er sie festgehalten hat.'}</p>`);
@@ -1464,7 +1471,7 @@
       <div class="three"><section class="card"><h2>Bewertung</h2>${rating(t)}<p class="soft small" style="margin-top:12px">Welcher Einstieg war es?</p>${setupPick(t)}<div style="margin-top:12px">${b.length ? b.map(x => `<span class="tag">${TB.BREAKS[x]}</span>`).join('') : '<span class="tag ok">Alle Regeln eingehalten</span>'}</div></section>
       <section class="card"><h2>Kurse</h2><div class="rows"><div><span>Einstieg${t.legs ? ' im Schnitt' : ''}</span><b class="num">${px(t.entry)}</b></div>${op && t.legs && Math.abs(TB.openEntry(t) - t.entry) > 1e-6 ? `<div><span>Einstieg der offenen Position</span><b class="num">${px(TB.openEntry(t))}</b></div>` : ''}<div><span>Stop${t.legs ? ' im Schnitt' : ''}</span><b class="num">${px(t.stop)}</b></div>${stopNow(t)}<div><span>Ausstieg${t.legs ? ' im Schnitt' : ''}</span><b class="num">${op ? 'offen' : px(t.exit)}</b></div>${!op && N.known(t) ? `<div><span>Grund</span><b>${N.known(t)}</b></div>` : ''}<div><span>Spread, geschätzt</span><b class="num">${usd(neg(t.spreadCost))}</b></div></div>${stopFix(t)}</section>${vGoal(t)}
       <section class="card"><h2>Notiz</h2><p class="soft small">Freiwillig. Oft reicht ein Knopf.</p>${tagPick(id, n.tags)}<textarea id="note" style="margin-top:12px" data-id="${id}" aria-label="Notiz" placeholder="Was hast du gesehen, was hast du gefühlt?">${esc(n.text)}</textarea>${vTones(t)}${holdPick(t, 'note')}</section></div>${!asksWhy(t) && canWhy(t) ? vWhy(t) : ''}
-      ${K ? `<div class="two">${vCourse(t)}${vFacts(t)}</div>${vAdviceBack(t)}${vExits(t)}${vLegs(t)}` : ''}
+      ${K ? `<div class="two">${vCourse(t)}${vFacts(t)}</div>${vNexus(t)}${vAdviceBack(t)}${vExits(t)}${vLegs(t)}` : ''}
     </div>`;
   }
 
