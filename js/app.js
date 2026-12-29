@@ -1148,6 +1148,24 @@
   }
   /** Eine Zeile auf „Heute“, nur solange der Bot läuft. */
   function vBotLine() { const b = botNow(); return b && (b.on || b.trade) ? `<a class="card botline" href="#bot"><span><b>Gold-Bot, Demokonto</b><br><span class="soft small">${botToday(b)}</span></span><span aria-hidden="true">›</span></a>` : ''; }
+  // ── DAX-Signal an Hoch und Tief der Vorwoche (dax.js, dienst/dax.mjs) ──
+  const DX = TB.dax; let daxOwn = null;
+  /** Linien und Signale von heute: vom Dienst, sonst aus den eigenen Kursen. null, wenn beides fehlt. */
+  function daxNow() {
+    const now = data.now, { day, m } = DX.local(now), d = guard.state && guard.state.dax; if (TB.weekday(day) > 4 || m >= 1320) return null;
+    if (d && d.base && d.base.day === day && (now - d.ok < 15 * TB.MIN || m >= DX.LAST)) return { day, m, base: d.base, list: d.list.filter(p => DX.local(p.ts).day === day) };
+    if (!K) return null; const l = K.candles(DX.EPIC, now - 40 * TB.DAY, now, false) || K.candles(DX.EPIC, K.lageFrom(now), now, false); if (!l || !l.length) return null; const last = l[l.length - 1].ts, k = `${day}/${last}/${l.length}`;
+    if (!daxOwn || daxOwn.k !== k) { const base = DX.base(l, day, 11); daxOwn = { k, base, list: base ? DX.signals(l, base, last).map(s => DX.plan(s, base.range)) : [] }; } // Die letzte Kerze kann noch laufen, sie zählt erst, wenn die nächste da ist
+    if (!daxOwn.base || (m >= DX.OPEN + 15 && m < DX.LAST && now - last > 15 * TB.MIN)) return null; // Mit alten Kursen lieber nichts sagen
+    return { day, m, base: daxOwn.base, list: daxOwn.list };
+  }
+  function vDax() {
+    const x = daxNow(); if (!x) return ''; const end = DX.at(x.day, DX.CLOSE), row = (l, v) => `<div><span>${l}</span><b class="num">${v}</b></div>`, s = DX.stats(((guard.state || {}).dax || {}).list), over = x.m >= DX.CLOSE;
+    const sig = p => `<h3>${p.dir === 'long' ? 'Long' : 'Short'} um ${hm(p.ts)} Uhr, ${DX.LINES[p.line]} gebrochen</h3><div class="rows">${row('Einstieg', px(p.entry))}${row('Stop', px(p.stop))}${row('Ziel', px(p.goal))}${p.r == null ? '' : row('Ergebnis', rr(p.r, 2))}</div>`;
+    const say = x.list.length ? (over ? 'Für heute vorbei.' : `Spätestens um ${hm(end)} Uhr raus.`) : x.m < DX.OPEN ? `Ab ${hm(DX.at(x.day, DX.OPEN))} Uhr achtet AXIOM auf diese Linien.` : x.m >= DX.LAST + 5 ? 'Heute kein Signal.' : 'Kein Signal, Finger weg. Ein Einstieg lohnt erst, wenn eine 5-Minuten-Kerze auf der anderen Seite einer Linie schließt.';
+    const sum = s.n ? `<p class="soft small" style="margin-top:12px">Bisher ${pl(s.n, 'Signal', 'Signale')}, im Schnitt ${rr(s.avg, 2)}. ${{ plus: 'Durch Zufall kaum zu erklären.', minus: 'Klar im Minus, nicht mehr handeln.', offen: 'Nicht von Zufall zu unterscheiden.' }[s.verdict] || `Ein Urteil gibt es ab ${DX.NEED}.`}</p>` : '';
+    return `<section class="card" id="dax"><h2>DAX-Signal</h2><p>${say}</p>${x.list.map(sig).join('')}<div class="rows" style="margin-top:8px">${row('Vorwochenhoch', px(x.base.hoch))}${row('Vorwochentief', px(x.base.tief))}</div>${sum}</section>`;
+  }
   const watchNow = () => { if (hosted && guard.linked) return guarded(async () => {}); };
   /** Neuer Stand vom Konto. Einen offenen Kurschart nur neu zeichnen, wenn sich dieser Trade geändert hat. */
   function tookKonto(m) {
@@ -1303,7 +1321,7 @@
         <div class="late">${vLage()}</div>
         ${held ? `<div class="col held">${held}</div>` : ''}
       </div><div class="col">
-        ${vDay()}${vWarn()}${vWatch()}${vNews(true)}${vRule()}${vPicBox()}${rate.map(t => `<section class="card"><div class="bar-top" style="margin-bottom:2px"><h2 style="margin:0">${TB.isOpen(t) ? 'Teilausstieg' : 'Wie lief dieser Trade?'}</h2>${unrated.length > 1 ? `<span class="soft small">danach noch ${unrated.length - 1}</span>` : ''}</div><div class="bar-top"><a class="soft" href="#trade-${t.id}">${name(t)}, ${hm(t.entryTs)} Uhr, ${lots(t)}</a><b class="num"${liveTag(t, 'now')}>${usds(nowNet(t))}</b></div>${TB.isOpen(t) ? '' : rating(t)}${asksWhy(t) ? `<div class="why">${whyForm(t, true)}</div>` : ''}</section>`).join('')}
+        ${vDay()}${vWarn()}${vWatch()}${vDax()}${vNews(true)}${vRule()}${vPicBox()}${rate.map(t => `<section class="card"><div class="bar-top" style="margin-bottom:2px"><h2 style="margin:0">${TB.isOpen(t) ? 'Teilausstieg' : 'Wie lief dieser Trade?'}</h2>${unrated.length > 1 ? `<span class="soft small">danach noch ${unrated.length - 1}</span>` : ''}</div><div class="bar-top"><a class="soft" href="#trade-${t.id}">${name(t)}, ${hm(t.entryTs)} Uhr, ${lots(t)}</a><b class="num"${liveTag(t, 'now')}>${usds(nowNet(t))}</b></div>${TB.isOpen(t) ? '' : rating(t)}${asksWhy(t) ? `<div class="why">${whyForm(t, true)}</div>` : ''}</section>`).join('')}
         ${rest ? `<div class="col rest">${rest}</div>` : ''}${vBotLine()}
       </div></div>
     </div>`;

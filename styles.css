@@ -210,6 +210,7 @@ label.f{display:flex;justify-content:space-between;align-items:center;gap:16px}l
 
 /* Karte „Termine heute“. Grün und Rot nur hier, von Marco so gewünscht; Pfeil und Wort sagen dasselbe wie die Farbe. */
 #bremse h3{font-size:14px;font-weight:550;margin:22px 0 8px}#bremse .seg+.soft{margin-top:8px}
+#dax h3{font-size:15px;font-weight:550;margin:18px 0 0}
 #termine .rows>.event{align-items:flex-start;border-bottom:0;padding-bottom:4px}.earlier h3{font-size:14px;font-weight:550;margin:18px 0 8px}
 .until{flex:none;text-align:right;line-height:1.2}.until b{display:block;font-size:20px;letter-spacing:-.02em}.until small{font-size:12px;color:var(--soft)}.until i{font-style:normal}
 .bell{display:flex;align-items:center;gap:7px}.bell .ic{width:15px;height:15px}.between{justify-content:space-between;flex-wrap:nowrap}.between>:last-child{flex:none}
