@@ -1,12 +1,14 @@
-// DAX-Signal an Hoch und Tief der Vorwoche, ohne Netz und ohne KI. Es wird nur gemeldet, nie gehandelt.
+// Bruch von Hoch oder Tief der Vorwoche beim DAX, ohne Netz und ohne KI. Es wird nur gemeldet, nie gehandelt.
 // Regel vom 29.12.2026: DE40. Linien sind Hoch und Tief der letzten Kalenderwoche (Kurse 8 bis 22 Uhr deutscher Zeit). Zwischen 9 und 17 Uhr die erste 5-Minuten-Kerze des Tages, die auf der anderen
 // Seite einer Linie schließt als der Kurs um 9 Uhr: mitgehen, nach oben wie nach unten. Je Linie ein Signal am Tag. Stop 0,25 der mittleren Tagesspanne aus 14 Tagen, Ziel doppelt so weit, sonst Schluss um 17:30 Uhr.
-// Befund (HistData, nach Kosten, 12 Jahre ohne Mitte 2020 bis Ende 2023): 2010 bis 2017 +0,16 R (583 Trades), 2018 bis Mitte 2020 +0,28 R (169), Dezember 2023 bis November 2026 +0,23 R (229). Euro Stoxx: −0,06 R.
-// Zwischen den Linien und gegen die Linien blieb im Schnitt nichts übrig. Wer hier etwas ändert, testet eine andere Regel und zählt neu.
+// Befund nach Kosten, im Verhältnis zum Kurs (OANDA 2003 bis 11.12.2026): alle 1973 Fälle +0,14 R ±0,06. Unberührte Zeiträume: 2003 bis 2009 +0,14 (685), Mitte 2020 bis Ende 2023 0,00 (283).
+// Seit 2021 +0,06 R ±0,11 (485), von Zufall nicht zu unterscheiden. Mit festen 2 Punkten Kosten sind die unberührten Zeiträume zusammen +0,04 ±0,08. Deshalb seit 0.66.0 nur Beobachtung, kein Einstieg.
+// Gegen die Linien und zwischen ihnen blieb im Schnitt nichts übrig. Wer hier etwas ändert, testet eine andere Regel und zählt neu.
 (function (root) {
   'use strict';
   const TB = root.TB || require('./core.js'), M = TB.MIN, H = 60 * M, ZONE = 'Europe/Berlin';
   const EPIC = 'DE40', OPEN = 9 * 60, LAST = 17 * 60, CLOSE = 17 * 60 + 30, STOP = 0.25, GOAL = 2, LATE = 10 * M, NEED = 50; // Minuten seit Mitternacht in Deutschland. LATE: Älter wird ein Signal nicht mehr gemeldet. NEED: Signale bis zum Urteil
+  const PAST = 'Seit 2021 brachten solche Brüche im Schnitt +0,06 R bei 485 Fällen. Das ist von Zufall nicht zu unterscheiden.';
   const LINES = { hoch: 'Vorwochenhoch', tief: 'Vorwochentief' }, KEEP = 300;
   const mean = l => TB.sum(l) / l.length;
 
@@ -47,7 +49,7 @@
   }
   const px = v => v.toLocaleString('de-DE', { minimumFractionDigits: 1, maximumFractionDigits: 1 }), clock = ts => { const p = TB.parts(ts, TB.DUBAI); return `${String(p.h).padStart(2, '0')}:${String(p.m).padStart(2, '0')}`; };
   /** Die Meldung aufs iPhone. */
-  const text = p => ({ title: `DAX-Signal: ${p.dir === 'long' ? 'Long' : 'Short'} bei ${px(p.entry)}`, text: `${LINES[p.line]} ${px(p.level)} nach ${p.dir === 'long' ? 'oben' : 'unten'} gebrochen. Stop ${px(p.stop)}, Ziel ${px(p.goal)}, spätestens ${clock(at(local(p.ts).day, CLOSE))} Uhr raus.` });
-  TB.dax = { EPIC, OPEN, LAST, CLOSE, STOP, GOAL, LATE, NEED, KEEP, LINES, local, at, base, signals, plan, result, stats, text, px, clock };
+  const text = p => ({ title: `DAX: ${LINES[p.line]} nach ${p.dir === 'long' ? 'oben' : 'unten'} gebrochen`, text: `Nur beobachten, nicht mitgehen. AXIOM rechnet mit: ${p.dir === 'long' ? 'Long' : 'Short'} ab ${px(p.entry)}, Stop ${px(p.stop)}, Ziel ${px(p.goal)}, bis ${clock(at(local(p.ts).day, CLOSE))} Uhr.` });
+  TB.dax = { EPIC, OPEN, LAST, CLOSE, STOP, GOAL, LATE, NEED, KEEP, LINES, PAST, local, at, base, signals, plan, result, stats, text, px, clock };
   if (typeof module !== 'undefined') module.exports = TB.dax;
 })(typeof window !== 'undefined' ? window : globalThis);
