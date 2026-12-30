@@ -11,7 +11,7 @@
   function rows(text) {
     const all = JSON.parse(text); if (!Array.isArray(all)) throw new Error('Unlesbar'); const size = { tsd: 1000, mio: 1e6 }, out = [];
     for (const r of all) {
-      const code = `${r.country_code}/${r.name}`.replace(/^(us\/GDP Growth Rate QoQ) (Adv|2nd Est|Final)$/, '$1'), unit = P.UNITS[code], ts = +r.timestamp; if (unit === undefined || !ts) continue;
+      const code = `${r.country_code}/${r.name}`.replace(/^(us\/GDP Growth Rate QoQ) (Adv|2nd Est|Final)$/, '$1').replace(/^(de\/Inflation Rate YoY) Prel$/, '$1'), unit = P.UNITS[code], ts = +r.timestamp; if (unit === undefined || !ts) continue;
       const v = k => (typeof r[`${k}_value`] === 'number' && +r[`${k}_multiplier`] === (size[unit] || 1) ? r[`${k}_value`] : null); out.push([code, ts / 1000, v('actual'), v('consensus'), v('previous')]);
     }
     return out;

@@ -893,8 +893,8 @@
   // ── Warum raus? Gefragt wird nur bei einem Ausstieg von Hand. Stop und Ziel erkennt das Tagebuch selbst, ein Grund lässt sich am Trade trotzdem anklicken (Marco, 27.12.2026) ──
   const whys = {}, whySkip = new Set(); // whys: angefangene Antworten je Trade, gelten erst mit „Speichern“
   const canWhy = t => !!K && t.entryTs >= TB.FRESH && (N.asks(t) || !TB.isOpen(t)), asksWhy = t => canWhy(t) && !whySkip.has(t.id + N.hands(t)) && N.missing(t, noteOf(t));
-  /** Die angefangene Antwort, sonst das Gespeicherte samt Aufnahmen, die noch nicht im Text stehen. */
-  const whyNow = t => { const n = noteOf(t); return whys[t.id] || { why: n.why || [], text: glue(n.exit, ...tonesOf(t, 'aus').filter(([, o]) => !o.used).map(([, o]) => o.said)), error: '' }; };
+  /** Die angefangene Antwort, sonst das Gespeicherte samt Aufnahmen, die noch nicht im Text stehen. Bis er antwortet, sind erkannte Gründe vorausgewählt. */
+  const whyNow = t => { const n = noteOf(t); return whys[t.id] || { why: [...new Set([...(n.why || []), ...(n.exit === undefined || N.missing(t, n) ? N.found(t) : [])])], text: glue(n.exit, ...tonesOf(t, 'aus').filter(([, o]) => !o.used).map(([, o]) => o.said)), error: '' }; };
   const whyDraft = t => whys[t.id] ||= { ...whyNow(t) };
   function saveWhy(t) {
     const w = whyDraft(t), l = tonesOf(t, 'aus'); if (!w.why.length && !w.text.trim() && !l.length) { w.error = 'Wähle einen Grund, oder schreib oder sprich einen Satz.'; return; }

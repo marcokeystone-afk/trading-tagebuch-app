@@ -6,7 +6,7 @@
   const NAMES = {
     'Nonfarm Payrolls': 'us/Non Farm Payrolls', 'Unemployment Rate': 'us/Unemployment Rate', 'Core CPI m/m': 'us/Core Inflation Rate MoM', 'CPI y/y': 'us/Inflation Rate YoY',
     'Core PCE Price Index m/m': 'us/Core PCE Price Index MoM', 'GDP q/q': 'us/GDP Growth Rate QoQ', 'Fed Interest Rate Decision': 'us/Fed Interest Rate Decision', 'PPI m/m': 'us/PPI MoM',
-    'Retail Sales m/m': 'us/Retail Sales MoM', 'JOLTS Job Openings': 'us/JOLTs Job Openings', 'ISM Manufacturing PMI': 'us/ISM Manufacturing PMI', 'ISM Non-Manufacturing PMI': 'us/ISM Services PMI',
+    'ADP Nonfarm Employment Change': 'us/ADP Employment Change', 'Retail Sales m/m': 'us/Retail Sales MoM', 'JOLTS Job Openings': 'us/JOLTs Job Openings', 'ISM Manufacturing PMI': 'us/ISM Manufacturing PMI', 'ISM Non-Manufacturing PMI': 'us/ISM Services PMI',
   };
   const SIZE = { tsd: 'thousands', mio: 'millions' }, day = ts => new Date(ts).toISOString().slice(0, 10), empty = () => ({ rows: [], at: 0, wait: 0 });
 
