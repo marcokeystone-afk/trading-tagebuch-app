@@ -8,6 +8,7 @@
     cpi: [['us/Core Inflation Rate MoM', 'Kernpreise zum Vormonat', '%'], ['us/Inflation Rate YoY', 'Preise zum Vorjahr', '%']],
     bip: [['us/Core PCE Price Index MoM', 'Kernpreise der Konsumausgaben', '%'], ['us/GDP Growth Rate QoQ', 'Wirtschaftswachstum', '%']],
     fed: [['us/Fed Interest Rate Decision', 'Leitzins', '%']],
+    protokoll: [], // Ein Text ohne Zahlen
     ezb: [],
     ppi: [['us/PPI MoM', 'Erzeugerpreise zum Vormonat', '%']],
     handel: [['us/Retail Sales MoM', 'Umsätze zum Vormonat', '%']],
@@ -32,7 +33,7 @@
   }
   /** Was zu einem Termin fehlt, damit nie eine Lücke wie ein Wert aussieht. '' ohne Quelle oder wenn alles da ist. */
   function missing(data, key, now) {
-    if (!data) return ''; const l = WERTE[kind(key)]; if (!l.length) return 'Prognose und Ergebnis: fehlt'; const v = (data.days[key] || [])[0] || [], over = W.EVENTS.some(e => e.key === key && e.ts <= now);
+    if (!data || kind(key) === 'protokoll') return ''; const l = WERTE[kind(key)]; if (!l.length) return 'Prognose und Ergebnis: fehlt'; const v = (data.days[key] || [])[0] || [], over = W.EVENTS.some(e => e.key === key && e.ts <= now);
     return over && v[0] == null ? (v[1] == null ? 'Prognose und Ergebnis: fehlt noch' : 'Ergebnis: fehlt noch') : v[1] == null ? 'Prognose: fehlt noch' : '';
   }
   /** Zeitpunkt des letzten Termins innerhalb von late, dessen Ergebnis noch fehlt, sonst 0. land grenzt auf Kennungen ein, etwa 'us/'. */
