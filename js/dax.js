@@ -1,13 +1,15 @@
 // DAX-Signal: Ausbruch aus der Asia-Range in Richtung des Trends, ohne Netz und ohne KI. Es wird nur gemeldet, nie gehandelt.
 // Regel vom 30.12.2026: DE40, Uhrzeiten in Deutschland. Trend: letzter Tagesschluss gegen den Schnitt der 50 Schlüsse davor. Asia-Range: 2 bis 8 Uhr. Die erste 5-Minuten-Kerze zwischen 9 und 17 Uhr, die außerhalb schließt,
-// entscheidet den Tag: im Trend mitgehen, gegen den Trend heute nichts. Stop 0,25 der mittleren Tagesspanne aus 14 Tagen, kein Ziel. Der Stop folgt dem besten Kurs mit 0,5 Tagesspannen Abstand, Schluss um 17:30 Uhr.
-// Befund nach 2 Punkten Kosten (OANDA, 1 Minute): 2024 +0,25 R (134), 2025 +0,17 (128), 2026 +0,14 (128), zusammen +0,19 ±0,16, 40 % im Plus, Rückgang bis 14 R. 2021 bis 2023 +0,05. Gewählt aus 170 Varianten an 2024 und 2025,
-// 2026 erst am Schluss angesehen. Der echte Vorteil ist wahrscheinlich kleiner. Bis 0.65.0 stand hier der Bruch der Vorwochen-Linien, seit 2021 nur +0,06 R ±0,11. Wer hier etwas ändert, testet eine andere Regel und zählt neu.
+// entscheidet den Tag: im Trend mitgehen, gegen den Trend heute nichts. Stop 0,25 der mittleren Tagesspanne aus 14 Tagen, kein Ziel, Schluss um 17:30 Uhr.
+// Befund nach 2 Punkten Kosten (OANDA, 1 Minute): 2024 +0,21 R (134), 2025 +0,22 (128), 2026 +0,10 (128), zusammen +0,18 ±0,17, 40 % im Plus, Rückgang bis 16 R, bis 8 Verluste in Folge. 2021 bis 2023 +0,05.
+// Der Einstieg ist gewählt aus 170 Varianten an 2024 und 2025, 2026 erst am Schluss angesehen. Der echte Vorteil ist wahrscheinlich kleiner. Ein nachgezogener Stop (0,5 Tagesspannen) brachte +0,19, kein Unterschied, deshalb weggelassen.
+// Empfindlich bei der Uhrzeit: alles eine Stunde später 2026 nur +0,01 (Gegenrechnung in NEXUS). Die Zeiten hängen deshalb an Deutschland, nicht an Dubai.
+// Bis 0.65.0 stand hier der Bruch der Vorwochen-Linien, seit 2021 nur +0,06 R ±0,11. Wer hier etwas ändert, testet eine andere Regel und zählt neu.
 (function (root) {
   'use strict';
   const TB = root.TB || require('./core.js'), M = TB.MIN, H = 60 * M, ZONE = 'Europe/Berlin';
-  const EPIC = 'DE40', ASIA = [120, 480], OPEN = 9 * 60, LAST = 17 * 60, CLOSE = 17 * 60 + 30, STOP = 0.25, TRAIL = 0.5, TREND = 50, LATE = 10 * M, NEED = 50, KEEP = 300; // Minuten seit Mitternacht in Deutschland. LATE: Älter wird ein Signal nicht mehr gemeldet. NEED: Signale bis zum Urteil
-  const PAST = '2024 bis 2026 im Schnitt +0,19 R bei 390 Trades, 40 % davon im Plus. Noch nicht sicher belegt, deshalb nur mit kleiner Position.';
+  const EPIC = 'DE40', ASIA = [120, 480], OPEN = 9 * 60, LAST = 17 * 60, CLOSE = 17 * 60 + 30, STOP = 0.25, TREND = 50, LATE = 10 * M, NEED = 50, KEEP = 300; // Minuten seit Mitternacht in Deutschland. LATE: Älter wird ein Signal nicht mehr gemeldet. NEED: Signale bis zum Urteil
+  const PAST = '2024 bis 2026 im Schnitt +0,18 R bei 390 Trades, 40 % davon im Plus. Noch nicht sicher belegt, deshalb nur mit kleiner Position.';
   const mean = l => TB.sum(l) / l.length;
 
   const shift = {};
@@ -32,14 +34,14 @@
     return { hi, lo, ...(x ? { dir: x.c > hi ? 'long' : 'short', ts: x.ts + 5 * M, c: x.c, a: x.a ? x.a.c : null } : { dir: null }) };
   }
   const r1 = v => Math.round(v * 10) / 10;
-  /** Einstieg, Stop und Abstand zum Nachziehen, auf eine Stelle gerundet. */
-  function plan(s, range) { const k = s.dir === 'long' ? 1 : -1, e = k > 0 && s.a != null ? s.a : s.c; return { dir: s.dir, ts: s.ts, entry: r1(e), stop: r1(e - k * STOP * range), trail: r1(TRAIL * range) }; }
-  /** Was aus einem Signal wurde, aus fertigen Kerzen ab dem Einstieg: { r, how } am Stop oder zum Schluss, sonst { stop } mit dem nachgezogenen Stop. null, wenn Kurse fehlen. */
+  /** Einstieg und Stop, auf eine Stelle gerundet. */
+  function plan(s, range) { const k = s.dir === 'long' ? 1 : -1, e = k > 0 && s.a != null ? s.a : s.c; return { dir: s.dir, ts: s.ts, entry: r1(e), stop: r1(e - k * STOP * range) }; }
+  /** Was aus einem Signal wurde, aus fertigen Kerzen ab dem Einstieg: { r, how } am Stop oder zum Schluss. null, solange der Trade läuft oder Kurse fehlen. */
   function follow(p, bars, now) {
     const end = at(local(p.ts).day, CLOSE), l = bars.filter(b => b.ts >= p.ts && b.ts < end && b.ts + 5 * M <= now).sort((a, b) => a.ts - b.ts), long = p.dir === 'long', k = long ? 1 : -1, d = Math.abs(p.entry - p.stop); if (!l.length || !(d > 0) || l[0].ts - p.ts > LATE) return null;
-    const side = b => (long || !b.a ? b : b.a), out = (v, how) => ({ r: Math.round(k * (v - p.entry) / d * 1000) / 1000, how }); let stop = k * p.stop; // Geschlossen wird Long zum Geldkurs, Short zum Briefkurs
-    for (const b of l) { const s = side(b); if (k * s.o <= stop) return out(s.o, 'stop'); if (k * (long ? s.l : s.h) <= stop) return out(k * stop, 'stop'); stop = Math.max(stop, k * (long ? s.h : s.l) - p.trail); } // Ein neues Hoch hebt den Stop erst ab der nächsten Kerze
-    return now < end ? { stop: r1(k * stop) } : end - l[l.length - 1].ts > 30 * M ? null : out(side(l[l.length - 1]).c, 'zeit');
+    const side = b => (long || !b.a ? b : b.a), out = (v, how) => ({ r: Math.round(k * (v - p.entry) / d * 1000) / 1000, how }), stop = k * p.stop; // Geschlossen wird Long zum Geldkurs, Short zum Briefkurs
+    for (const b of l) { const s = side(b); if (k * s.o <= stop) return out(s.o, 'stop'); if (k * (long ? s.l : s.h) <= stop) return out(k * stop, 'stop'); }
+    return now < end || end - l[l.length - 1].ts > 30 * M ? null : out(side(l[l.length - 1]).c, 'zeit');
   }
   /** Ergebnis aller gemeldeten Signale. verdict erst ab NEED. */
   function stats(list) {
@@ -48,7 +50,7 @@
   }
   const px = v => v.toLocaleString('de-DE', { minimumFractionDigits: 1, maximumFractionDigits: 1 }), clock = ts => { const p = TB.parts(ts, TB.DUBAI); return `${String(p.h).padStart(2, '0')}:${String(p.m).padStart(2, '0')}`; };
   /** Die Meldung aufs iPhone. */
-  const text = p => ({ title: `DAX-Signal: ${p.dir === 'long' ? 'Long' : 'Short'} bei ${px(p.entry)}`, text: `Ausbruch aus der Asia-Range im Trend. Stop ${px(p.stop)}, kein festes Ziel. Stop mit ${px(p.trail)} Punkten Abstand zum besten Kurs nachziehen, spätestens ${clock(at(local(p.ts).day, CLOSE))} Uhr raus. Probe, nur klein.` });
-  TB.dax = { EPIC, ASIA, OPEN, LAST, CLOSE, STOP, TRAIL, LATE, NEED, KEEP, PAST, local, at, base, look, plan, follow, stats, text, px, clock };
+  const text = p => ({ title: `DAX-Signal: ${p.dir === 'long' ? 'Long' : 'Short'} bei ${px(p.entry)}`, text: `Ausbruch aus der Asia-Range im Trend. Stop ${px(p.stop)}, kein festes Ziel, laufen lassen bis ${clock(at(local(p.ts).day, CLOSE))} Uhr. Probe, nur klein.` });
+  TB.dax = { EPIC, ASIA, OPEN, LAST, CLOSE, STOP, LATE, NEED, KEEP, PAST, local, at, base, look, plan, follow, stats, text, px, clock };
   if (typeof module !== 'undefined') module.exports = TB.dax;
 })(typeof window !== 'undefined' ? window : globalThis);
