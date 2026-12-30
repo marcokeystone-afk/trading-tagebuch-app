@@ -16,6 +16,8 @@
     industrie: [['us/ISM Manufacturing PMI', 'Index', '']],
     dienste: [['us/ISM Services PMI', 'Index', '']],
     euro: [],
+    deinfl: [['de/Inflation Rate YoY', 'Preise zum Vorjahr', '%']],
+    adp: [['us/ADP Employment Change', 'Neue Stellen', 'tsd']],
     zew: [['de/ZEW Economic Sentiment Index', 'Index', '']],
     ifo: [['de/Ifo Business Climate', 'Index', '']],
   };

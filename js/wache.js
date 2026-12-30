@@ -23,6 +23,10 @@
     { key: 'industrie', stars: 2, title: 'US-Einkaufsmanager der Industrie', at: [10, 0, NY], days: '2027-01-05 2027-02-01 2027-03-01 2027-04-01 2027-05-03 2027-06-01 2027-07-01 2027-08-02 2027-09-01 2027-10-01 2027-11-01 2027-12-01' },
     { key: 'dienste', stars: 2, title: 'US-Einkaufsmanager der Dienstleister', at: [10, 0, NY], days: '2027-01-07 2027-02-03 2027-03-03 2027-04-05 2027-05-05 2027-06-03 2027-07-06 2027-08-04 2027-09-03 2027-10-05 2027-11-03 2027-12-03' },
     { key: 'euro', stars: 2, title: 'Inflation im Euroraum, erste Schätzung', at: [11, 0, FRA], not: ['GOLD', 'BTCUSD'], days: '2027-01-06 2027-02-02 2027-03-02 2027-04-01 2027-05-03 2027-06-01 2027-07-01 2027-08-03 2027-09-01 2027-10-01 2027-11-04 2027-12-01' },
+    // Tage aus dem Kalender des Statistischen Landesamts Hessen, das am selben Tag wie der Bund veröffentlicht. Der 5. Januar steht auch bei destatis.de, 14 Uhr ist die übliche Uhrzeit dort
+    { key: 'deinfl', stars: 2, title: 'Inflation in Deutschland, erste Schätzung', at: [14, 0, FRA], not: ['GOLD', 'BTCUSD'], days: '2027-01-05 2027-01-29 2027-02-26 2027-03-31 2027-04-30 2027-05-31 2027-06-30 2027-07-30 2027-08-31 2027-09-30 2027-10-29 2027-11-30' },
+    // Von ADP bestätigt ist nur der 6. Januar. Die übrigen Tage folgen der bisherigen Regel: zwei Tage vor dem Arbeitsmarktbericht, nach einem Feiertag am Montag einen Tag später
+    { key: 'adp', stars: 2, title: 'ADP-Arbeitsmarktzahlen aus den USA', at: [8, 15, NY], days: '2027-01-06 2027-02-03 2027-03-03 2027-03-31 2027-05-05 2027-06-03 2027-06-30 2027-08-04 2027-09-01 2027-10-06 2027-11-03 2027-12-01' },
     { key: 'zew', stars: 2, title: 'ZEW-Konjunkturerwartungen', at: [11, 5, FRA], not: ['GOLD', 'BTCUSD'], days: '2027-01-19 2027-02-16 2027-03-16 2027-04-13 2027-05-11 2027-06-15 2027-07-20 2027-08-17 2027-09-14 2027-10-19 2027-11-16 2027-12-14' },
     { key: 'ifo', stars: 2, title: 'ifo-Geschäftsklima', at: [10, 30, FRA], not: ['GOLD', 'BTCUSD'], days: '2027-01-25 2027-02-22 2027-03-22 2027-04-26 2027-05-25 2027-06-24 2027-07-26 2027-08-25 2027-09-24 2027-10-25 2027-11-24 2027-12-20' },
   ];
