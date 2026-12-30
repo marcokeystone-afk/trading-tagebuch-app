@@ -3,13 +3,17 @@
   'use strict';
   const TB = root.TB || require('./core.js'), V = root.TB.verhalten || require('./verhalten.js');
   // Von Marco am 23.12.2026: Bei einem Ausstieg von Hand fragt das Tagebuch nach dem Grund, mehrere sind möglich
-  const WHYS = ['Wenig Volumen', 'Trade lief nicht an', 'Auf Break-Even raus', 'Stop-Loss erreicht', 'Stop auf Einstieg', 'News stehen an', 'Gewinn gesichert', 'Risiko begrenzt', 'Setup nicht mehr gültig', 'Bauchgefühl'];
+  const WHYS = ['Wenig Volumen', 'Trade lief nicht an', 'Auf Break-Even raus', 'Take-Profit erreicht', 'Stop-Loss erreicht', 'Stop auf Einstieg', 'News stehen an', 'Gewinn gesichert', 'Risiko begrenzt', 'Setup nicht mehr gültig', 'Bauchgefühl'];
   /** Ausstiege, deren Grund das Tagebuch selbst kennt. */
-  const KNOWN = { stop: 'Stop-Loss erreicht', trail: 'Nachgezogener Stop erreicht', target: 'Ziel erreicht', closeout: 'Von Capital.com geschlossen' };
+  const KNOWN = { stop: 'Stop-Loss erreicht', trail: 'Nachgezogener Stop erreicht', target: 'Take-Profit erreicht', closeout: 'Von Capital.com geschlossen' };
+  const stopped = l => !TB.isOpen(l) && (l.exitReason === 'stop' || l.exitReason === 'trail');
+  /** Lag der Stop dieser Position zuletzt am Einstieg? Der Puffer beim Break-Even gehört noch dazu. */
+  const atEntry = l => { const v = TB.stopsOf(l); return TB.evened(l) && (l.exitReason === 'stop' || (l.dir === 'long' ? 1 : -1) * (v[v.length - 1].level - l.entry) <= Math.max(Math.abs(l.entry - (l.stop ?? l.entry)) * 0.25, l.entry * 0.0002)); };
+  /** Gründe, die das Tagebuch auf der Frage vorauswählt, weil Capital.com sie für einzelne Positionen nennt. Er kann sie abwählen. */
+  const found = t => [...new Set((t.legs || [t]).filter(l => !TB.isOpen(l)).map(l => (l.exitReason === 'target' ? KNOWN.target : !stopped(l) ? '' : atEntry(l) ? 'Stop auf Einstieg' : l.exitReason === 'stop' ? KNOWN.stop : '')).filter(Boolean))];
   /** Der erkannte Grund als Satz oder ''. Lag der Stop zuletzt am Einstieg, heißt er auch so, selbst wenn Kosten ein kleines Minus ergeben. */
   function known(t) {
-    const hit = (t.legs || [t]).filter(l => !TB.isOpen(l) && (l.exitReason === 'stop' || l.exitReason === 'trail'));
-    const atEntry = l => { const v = TB.stopsOf(l); return TB.evened(l) && (l.exitReason === 'stop' || (l.dir === 'long' ? 1 : -1) * (v[v.length - 1].level - l.entry) <= Math.max(Math.abs(l.entry - (l.stop ?? l.entry)) * 0.25, l.entry * 0.0002)); }; // Der Puffer beim Break-Even gehört noch zum Einstieg
+    const hit = (t.legs || [t]).filter(stopped);
     return (t.exitReason === 'stop' || t.exitReason === 'trail') && hit.length && hit.every(atEntry) ? 'Stop auf Einstieg erreicht' : KNOWN[t.exitReason] || '';
   }
   const NAMES = { ein: 'Einstieg', auf: 'Aufstocken', ab: 'Reduzieren', aus: 'Ausstieg' }, MAX_PICS = 8; // Ein Bild kostet höchstens etwa 0,02 $
@@ -95,6 +99,6 @@
     out.title ||= 'Deine Nachbereitung'; return out;
   }
 
-  TB.nach = { WHYS, KNOWN, known, MAX_PICS, pics, asks, hands, missing, facts, key, stage, check };
+  TB.nach = { WHYS, KNOWN, known, found, MAX_PICS, pics, asks, hands, missing, facts, key, stage, check };
   if (typeof module !== 'undefined') module.exports = TB.nach;
 })(typeof window !== 'undefined' ? window : globalThis);
