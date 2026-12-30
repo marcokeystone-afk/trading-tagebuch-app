@@ -1148,23 +1148,23 @@
   }
   /** Eine Zeile auf „Heute“, nur solange der Bot läuft. */
   function vBotLine() { const b = botNow(); return b && (b.on || b.trade) ? `<a class="card botline" href="#bot"><span><b>Gold-Bot, Demokonto</b><br><span class="soft small">${botToday(b)}</span></span><span aria-hidden="true">›</span></a>` : ''; }
-  // ── DAX-Signal an Hoch und Tief der Vorwoche (dax.js, dienst/dax.mjs) ──
+  // ── DAX-Signal beim Ausbruch aus der Asia-Range (dax.js, dienst/dax.mjs) ──
   const DX = TB.dax; let daxOwn = null;
-  /** Linien und Signale von heute: vom Dienst, sonst aus den eigenen Kursen. null, wenn beides fehlt. */
+  /** Trend, Asia-Range und Signal von heute: vom Dienst, sonst aus den eigenen Kursen. null, wenn beides fehlt. */
   function daxNow() {
     const now = data.now, { day, m } = DX.local(now), d = guard.state && guard.state.dax; if (TB.weekday(day) > 4 || m >= 1320) return null;
-    if (d && d.base && d.base.day === day && (now - d.ok < 15 * TB.MIN || m >= DX.LAST)) return { day, m, base: d.base, list: d.list.filter(p => DX.local(p.ts).day === day) };
-    if (!K) return null; const l = K.candles(DX.EPIC, now - 40 * TB.DAY, now, false) || K.candles(DX.EPIC, K.lageFrom(now), now, false); if (!l || !l.length) return null; const last = l[l.length - 1].ts, k = `${day}/${last}/${l.length}`;
-    if (!daxOwn || daxOwn.k !== k) { const base = DX.base(l, day, 11); daxOwn = { k, base, list: base ? DX.signals(l, base, last).map(s => DX.plan(s, base.range)) : [] }; } // Die letzte Kerze kann noch laufen, sie zählt erst, wenn die nächste da ist
-    if (!daxOwn.base || (m >= DX.OPEN + 15 && m < DX.LAST && now - last > 15 * TB.MIN)) return null; // Mit alten Kursen lieber nichts sagen
-    return { day, m, base: daxOwn.base, list: daxOwn.list };
+    if (d && d.v === 2 && d.base && d.base.day === day && (now - d.ok < 15 * TB.MIN || m >= DX.LAST)) return { day, m, base: d.base, today: d.today, p: d.list.find(p => DX.local(p.ts).day === day) };
+    const l = K && K.candles(DX.EPIC, now - 90 * TB.DAY, now, false); if (!l || !l.length) return null; const last = l[l.length - 1].ts, k = `${day}/${last}/${l.length}`; // Die letzte Kerze kann noch laufen, sie zählt erst, wenn die nächste da ist
+    if (!daxOwn || daxOwn.k !== k) { const base = DX.base(l, day), today = base && DX.look(l, day, last), p = today && today.dir === base.trend ? DX.plan(today, base.range) : null, f = p && DX.follow(p, l, last); daxOwn = { k, base, today, p: p && { ...p, ...(f && (f.how ? f : { now: f.stop })) } }; }
+    if (!daxOwn.base || (m >= DX.OPEN + 15 && m < DX.CLOSE && now - last > 15 * TB.MIN)) return null; // Mit alten Kursen lieber nichts sagen
+    return { day, m, ...daxOwn };
   }
   function vDax() {
-    const x = daxNow(); if (!x) return ''; const end = DX.at(x.day, DX.CLOSE), row = (l, v) => `<div><span>${l}</span><b class="num">${v}</b></div>`, s = DX.stats(((guard.state || {}).dax || {}).list), over = x.m >= DX.CLOSE;
-    const sig = p => `<h3>${p.dir === 'long' ? 'Long' : 'Short'} um ${hm(p.ts)} Uhr, ${DX.LINES[p.line]} gebrochen</h3><div class="rows">${row('Einstieg', px(p.entry))}${row('Stop', px(p.stop))}${row('Ziel', px(p.goal))}${p.r == null ? '' : row('Ergebnis', rr(p.r, 2))}</div>`;
-    const say = x.list.length ? `Nur beobachten, nicht mitgehen. ${over ? 'Für heute vorbei.' : `AXIOM rechnet bis ${hm(end)} Uhr mit.`}` : x.m < DX.OPEN ? `Ab ${hm(DX.at(x.day, DX.OPEN))} Uhr achtet AXIOM auf diese Linien.` : x.m >= DX.LAST + 5 ? 'Heute kein Bruch.' : 'Noch kein Bruch. AXIOM beobachtet, ob eine 5-Minuten-Kerze auf der anderen Seite einer Linie schließt.';
-    const sum = s.n ? `<p class="soft small" style="margin-top:12px">Bisher ${pl(s.n, 'Bruch', 'Brüche')}, im Schnitt ${rr(s.avg, 2)}. ${{ plus: 'Durch Zufall kaum zu erklären.', minus: 'Klar im Minus.', offen: 'Nicht von Zufall zu unterscheiden.' }[s.verdict] || `Ein Urteil gibt es ab ${DX.NEED}.`}</p>` : '';
-    return `<section class="card" id="dax"><h2>DAX, Linien der Vorwoche</h2><p>${say}</p>${x.list.map(sig).join('')}<div class="rows" style="margin-top:8px">${row('Vorwochenhoch', px(x.base.hoch))}${row('Vorwochentief', px(x.base.tief))}</div><p class="soft small" style="margin-top:12px">${DX.PAST}</p>${sum}</section>`;
+    const x = daxNow(); if (!x) return ''; const { m, p, today: t } = x, clock = v => hm(DX.at(x.day, v)), row = (l, v) => `<div><span>${l}</span><b class="num">${v}</b></div>`, s = DX.stats(((guard.state || {}).dax || {}).v === 2 ? guard.state.dax.list : []), way = x.base.trend === 'long' ? 'nach oben' : 'nach unten', done = p && p.r != null;
+    const sig = p ? `<h3>${p.dir === 'long' ? 'Long' : 'Short'} um ${hm(p.ts)} Uhr</h3><div class="rows">${row('Einstieg', px(p.entry))}${row('Stop', px(p.stop))}${done || p.now == null || p.now === p.stop ? '' : row('Stop jetzt, nachgezogen', px(p.now))}${done ? row('Ergebnis', rr(p.r, 2)) : row('Abstand zum Nachziehen', px(p.trail))}</div>` : '';
+    const say = p ? (done || m >= DX.CLOSE ? 'Für heute vorbei.' : `Kein festes Ziel. Stop nachziehen, spätestens um ${clock(DX.CLOSE)} Uhr raus.`) : t && t.dir ? `Heute Finger weg. Der Ausbruch um ${hm(t.ts)} Uhr lief gegen den Trend.` : m < DX.OPEN + 5 ? `Trend ${way}. Ab ${clock(DX.OPEN)} Uhr achtet AXIOM auf den Ausbruch aus der Asia-Range.` : m >= DX.LAST + 5 ? 'Heute kein Signal.' : `Noch kein Signal, Finger weg. Trend ${way}: Ein Einstieg lohnt erst, wenn eine 5-Minuten-Kerze ${x.base.trend === 'long' ? 'über' : 'unter'} der Asia-Range schließt.`;
+    const sum = s.n ? `<p class="soft small" style="margin-top:12px">Bisher ${pl(s.n, 'Signal', 'Signale')}, im Schnitt ${rr(s.avg, 2)}. ${{ plus: 'Durch Zufall kaum zu erklären.', minus: 'Klar im Minus, nicht mehr handeln.', offen: 'Nicht von Zufall zu unterscheiden.' }[s.verdict] || `Ein Urteil gibt es ab ${DX.NEED}.`}</p>` : '';
+    return `<section class="card" id="dax"><h2>DAX-Signal, Probe</h2><p>${say}</p>${sig}${t ? `<div class="rows" style="margin-top:8px">${row('Asia-Hoch', px(t.hi))}${row('Asia-Tief', px(t.lo))}</div>` : ''}<p class="soft small" style="margin-top:12px">${DX.PAST}</p>${sum}</section>`;
   }
   const watchNow = () => { if (hosted && guard.linked) return guarded(async () => {}); };
   /** Neuer Stand vom Konto. Einen offenen Kurschart nur neu zeichnen, wenn sich dieser Trade geändert hat. */
