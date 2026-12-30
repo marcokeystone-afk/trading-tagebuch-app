@@ -13,6 +13,8 @@
     { key: 'cpi', title: 'US-Verbraucherpreise', at: [8, 30, NY], days: '2027-01-13 2027-02-11 2027-03-10 2027-04-13 2027-05-12 2027-06-10 2027-07-14 2027-08-11 2027-09-14 2027-10-14 2027-11-10 2027-12-10' },
     { key: 'bip', title: 'US-Wirtschaftswachstum und Konsumausgaben', at: [8, 30, NY], days: '2026-12-23 2027-01-28 2027-02-25 2027-03-31 2027-04-29 2027-05-27 2027-06-25 2027-07-29 2027-08-25 2027-09-30 2027-10-28 2027-11-24 2027-12-22' },
     { key: 'fed', title: 'US-Zinsentscheid', at: [14, 0, NY], days: '2027-01-27 2027-03-17 2027-04-28 2027-06-09 2027-07-28 2027-09-15 2027-11-17' },
+    // Protokoll der Sitzung, drei Wochen nach dem Zinsentscheid (Regel der Notenbank). Die Tage für 2027 sind danach gerechnet, veröffentlicht sind sie noch nicht. Ob es zur Sitzung im Oktober 2027 ohne Zinsentscheid eines gibt, ist offen
+    { key: 'protokoll', title: 'Protokoll der US-Notenbank', at: [14, 0, NY], days: '2026-12-30 2027-02-17 2027-04-07 2027-05-19 2027-06-30 2027-08-18 2027-10-06 2027-12-08' },
     { key: 'ezb', title: 'EZB-Zinsentscheid', at: [14, 15, FRA], not: ['BTCUSD'], days: '2027-02-04 2027-03-18 2027-04-29 2027-06-10 2027-07-22 2027-09-09 2027-10-28 2027-12-16' },
     // Termine mit zwei Sternen stehen nur in der Tagesübersicht und lösen keine Meldung aus. Quellen: bls.gov, census.gov, ismworld.org, zew.de, ifo.de. Euroraum: Tage aus dem Kalender der EZB, 11 Uhr ist die übliche Uhrzeit von Eurostat
     { key: 'ppi', stars: 2, title: 'US-Erzeugerpreise', at: [8, 30, NY], days: '2027-01-14 2027-02-12 2027-03-12 2027-04-14 2027-05-13 2027-06-11 2027-07-15 2027-08-10 2027-09-10 2027-10-15 2027-11-12 2027-12-15' },
