@@ -92,9 +92,14 @@
   /** Risiko einer offenen Position bis zum jetzigen Stop, für die Größe, die noch läuft. Im Gewinn abgesichert ist es null Dollar, ohne Stop unbekannt. */
   function legRisk(l) {
     const s = l.dir === 'long' ? 1 : -1, first = l.stop == null ? 0 : s * (l.entry - l.stop), now = stopOf(l), part = share(l);
+    if (now != null && s * (now - l.entry) >= 0) return 0; // Auch wenn der erste Stop oder das geplante Risiko nicht bekannt ist
     return part == null || now == null || !(first > 0) ? null : part * Math.max(0, s * (l.entry - now)) / first;
   }
   /** Risiko, das jetzt noch läuft. Fehlt es bei einer Position, fehlt es ganz. */
+  /** Liegt dieser Stop am Einstieg oder im Gewinn? Knapp davor zählt mit: ein Zehntel des ersten Abstands oder 0,02 % des Kurses. */
+  const atEntry = (l, level) => level != null && (l.dir === 'long' ? 1 : -1) * (level - l.entry) >= -Math.max(Math.abs(l.entry - (l.stop ?? l.entry)) * 0.1, l.entry * 0.0002);
+  /** Ist alles, was noch offen ist, mit einem Stop am Einstieg oder im Gewinn abgesichert? Marco am 30.12.2026: Dann warnt das Tagebuch nicht mehr vor zu großem Risiko. */
+  const secured = t => { const l = legs(t).filter(isOpen); return l.length > 0 && l.every(x => atEntry(x, stopOf(x))); };
   const riskLeft = t => { const l = legs(t).filter(isOpen).map(legRisk); return l.some(v => v == null) ? null : sum(l); };
 
   // ── Regelbrüche ──
@@ -166,8 +171,7 @@
   const stopsOf = l => (l.stops || []).filter(x => !l.planTs || x.ts >= l.planTs);
   /** Lag der Stop zuletzt am Einstieg oder schon im Gewinn? Dann war kein Risiko mehr im Trade, auch wenn Kosten oder ein Kurssprung ein Minus ergeben. */
   function evened(l) {
-    const v = stopsOf(l), last = v.length ? v[v.length - 1].level : null, s = l.dir === 'long' ? 1 : -1;
-    return last != null && s * (last - l.entry) >= -Math.max(Math.abs(l.entry - (l.stop ?? l.entry)) * 0.1, l.entry * 0.0002);
+    const v = stopsOf(l); return atEntry(l, v.length ? v[v.length - 1].level : null);
   }
   /** Zählt der Trade als Stop-Loss des Tages? Marco am 27.12.2026: Ein Stop auf Einstieg zählt nicht, auch nicht mit knappem Minus. Der Tagesverlust zählt den Betrag trotzdem. */
   const lossStop = t => t.exitReason === 'stop' && (!legs(t).some(l => l.exitReason === 'stop') || legs(t).some(l => l.exitReason === 'stop' && !evened(l)));
@@ -289,14 +293,14 @@
     const list = trades.filter(t => dayOf(t.entryTs) === day), closed = list.filter(t => !isOpen(t)), extra = counted || [];
     // Ein späterer Einstieg gehört zum laufenden Trade, sein Ergebnis und Risiko zählen aber an dem Tag, an dem er gemacht wurde.
     const mine = trades.flatMap(legs).filter(l => dayOf(l.entryTs) === day), net = sum(mine.map(t => ((isOpen(t) ? t.booked : t.net) || 0))), stops = closed.filter(lossStop).length;
-    // Für die Tagesgrenze zählt das größere von geplantem und jetzigem Risiko: Ein nachgezogener Stop gibt nichts frei, ein weiter weg gesetzter kostet.
-    const openRisk = sum(mine.filter(isOpen).map(t => Math.max(share(t) || 0, legRisk(t) || 0))) + sum(extra.map(c => c.risk || 0));
+    // Für die Tagesgrenze zählt das größere von geplantem und jetzigem Risiko: Ein nur näher gezogener Stop gibt nichts frei, ein weiter weg gesetzter kostet. Frei wird es erst mit einem Stop am Einstieg oder im Gewinn.
+    const openRisk = sum(mine.filter(isOpen).map(t => (secured(t) ? legRisk(t) || 0 : Math.max(share(t) || 0, legRisk(t) || 0)))) + sum(extra.map(c => c.risk || 0));
     const count = list.length + extra.length;
     let stopReason = null;
     if (stops >= rules.maxStops) stopReason = 'stop';
     else if (-net >= rules.maxLoss) stopReason = 'loss';
     else if (count >= rules.maxTrades) stopReason = 'count';
-    const unknown = trades.filter(t => legs(t).some(l => dayOf(l.entryTs) === day && (isOpen(l) ? l.risk : l.net) == null)).length; // Risiko oder Ergebnis fehlt: Das Limit lässt sich nicht sicher prüfen
+    const unknown = trades.filter(t => legs(t).some(l => dayOf(l.entryTs) === day && (isOpen(l) ? l.risk == null && !secured(l) : l.net == null))).length; // Risiko oder Ergebnis fehlt: Das Limit lässt sich nicht sicher prüfen
     return { count, net, stops, openRisk, unknown, left: stopReason ? 0 : rules.maxTrades - count, stopReason,
       budget: Math.max(0, rules.maxLoss + Math.min(0, net) - openRisk) };
   }
@@ -343,8 +347,8 @@
     return [head.join(';'), ...rows].join('\r\n') + '\r\n';
   }
 
-  const VERSION = '0.67.0'; // Gleich in Directory.Build.props und sw.js, ein Test prüft das
+  const VERSION = '0.68.0'; // Gleich in Directory.Build.props und sw.js, ein Test prüft das
   root.TB = root.TB || {};
-  Object.assign(root.TB, { VERSION, market, DUBAI, AMS, MIN, DAY, DEFAULT_RULES, BREAKS, WHERE, ENTRIES, entries, ASK, early, asks, TIMED, FRESH, rest, total, floating, booked, riskLeft, stopOf, openEntry, steps, planned, stopsOf, stopWay, evened, lossStop, partial, STOPS, TREND, PLACE, SEEN, SPOT, trendOf, placeOf, seenOf, spotOf, TIMES, HOURS, hours, session, tradable, parts, dayOf, zoned, asiaRange, addDays, weekday, monday, isOpen, rOf, findBreaks, stats, t95, drawdown, roi, confidence, groupBy, periodFrom, dayState, check, csv, sum, mean });
+  Object.assign(root.TB, { VERSION, market, DUBAI, AMS, MIN, DAY, DEFAULT_RULES, BREAKS, WHERE, ENTRIES, entries, ASK, early, asks, TIMED, FRESH, rest, total, floating, booked, riskLeft, secured, stopOf, openEntry, steps, planned, stopsOf, stopWay, evened, lossStop, partial, STOPS, TREND, PLACE, SEEN, SPOT, trendOf, placeOf, seenOf, spotOf, TIMES, HOURS, hours, session, tradable, parts, dayOf, zoned, asiaRange, addDays, weekday, monday, isOpen, rOf, findBreaks, stats, t95, drawdown, roi, confidence, groupBy, periodFrom, dayState, check, csv, sum, mean });
   if (typeof module !== 'undefined') module.exports = root.TB;
 })(typeof window !== 'undefined' ? window : globalThis);
